@@ -7,7 +7,9 @@
 CWE-611 (XXE), CWE-73/22 (path traversal), CWE-284 (improper access control)
 
 Model Context Protocol (MCP) endpoints expose an application's internal tool/resource
-surface to AI agents over JSON-RPC 2.0 (typically HTTP). Each exposed tool may inherit
+surface to AI agents over JSON-RPC 2.0 (typically HTTP). For retrieval ACL
+isolation, cross-session memory, and effective tool-identity/approval binding
+checks, also load `playbooks/retrieval-and-tool-authority.md`. Each exposed tool may inherit
 vulnerabilities from the backend it proxies: raw SQL, arbitrary file read, template
 execution, code evaluation, XXE, SSRF, broken access control, command execution, and
 sensitive-data disclosure. Because these tools are designed to be *machine-called*, they

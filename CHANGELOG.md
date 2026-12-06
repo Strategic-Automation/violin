@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.0.1
+
+### Added
+
+- Add 9 specialist playbooks and supporting references across existing skills: OAuth/OIDC, SAML, shell-free argument injection, upload processing and retrieval authorization, WebSocket security, bounded HTTP cache/forwarding-header trust, AWS IAM and storage policy review, Kubernetes workload/policy review, and LLM retrieval isolation and tool authority.
+- Add on-demand references for version-aware Next.js and Django trust boundaries, CI workflow and runner trust, directory services, Firebase managed-backend authorization, and verified upstream provenance (`source-provenance.md` with WSTG v4.2 and ASVS v5.0.0 mappings).
+- Synchronize README inventory badges, landing/coverage site pages, and CI inventory assertions for the 44-playbook catalog.
+
+### Fixed
+
+- Distinguish status-only HTTP proof output from missing-header output in finding warnings and clarify shell HTTP client normalization versus arbitrary script probes.
+- Clarify PTT lifecycle contracts in schemas, error diagnostics, and docs: `[~]` start vs `[!]` review/close statuses, close-only-active rules, required `skill`/`technique` fields, and `hypothesis_id` binding across research task start, update, and close transitions.
+- Name missing hypothesis `phase` and `target` bindings in command denials and schemas, clarify `violin_status(eng_dir=...)` invocation, and document process isolation and per-command receipt pairing for burst execution.
+- Clarify audited execution header causes, required methodology-gate categories, negative-result/applicability closeout semantics, and clean zero-finding closeout steps.
+- Replace unsafe or inconclusive SQL injection, GraphQL, race-condition, and reconnaissance recipes with bounded, non-destructive paired controls, authoritative state checks, and terminal-policy-aligned public research fallbacks.
+- Share dependency-exit diagnostics helper and expand CLI surface test coverage.
+
 ## 4.0.0
 
 ### Breaking changes

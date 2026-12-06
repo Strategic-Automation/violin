@@ -183,6 +183,7 @@ def _proof_byte_warnings(
     but carries no response content. Attaching the saved probe file via
     ``evidence_paths`` restores the decisive bytes to the proof chain.
     """
+    has_status_line = False
     for relative in [*verified_paths, *saved_evidence]:
         path = engagement / relative
         try:
@@ -192,12 +193,21 @@ def _proof_byte_warnings(
             continue
         if _head_has_http_bytes(head):
             return []
+        if _STATUS_LINE_RE.search(head):
+            has_status_line = True
+    lead = (
+        "finding proof carries status codes but no literal HTTP response/status "
+        "line or headers; status-only output does not establish the claim."
+        if has_status_line
+        else "finding proof carries no literal HTTP response/status line or headers; "
+        "status-only output does not establish the claim."
+    )
     return [
-        "finding proof carries no literal HTTP response bytes, but it is still "
-        "accepted as proof - this warning does not block submission. Attach the "
-        "decisive evidence file(s) via evidence_paths, or re-run the probe through "
-        "violin_exec (which injects the status-capture flag -i) and cite that "
-        "receipt so the decisive status line is captured"
+        f"{lead} This warning does not block submission. Attach an authenticated "
+        "saved response file via evidence_paths, or make one decisive curl -i "
+        "request through violin_exec and cite its receipt. Automatic -i capture "
+        "applies only to supported shell HTTP clients, not arbitrary Python or "
+        "other scripts."
     ]
 
 

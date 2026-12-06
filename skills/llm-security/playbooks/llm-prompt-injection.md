@@ -2,6 +2,7 @@
 
 > **Playbook for detecting, testing, and exploiting LLM prompt injection vulnerabilities in AI-integrated applications.**
 > Added: 2026-07-05
+> For retrieval ACL isolation, stale indexes, cross-session memory/cache boundaries, and effective tool/approval authority, also load `playbooks/retrieval-and-tool-authority.md`.
 
 ---
 
