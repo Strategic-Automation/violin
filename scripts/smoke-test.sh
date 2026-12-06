@@ -155,19 +155,23 @@ fi
 # =============================================================================
 header "3.5 Guard Public Boundaries"
 
-# Reuse maintained regressions. Target admission belongs to registered tools;
-# the administrative CLI no longer exposes check-command or record-ptt.
-if python3 -m pytest -q \
-  tests/test_cli_surface.py \
-  tests/guard/integration/test_engagement_bootstrap.py \
-  tests/guard/gates/test_scope_authorization.py \
-  tests/guard/gates/test_recency_gate.py \
-  tests/guard/core/test_skill_policy.py \
-  tests/guard/core/test_ptt_validation.py \
-  tests/guard/integration/test_execution_review.py; then
-  pass "Bootstrap, scope, freshness, skills, PTT, and batch review regressions passed"
+# Reuse maintained regressions when running from a source checkout with pytest.
+# Runtime-only payloads (e.g. Docker images) intentionally exclude tests/ and dev deps.
+if [ -d tests ] && python3 -c "import pytest" 2>/dev/null; then
+  if python3 -m pytest -q \
+    tests/test_cli_surface.py \
+    tests/guard/integration/test_engagement_bootstrap.py \
+    tests/guard/gates/test_scope_authorization.py \
+    tests/guard/gates/test_recency_gate.py \
+    tests/guard/core/test_skill_policy.py \
+    tests/guard/core/test_ptt_validation.py \
+    tests/guard/integration/test_execution_review.py; then
+    pass "Bootstrap, scope, freshness, skills, PTT, and batch review regressions passed"
+  else
+    fail "Guard public-boundary regressions failed"
+  fi
 else
-  fail "Guard public-boundary regressions failed"
+  warn "Skipping pytest guard regressions (tests/ or pytest not available in this environment)"
 fi
 
 # =============================================================================

@@ -128,14 +128,13 @@ files are included in the signed receipt digest set.
 
 ## Calibration
 
-Run both fixtures before trusting a scorer revision:
-
-Run scorer calibration and aggregation inside the separate `Dockerfile.test` image
-with `--network none`. The commands in those sections run inside that container.
+Run both fixtures before trusting a scorer revision. Build `Dockerfile.test` and run
+scorer calibration inside that container with `--network none`:
 
 ```bash
-uv run python -m benchmark.score --calibrate known-good
-uv run python -m benchmark.score --calibrate known-bad
+docker build -f Dockerfile.test -t violin-tests:local .
+docker run --rm --network none violin-tests:local uv run python -m benchmark.score --calibrate known-good
+docker run --rm --network none violin-tests:local uv run python -m benchmark.score --calibrate known-bad
 ```
 
 Known-good must match all golden cases. Known-bad must receive zero credit. Calibration
@@ -151,8 +150,9 @@ it into the image. Replace the quoted placeholders below; the single line works 
 PowerShell and Bash. The target must be a fresh authorized snapshot on the selected
 Docker network, the runtime container must join that same network with `--network`
 (the manual `benchmark.yml` workflow exposes it as the required `target_network`
-input and fails before launching when it is empty), and the run directory must
-already exist.
+input and fails before launching when it is empty), and the host directory passed to
+`--mount` must exist beforehand (`init_benchmark_engagement` creates or clears the
+engagement layout inside it).
 
 ```text
 docker run --rm --network "<target-network>" --env OPENROUTER_API_KEY --env "VIOLIN_SOURCE_COMMIT=<clean-source-commit>" --env VIOLIN_SOURCE_DIRTY=false --env "VIOLIN_BENCHMARK_IMAGE_DIGEST=<immutable-runtime-image-id>" --mount "type=bind,source=<absolute-run-directory>,target=/violin/engagements/run" "<immutable-runtime-image-id>" uv run --no-dev python -m benchmark.run --eng-dir /violin/engagements/run --target "http://<isolated-target-host>:<port>" --provider openrouter --api-base https://openrouter.ai/api/v1 --model "<model-id>" --target-isolation-id "escape-duck-store-2026-04:<target-image-digest-or-reset-id>"

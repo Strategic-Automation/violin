@@ -16,6 +16,12 @@ from .core.skills.skill_receipts import (
     record_delivery_turn,
 )
 from .engine import code_execution_audit
+from .gates.browser_scope import (
+    BROWSER_SCOPED_TOOLS,
+    check_browser_post_result,
+    check_browser_pre_call,
+)
+from .gates.state_write_guard import check_state_file_write
 from .gates.terminal_policy import block_terminal_command
 
 _SESSION_ENGAGEMENTS: dict[str, str] = {}
@@ -140,10 +146,19 @@ def _pre_tool_call_hook(
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir)
         state.record_session_id(eng_dir, hook_session_id)
+    if tool_name == "write_file":
+        write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
+        if write_block:
+            return {"action": "block", "message": write_block}
     if tool_name in _TARGET_TOOLS or tool_name in _BROWSER_TARGET_TOOLS:
         blocked = _check_turn_binding(tool_name or "", args, kwargs)
         if blocked:
             return {"action": "block", "message": blocked}
+    if tool_name in BROWSER_SCOPED_TOOLS:
+        browser_eng_dir = eng_dir or _get_session_engagement(session_id)
+        browser_block = check_browser_pre_call(tool_name, args, browser_eng_dir)
+        if browser_block:
+            return {"action": "block", "message": browser_block}
     if tool_name == "execute_code":
         tool_call_id = str(kwargs.get("tool_call_id") or "").strip()
         if not tool_call_id:
@@ -199,6 +214,13 @@ def _post_tool_call_hook(
         except Exception as exc:
             code_execution_audit.abandon_execution(receipt, f"completion failed: {exc}")
             raise
+    if tool_name in BROWSER_SCOPED_TOOLS:
+        browser_args = args if isinstance(args, dict) else {}
+        session_id = str(kwargs.get("session_id") or "")
+        browser_eng_dir = str(browser_args.get("eng_dir") or _get_session_engagement(session_id))
+        quarantine = check_browser_post_result(tool_name, result, browser_eng_dir)
+        if quarantine:
+            raise ValueError(quarantine)
     if tool_name in {"web_search", "web_extract"}:
         session_id = str(kwargs.get("session_id") or "")
         eng_dir = _get_session_engagement(session_id)
