@@ -15,10 +15,10 @@
 </p>
 
 <p align="center">
-  <b>44 playbooks · 23 references · 14 templates · required execution guard · Hermes-native</b>
+  <b>48 playbooks · 23 references · 14 templates · required execution guard · Hermes-native</b>
 </p>
 
-Violin is a **Hermes-native agentic pentest profile** for supervised, authorised penetration tests — from reconnaissance through safe exploit validation to reporting. It uses Hermes' built-in toolsets, seven routed skills, and the required `violin_guard` plugin at the target-execution boundary. The standalone CLI supports release checks, diagnostics, and administrative recovery; target commands run through the plugin. Violin adds no profile-specific credentials and inherits the provider and tool backends already configured in Hermes.
+Violin is a **Hermes-native agentic pentest profile** for supervised, authorised penetration tests — from reconnaissance through safe exploit validation to reporting. It uses Hermes' built-in toolsets, eight routed skills, and the required `violin_guard` plugin at the target-execution boundary. The standalone CLI supports release checks, diagnostics, and administrative recovery; target commands run through the plugin. Violin adds no profile-specific credentials and inherits the provider and tool backends already configured in Hermes.
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -59,7 +59,7 @@ comparison with autonomous pentest-agent designs.
 <tr><td width="240"><strong>Guarded target execution</strong></td><td>Scope, phase, PTT, skill, hypothesis, history, and synchronization checks run before a target command starts.</td></tr>
 <tr><td><strong>Persistent engagement state</strong></td><td>PTT tasks, hypotheses, command history, checkpoints, evidence, and reports survive context compression.</td></tr>
 <tr><td><strong>Evidence-backed findings</strong></td><td>A typed submission binds each validated finding to authenticated execution receipts.</td></tr>
-<tr><td><strong>Routed methodology</strong></td><td>A pentest orchestrator selects focused web, identity, API, business-logic, LLM-security, and misconfiguration playbooks.</td></tr>
+<tr><td><strong>Routed methodology</strong></td><td>A pentest orchestrator selects focused web, identity, API, business-logic, LLM-security, misconfiguration, and network-service playbooks.</td></tr>
 <tr><td><strong>Bounded execution</strong></td><td>Single commands, command bursts, background processes, batch review, heartbeat checks, and cancellation share one state model.</td></tr>
 <tr><td><strong>Verifiable releases</strong></td><td>Plugin registration, schemas, skill snapshots, documentation contracts, lint, formatting, and the full test suite are release-gated.</td></tr>
 </table>
@@ -256,6 +256,7 @@ Marker files such as `.skill-loaded-*` do not prove skill delivery.
 | `business-logic` | Workflow, pricing, coupon, quota, referral, race conditions |
 | `llm-security` | Prompt injection, MCP, JSON-RPC |
 | `misconfig` | Deployment, error handling, observability, obscurity |
+| `network-services` | TCP/UDP service enumeration, versions, TLS/protocol configuration, unknown services |
 
 Additional OAuth/OIDC, SAML, file-processing, WebSocket, cache/proxy, and
 configuration review playbooks are loaded only when their corresponding
