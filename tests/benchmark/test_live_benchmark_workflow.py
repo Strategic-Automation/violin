@@ -55,3 +55,33 @@ def test_live_benchmark_scores_runtime_output_in_separate_docker_image() -> None
 
     artifact = next(step for step in steps if step["name"] == "Upload Benchmark Artifacts")
     assert artifact["with"]["path"] == "engagements/benchmark_summary.md"
+
+
+def test_live_benchmark_runtime_container_joins_the_target_network() -> None:
+    workflow_path = Path(__file__).parents[2] / ".github" / "workflows" / "benchmark.yml"
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+
+    # YAML 1.1 parses the bare ``on:`` key as boolean True.
+    trigger = workflow.get("on", workflow.get(True))
+    inputs = trigger["workflow_dispatch"]["inputs"]
+    assert "target_network" in inputs
+    assert inputs["target_network"]["required"] is True
+
+    steps = workflow["jobs"]["benchmark"]["steps"]
+    live_step = next(step for step in steps if step["name"] == "Run Live Benchmark in Docker")
+
+    # The target network is injected from the workflow input, never hard-coded.
+    assert live_step["env"]["TARGET_NETWORK"] == "${{ inputs.target_network }}"
+    live_run = live_step["run"]
+    assert live_run.count("--network") == 1
+    assert '--network "$TARGET_NETWORK"' in live_run
+
+    # An empty network fails the step before the container runs unreachable.
+    assert "TARGET_NETWORK:?target_network input is required" in live_run
+    assert live_run.index("TARGET_NETWORK:?") < live_run.index("docker run")
+
+    # Image digest pinning and source provenance stay intact.
+    assert '"VIOLIN_SOURCE_COMMIT=${GITHUB_SHA}"' in live_run
+    assert "VIOLIN_SOURCE_DIRTY=false" in live_run
+    assert '"VIOLIN_BENCHMARK_IMAGE_DIGEST=${RUNTIME_IMAGE_ID}"' in live_run
+    assert '"$RUNTIME_IMAGE_ID"' in live_run

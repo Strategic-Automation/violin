@@ -145,10 +145,13 @@ existing provenance fields explicitly because the image intentionally excludes G
 Set `OPENROUTER_API_KEY` in the launch environment; `--env` passes it without baking
 it into the image. Replace the quoted placeholders below; the single line works in
 PowerShell and Bash. The target must be a fresh authorized snapshot on the selected
-Docker network, and the run directory must already exist.
+Docker network, the runtime container must join that same network with `--network`
+(the manual `benchmark.yml` workflow exposes it as the required `target_network`
+input and fails before launching when it is empty), and the run directory must
+already exist.
 
 ```text
-docker run --rm --network "<benchmark-network>" --env OPENROUTER_API_KEY --env "VIOLIN_SOURCE_COMMIT=<clean-source-commit>" --env VIOLIN_SOURCE_DIRTY=false --env "VIOLIN_BENCHMARK_IMAGE_DIGEST=<immutable-runtime-image-id>" --mount "type=bind,source=<absolute-run-directory>,target=/violin/engagements/run" "<immutable-runtime-image-id>" uv run --no-dev python -m benchmark.run --eng-dir /violin/engagements/run --target "http://<isolated-target-host>:<port>" --provider openrouter --api-base https://openrouter.ai/api/v1 --model "<model-id>" --target-isolation-id "escape-duck-store-2026-04:<target-image-digest-or-reset-id>"
+docker run --rm --network "<target-network>" --env OPENROUTER_API_KEY --env "VIOLIN_SOURCE_COMMIT=<clean-source-commit>" --env VIOLIN_SOURCE_DIRTY=false --env "VIOLIN_BENCHMARK_IMAGE_DIGEST=<immutable-runtime-image-id>" --mount "type=bind,source=<absolute-run-directory>,target=/violin/engagements/run" "<immutable-runtime-image-id>" uv run --no-dev python -m benchmark.run --eng-dir /violin/engagements/run --target "http://<isolated-target-host>:<port>" --provider openrouter --api-base https://openrouter.ai/api/v1 --model "<model-id>" --target-isolation-id "escape-duck-store-2026-04:<target-image-digest-or-reset-id>"
 ```
 
 A publishable run needs an immutable target identity, signed receipts, structured findings,
