@@ -26,7 +26,8 @@ class RecordPttArgsModel(BaseModel):
         description=(
             "Starting an untouched task requires '[~]'. '[x]' means completed, '[-]' "
             "cancelled, and '[!]' blocked; those tokens are for review/close transitions, "
-            "not starting a task. Must be a literal bracket token (not 'in_progress')."
+            "not starting a task. Outside batch review, only the active '[~]' task may be "
+            "closed. Must be a literal bracket token (not 'in_progress')."
         ),
     )
     note: str = Field(
@@ -72,8 +73,21 @@ class RecordHypothesisArgsModel(BaseModel):
     cheapest_test: str = Field(
         "", description="Single cheapest probe that discriminates this theory"
     )
-    phase: str = ""
-    target: str = Field("", description="target host/IP (must be in scope)")
+    phase: str = Field(
+        "",
+        description=(
+            "Canonical engagement phase (e.g. 'VULN_RESEARCH', 'EXPLOITATION'). "
+            "Explicit phase and target bindings are required for guarded command admission; "
+            "incomplete records are denied rather than silently inferred."
+        ),
+    )
+    target: str = Field(
+        "",
+        description=(
+            "In-scope target host/IP/URL. Explicit target and phase bindings are required "
+            "for guarded command admission; incomplete records are denied rather than silently inferred."
+        ),
+    )
     vuln_class: str = Field(
         "",
         description=(

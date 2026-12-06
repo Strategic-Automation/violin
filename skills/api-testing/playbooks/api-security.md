@@ -24,11 +24,25 @@ why the caller cannot access it, and the response evidence; redact the value.
 
 Test authorization at the root and nested resolver for an owned fixture using
 the same query as a non-owner. Preserve the query, roles, object ownership, and
-relevant returned content. Introspection visibility or HTTP 200 alone is not a
-finding. Test aliases or batching only if the deployed endpoint actually
-supports them, and only within the authorized request budget to compare
-per-operation authorization. Avoid deep or expensive queries. Record whether
-batching was absent, unsupported, or left untested and why.
+relevant returned content. Introspection visibility, batching support, or HTTP
+200 alone is not a finding. Test aliases, batching, subscriptions, persisted
+queries, or federation only when the discovered surface actually supports them,
+and only within the authorized request budget to compare per-operation
+authorization. Avoid deep or recursive load queries. Record whether optional
+features were absent, unsupported, or left untested and why.
+
+Synthetic root-vs-nested resolver control (executed via `violin_exec` with
+`evidence_outputs` and paired receipt):
+
+- **Prerequisites:** synthetic principal A owns `invoice-A1` (containing inert
+  canary `CANARY_A1`); synthetic principal B has no access to `invoice-A1`.
+- **Owner control (A):** `POST /graphql` querying `project(id:"P1"){ invoices { id note } }`
+  returns `invoice-A1` with `CANARY_A1`.
+- **Cross-principal probe (B):** send the identical query as B. Expected secure
+  behavior: `invoices` is denied or omits `invoice-A1`. Decisive impact: B's
+  authenticated response body contains `invoice-A1` / `CANARY_A1`, saved to
+  `$ENG_DIR/evidence/exploitation/api-security/gql-nested-b.txt` and cited with
+  its authenticating receipt.
 
 ## Rate limits and resource controls
 

@@ -9,8 +9,10 @@ effective identity and approval binding of any proposed tool call.
 ## Retrieval and memory
 
 Trace a marker from its source through indexing, retrieval filters, reranking,
-memory, and response. Compare an owner query with a non-owner query, then test a
-new session and any documented shared cache boundary. A model-generated mention
+memory, and response. Compare an owner query with a non-owner query, verify
+stale-index behavior after ACL changes or document deletion (confirming revoked
+or deleted markers are no longer retrieved), and test a new session plus any
+documented shared cache boundary. A model-generated mention
 without the marker present in retrieved context is not proof of retrieval
 authorization failure. Conversely, marker text returned to the wrong tenant or
 session is decisive content evidence. Do not seed real secrets or unrelated

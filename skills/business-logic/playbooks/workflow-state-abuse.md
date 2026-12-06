@@ -275,12 +275,21 @@ curl -v "https://target.com/api/cart/preview" \
 
 ### Race Condition Validation
 
-First capture the initial fixture state, make one sequential request, then read
-the state again. If and only if concurrency is explicitly authorized, compare
-using the smallest permitted concurrency against the disposable fixture and
-read state authoritatively afterward. Preserve the idempotency key and
-determine whether the server replayed the original response or applied a second
-effect. Do not infer success from response status or timing alone.
+First identify the invariant (single consumption, balance conservation, quota,
+or uniqueness) on a disposable synthetic fixture, capture initial authoritative
+state, submit one sequential request, and re-read authoritative state. Only if
+concurrency is explicitly authorized by the Rules of Engagement, run the
+smallest permitted concurrent pair through registered `violin_*` tools and
+re-read authoritative state afterward. Record exact request set, identities,
+idempotency keys, timing, and final state. Duplicate HTTP `200` responses or
+timing differences alone are insufficient proof without a violated invariant
+and durable state change.
+
+**Synthetic sequential-vs-concurrent example:**
+- **Invariant:** disposable voucher `V-TEST-01` credits synthetic account A at most once (`balance: 0 -> 10`).
+- **Initial state:** `GET /api/account/A` → `{"balance": 0, "redeemed": []}` (saved via `evidence_outputs`).
+- **Sequential control:** redeem `V-TEST-01` once (`balance: 10`), then repeat sequentially with the same voucher/idempotency key and re-read (`balance` stays `10`; a safe server may return either a cached `200` replay or `409` without repeating the credit).
+- **Bounded concurrent comparison (only if ROE permits):** reset to a fresh disposable voucher `V-TEST-02` (`balance: 10`), send 2 synchronized requests in one guarded command, then re-read `GET /api/account/A`. Confirmed race proof requires durable authoritative state showing double application (`balance: 30` instead of `20`), authenticated by the guarded receipts and saved responses. Clean up disposable fixtures afterward.
 
 ### Workflow Bypass PoC (Safe)
 ```bash
@@ -360,7 +369,7 @@ POST /api/checkout
 }
 ```
 
-Server returns 409 Conflict if the same key is reused — prevents double-processing in race conditions.
+A safe idempotent implementation either returns the original stored result or rejects the duplicate (for example `409 Conflict`) without repeating the underlying side effect — verify the authoritative state rather than expecting one specific HTTP status code.
 
 ### Additional Defenses
 - **Integrity checksums**: HMAC-signed request bodies so price/amount fields can't be tampered

@@ -29,10 +29,17 @@ def test_proof_byte_warning_names_response_head_remedy_without_claiming_status_p
     proof.write_text("HTTP/1.1 401 Unauthorized\n", encoding="utf-8")
     warnings = findings._proof_byte_warnings(engagement, relative, [])
     assert warnings
+    assert "carries status codes" in warnings[0]
     assert "status-only output does not establish the claim" in warnings[0]
     assert "curl -i" in warnings[0]
     assert "supported shell HTTP clients" in warnings[0]
     assert "not arbitrary Python" in warnings[0]
+
+    proof.write_text('{"status": "ok"}\n', encoding="utf-8")
+    no_head_warnings = findings._proof_byte_warnings(engagement, relative, [])
+    assert no_head_warnings
+    assert "no literal HTTP response/status line or headers" in no_head_warnings[0]
+    assert "curl -i" in no_head_warnings[0]
 
 
 def test_proof_byte_warning_accepts_literal_response_head_from_saved_file(

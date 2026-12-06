@@ -33,9 +33,14 @@ def test_ptt_schema_explains_lifecycle_transition_requirements() -> None:
     assert "Starting an untouched task requires '[~]'" in status
     assert "'[!]' blocked" in status
     assert "review/close transitions" in status
+    assert "only the active '[~]' task may be closed" in status
     assert "on every PTT update" in schemas.RecordPttArgsModel.model_fields["skill"].description
     assert "on every PTT update" in schemas.RecordPttArgsModel.model_fields["technique"].description
     assert (
         "start, update, or close"
         in schemas.RecordPttArgsModel.model_fields["hypothesis_id"].description
     )
+    phase_desc = schemas.RecordHypothesisArgsModel.model_fields["phase"].description or ""
+    target_desc = schemas.RecordHypothesisArgsModel.model_fields["target"].description or ""
+    assert "Explicit phase and target bindings" in phase_desc
+    assert "Explicit target and phase bindings" in target_desc

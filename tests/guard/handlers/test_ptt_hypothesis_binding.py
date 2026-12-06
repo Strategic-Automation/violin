@@ -50,6 +50,30 @@ def test_missing_hypothesis_rejected_before_ptt_or_binding_mutation(
     assert after == before
 
 
+@pytest.mark.parametrize(
+    ("status", "expected_transition"),
+    [("[~]", "start/update"), ("[x]", "close"), ("[-]", "cancel/close")],
+)
+def test_omitted_hypothesis_error_names_attempted_transition(tmp_path, status, expected_transition):
+    assert bootstrap.init_engagement(tmp_path, host="10.10.10.10") == 0
+    result = json.loads(
+        ptt_handlers.handle_record_ptt(
+            {
+                "eng_dir": str(tmp_path),
+                "id": "PT-030",
+                "status": status,
+                "note": "Close research task",
+                "skill": "pentest",
+                "technique": "probe",
+            }
+        )
+    )
+    assert result["status"] == "error"
+    assert "start, update, or close" in result["error"]
+    assert f"attempted transition: {expected_transition}" in result["error"]
+    assert "hypothesis_id='H-XXX'" in result["error"]
+
+
 def test_existing_canonical_hypothesis_reaches_normal_skill_reservation(tmp_path, monkeypatch):
     assert bootstrap.init_engagement(tmp_path, host="10.10.10.10") == 0
     (tmp_path / "hypotheses.md").write_text(

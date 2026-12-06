@@ -161,3 +161,11 @@ def test_leaves_backtick_probe_captured_into_a_variable_untouched():
 def test_still_injects_when_stdout_reaches_the_receipt():
     cmd = "curl -s https://duck-store.escape.tech/api/v1/health; echo done"
     assert "-i" in normalize_http_proof_flags(cmd)
+
+
+def test_leaves_arbitrary_python_or_script_probes_untouched():
+    for command in (
+        "python3 -c \"import urllib.request; print(urllib.request.urlopen('https://example.test').status)\"",
+        "python probe.py --url https://example.test/api",
+    ):
+        assert normalize_http_proof_flags(command) == command
