@@ -84,7 +84,12 @@ def reserve_skill_view(
     vulnerability_class: str | None = None,
     candidate_source: str | None = None,
 ) -> SkillViewReservation:
-    """Reserve one Hermes read; reuse only a content-addressed receipt for this context."""
+    """Reserve one Hermes read for this session/context/skill.
+
+    The key is derived from ``(session, context generation, skill)`` — not from
+    the skill's content — so a second concurrent request in the same context
+    reuses the in-flight reservation instead of issuing a duplicate Hermes read.
+    """
     if not session_id.strip():
         raise ValueError("session_id is required")
     policy = validate_skill_selection(skill, phase, vulnerability_class, candidate_source)

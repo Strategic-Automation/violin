@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..core.commands.http_proof import has_capture_flag
+from ..core.commands.remote_shell import detect_remote_shell_pipeline
 from ..core.commands.targets import normalize_target, resolve_command_targets
 from ..core.engagement import hypotheses, state
 from ..core.engagement.hypothesis_record import normalize_hypothesis_id
@@ -69,6 +70,13 @@ def check_destructive_patterns(command: str) -> HypothesisResult:
         if re.search(pattern, command):
             result.add_error(reason)
             break
+    # Command-position-aware floor: a downloader piped into ANY shell (alternate,
+    # wrapped, quoted, or full-path) is blocked unconditionally on violin_exec /
+    # violin_exec_burst too, not only through the raw-terminal gate. The narrow
+    # ``(curl|wget) ... | sh`` regex above is retained but no longer the sole guard.
+    remote_shell = detect_remote_shell_pipeline(command)
+    if remote_shell:
+        result.add_error(remote_shell)
     return result
 
 

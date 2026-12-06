@@ -24,6 +24,7 @@ from ..core.commands.bash_ast import (
     parse_bash_segments,
     split_heredoc_body,
 )
+from ..core.commands.remote_shell import detect_remote_shell_pipeline
 from ..core.commands.targets import KNOWN_FILE_EXTENSIONS
 
 # ---------------------------------------------------------------------------
@@ -336,6 +337,14 @@ def block_terminal_command(command: str) -> str | None:
     """Return a block message for clearly target-touching raw terminal calls."""
     if not isinstance(command, str) or not command.strip():
         return None
+
+    # Unconditional floor: a downloader piped into any shell (or an alternate,
+    # wrapped, quoted, or full-path shell) executes remote code. This runs first
+    # and is command-position aware, so benign discovery/benign pipes that merely
+    # contain "sh" after a pipe are still admitted.
+    remote_shell = detect_remote_shell_pipeline(command)
+    if remote_shell:
+        return _message(remote_shell)
 
     # A shell fed by a here-document executes the body: scan it as its own
     # command. (Non-shell interpreters like python3 - <<EOF treat the body as
