@@ -72,6 +72,7 @@ comparison with autonomous pentest-agent designs.
 hermes profile install https://github.com/Strategic-Automation/violin
 hermes -p violin plugins disable violin_guard
 hermes -p violin plugins enable violin_guard --no-allow-tool-override
+hermes -p violin tools enable violin_guard
 hermes -p violin
 ```
 
@@ -80,7 +81,10 @@ plugin name, directory, and enabled configuration all use `violin_guard`, so
 Hermes can resolve its dependencies without a directory workaround. Installing
 dependencies into the development `.venv` does not install them into Hermes.
 The disable/enable cycle above forces dependency admission even when the profile
-configuration already enables the plugin. Verify registration after installation:
+configuration already enables the plugin, but it also drops `violin_guard` from
+`platform_toolsets.cli` — the trailing `tools enable violin_guard` restores the
+toolset so chat sessions expose the `violin_*` tools. Verify registration after
+installation:
 
 ```bash
 hermes -p violin plugins doctor ~/.hermes/profiles/violin/plugins/violin_guard --ci
@@ -90,6 +94,18 @@ hermes -p violin tools list
 Plugin Doctor should report 12 tools and 5 hooks, and `violin_guard` should appear
 as an enabled toolset. Restart Hermes after installation before starting an
 engagement. Reinstall the profile to migrate an older `violin-guard` installation.
+
+If a multiplexed gateway is already running when the profile is installed, its
+daemon process keeps the dependency environment it booted with and cannot see the
+newly admitted `violin_guard` dependencies, logging
+`Failed to load plugin 'violin_guard': No module named 'bashlex'` until it
+restarts. Restart it once after installation so the daemon loads them:
+
+```bash
+hermes gateway restart
+# or restart the service managing the gateway, e.g.:
+systemctl --user restart hermes-gateway.service
+```
 
 Then start with an authorized target and let Violin collect the scope before
 any target interaction:

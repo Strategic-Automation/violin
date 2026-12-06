@@ -103,9 +103,13 @@ RUN sed -i '/^\[tool\.pytest\.ini_options\]/,$d' /violin/pyproject.toml \
     && ! grep -q 'tool\.pytest' /violin/pyproject.toml
 
 # Install the violin profile into Hermes per official distribution.yaml spec
+# The plugin dependency admission cycle (disable then enable) drops
+# violin_guard from platform_toolsets.cli, so the toolset must be re-enabled
+# explicitly or CLI sessions expose no violin_* tools.
 RUN hermes profile install /violin --name violin -y \
     && hermes -p violin plugins disable violin_guard \
     && hermes -p violin plugins enable violin_guard --no-allow-tool-override \
+    && hermes -p violin tools enable violin_guard \
     && hermes -p violin plugins doctor /root/.hermes/profiles/violin/plugins/violin_guard --ci
 
 # Create home profile link so script paths resolve consistently under Hermes profile execution

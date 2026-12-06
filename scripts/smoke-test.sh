@@ -16,6 +16,34 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
+# ── Sanitize inherited PYTHONPATH ─────────────────────────────────────────────
+# A Hermes agent terminal can export PYTHONPATH pointing at Hermes's own
+# interpreter environment. Because Python prepends PYTHONPATH ahead of the
+# active virtualenv, foreign-ABI site-packages shadow this project's packages
+# (for example pydantic_core compiled for another Python version) and break
+# every python3 invocation below. Strip foreign-ABI package directories first.
+if [ -n "${PYTHONPATH:-}" ]; then
+  PYTHONPATH="$(python3 - <<'PY'
+import os
+import sys
+from pathlib import Path
+
+current = f"python{sys.version_info[0]}.{sys.version_info[1]}"
+kept = []
+for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+    if not entry:
+        continue
+    if Path(entry).name.lower() in {"site-packages", "dist-packages"}:
+        versions = [part for part in Path(entry).parts if part.startswith("python")]
+        if any(part != current for part in versions):
+            continue
+    kept.append(entry)
+sys.stdout.write(os.pathsep.join(kept))
+PY
+)"
+  export PYTHONPATH
+fi
+
 python3 scripts/violin_guard.py check-release
 
 SKILL_DIR="skills/pentest"
@@ -276,8 +304,12 @@ else
     exit 1
   fi
 
+  # The disable/enable admission cycle removes violin_guard from
+  # platform_toolsets.cli, so the toolset has to be re-enabled explicitly or
+  # chat sessions expose no violin_* tools.
   if hermes -p "$SMOKE_PROFILE" plugins disable violin_guard \
     && hermes -p "$SMOKE_PROFILE" plugins enable violin_guard --no-allow-tool-override \
+    && hermes -p "$SMOKE_PROFILE" tools enable violin_guard \
     && hermes -p "$SMOKE_PROFILE" plugins doctor violin_guard --ci; then
     pass "Guard runtime dependencies and registration verified"
   else

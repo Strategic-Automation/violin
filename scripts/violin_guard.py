@@ -9,9 +9,13 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .cli_environment import cli_imports
+    from .cli_environment import cli_imports, sanitize_foreign_paths
 else:
-    from cli_environment import cli_imports
+    from cli_environment import cli_imports, sanitize_foreign_paths
+
+# Drop foreign-ABI package directories inherited from the parent environment
+# before importing runtime dependencies or spawning child Python/pytest/ruff.
+sanitize_foreign_paths()
 
 with cli_imports():
     from plugins.violin_guard import handlers
