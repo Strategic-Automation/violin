@@ -317,6 +317,15 @@ def _block_terminal_segment(seg: CommandSegment) -> str | None:
     ):
         return None
 
+    # Read-only, host-local index lookups such as ``searchsploit <keyword>`` bind
+    # no port and touch no target: they are admitted here as ordinary non-local
+    # commands precisely because they are *not* in ``_LOCAL_COMMANDS``. Keeping
+    # them out of that set is deliberate, because it leaves every target literal
+    # in their arguments (an IP, domain, or URL) subject to the check below, so
+    # the target-touching admission rule is never weakened. The native runtime's
+    # foreground ``server``/``watch`` heuristic can still refuse the raw terminal
+    # form; ``skills/pentest/playbooks/tools.md`` documents the admitted form to
+    # use instead.
     if executable not in _LOCAL_COMMANDS and _has_target_literal_in_segment(seg):
         return _message("target host literal detected in the raw terminal command")
 
