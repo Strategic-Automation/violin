@@ -156,10 +156,10 @@ Each finding should include:
 | Measure | Description |
 |---|---|
 | **Avoid `os.system()` / `eval()` / `exec()`** | Never pass user input to shell execution functions. |
-| **Use parameterized APIs** | Instead of `os.system("ping " + host)`, use `subprocess.run(["ping", host])` which does not invoke the shell. |
+| **Use parameterized APIs** | Instead of `os.system("ping " + host)`, use `subprocess.run(["ping", host])` which avoids shell parsing. **Qualification:** `shell=False` / list-form invocation does not prevent argument, option, subcommand, or response/config-file injection if the invoked binary parses untrusted arguments as instructions — see `skills/web-app/playbooks/argument-injection.md` for parser-specific allowlisting and operand termination. |
 | **Input validation** | Whitelist allowed characters (e.g., IP addresses: digits and dots only). Reject everything else. |
 | **Sandboxing / containerization** | Run command-execution functionality in isolated containers with minimal OS footprint. |
-| **Disable shell invocation** | Use `subprocess.Popen` with `shell=False` (default). Avoid shell wrappers. |
+| **Disable shell invocation** | Use `subprocess.Popen` with `shell=False` (default) and avoid shell wrappers, combined with strict parser-aware argument allowlists (do not treat `shell=False` or `--` as universal fixes across all binaries). |
 | **Least privilege** | Application process should run as a non-root user with no write access to system directories. |
 | **WAF** | Layer 7 filtering for common command injection payloads (defense-in-depth). |
 

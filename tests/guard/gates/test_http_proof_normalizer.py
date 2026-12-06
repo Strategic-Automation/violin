@@ -130,6 +130,16 @@ def test_injects_i_into_every_client_in_compound_command():
     assert "curl -i -s https://duck-store.escape.tech/b" in out
 
 
+def test_injects_i_for_each_supported_posix_loop_probe():
+    for command in (
+        "for path in /a /b; do curl -sS https://example.test$path; done",
+        "while read path; do curl -sS https://example.test$path; done < paths.txt",
+    ):
+        normalized = normalize_http_proof_flags(command)
+        assert "curl -i" in normalized
+        assert normalized.count("curl -i") == 1
+
+
 def test_injects_i_into_mixed_clients_in_compound_command():
     cmd = "curl -s https://duck-store.escape.tech/a && wget -q https://duck-store.escape.tech/b"
     out = normalize_http_proof_flags(cmd)
@@ -151,3 +161,11 @@ def test_leaves_backtick_probe_captured_into_a_variable_untouched():
 def test_still_injects_when_stdout_reaches_the_receipt():
     cmd = "curl -s https://duck-store.escape.tech/api/v1/health; echo done"
     assert "-i" in normalize_http_proof_flags(cmd)
+
+
+def test_leaves_arbitrary_python_or_script_probes_untouched():
+    for command in (
+        "python3 -c \"import urllib.request; print(urllib.request.urlopen('https://example.test').status)\"",
+        "python probe.py --url https://example.test/api",
+    ):
+        assert normalize_http_proof_flags(command) == command

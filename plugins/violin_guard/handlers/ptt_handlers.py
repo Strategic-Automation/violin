@@ -98,9 +98,17 @@ def _validate_record_ptt_inputs(
         raise ValueError(f"PTT task {task!r} must sit below a valid Phase heading") from exc
     hypothesis_id = str(args.get("hypothesis_id") or "").strip()
     if requires_hypothesis(phase) and not hypothesis_id:
+        requested_status = str(args.get("status") or "[~]").strip()
+        transition = {
+            "[~]": "start/update",
+            "[x]": "close",
+            "[-]": "cancel/close",
+            "[!]": "block/review",
+        }.get(requested_status, "update")
         raise ValueError(
-            f"hypothesis_id is required for {phase.value} PTT work; create or select a canonical "
-            "H-XXX hypothesis first and pass hypothesis_id='H-XXX'"
+            f"hypothesis_id is required to start, update, or close {phase.value} PTT work "
+            f"(attempted transition: {transition} with status {requested_status!r}); "
+            "create or select a canonical H-XXX hypothesis first and pass hypothesis_id='H-XXX'"
         )
 
     vulnerability_class = ""
