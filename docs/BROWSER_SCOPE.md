@@ -1,0 +1,81 @@
+# Browser scope enforcement
+
+Browser tool calls are held to the engagement's `scope/scope.yaml` by a
+dedicated, **fail-closed** guard module:
+`plugins/violin_guard/gates/browser_scope.py`.
+
+This document records the enforcement owner, the first-request behavior, and
+the known limitations.
+
+## Enforcement owner
+
+Enforcement lives in the Violin Guard runtime hooks in
+`plugins/violin_guard/hooks.py`, which delegate to `browser_scope.py`:
+
+| Hook | Entry point | What it does |
+| --- | --- | --- |
+| `_pre_tool_call_hook` | `check_browser_pre_call(tool_name, args, eng_dir)` | Validates the **requested** destination before any network access. |
+| `_post_tool_call_hook` | `check_browser_post_result(tool_name, result, eng_dir)` | Inspects the returned tool output and **quarantines** out-of-scope transitions. |
+| (renderer) | `build_scope_policy(eng_dir)` | Emits a CDP / `Page.addScriptToEvaluateOnNewDocument`-compatible route guard that reuses the same allowlist. |
+
+The hooks are the always-on backstop. A browser engine that performs its own
+request interception can additionally install the injected route guard so the
+*renderer* refuses out-of-scope hops, not just the guard at tool boundaries.
+
+### Scoped tool surface
+
+`BROWSER_SCOPED_TOOLS` names every browser tool the gate inspects, including
+`browser_navigate`, `browser_click`, `browser_type`, `browser_select`,
+`browser_scroll`, `browser_exec`, `browser_evaluate`, `browser_snapshot`,
+`browser_get_images`, and their tab/history siblings.
+
+### What is validated
+
+* **Schemes.** `http`, `https`, `ws`, `wss` are permitted. `javascript:`,
+  `file:`, `ftp:`, `data:`, `blob:`, `about:` (other than `about:blank`), and
+  other escape schemes are refused for navigation, redirects, forms, and
+  WebSockets.
+* **Hosts.** Exact hosts, `*.wildcard` patterns, IPs, and CIDR/range members
+  from `scope.targets` are in scope. `scope.exclusions` always wins.
+* **Transitions.** `check_browser_transition(..., kind=...)` covers
+  `navigation`, `redirect`, `subresource`, `form`, `js_navigation`, `history`,
+  `websocket`, `frame`, `fetch`, `xhr`, `preload`, and `beacon`. WebSocket
+  kinds require `ws`/`wss`; the others require `http`/`https`.
+
+## First-request behavior
+
+`check_browser_pre_call` validates the requested URL **and** every explicit
+form / JavaScript / WebSocket / redirect target it can extract from the
+arguments, *before* the engine talks to the network. The initial navigation is
+checked itself — not only later redirects. It refuses when:
+
+* the destination host is out of scope or explicitly excluded;
+* the destination uses an escape scheme;
+* engagement scope is missing or invalid; or
+* a browser-scoped tool is called with **no** associated engagement (even when
+  the call carries no URL argument, because the engine may act on the current
+  page).
+
+Anything it cannot prove in scope is blocked — absence of evidence is a deny,
+never an allow.
+
+## Limitations
+
+The pre-call gate is **static**: it inspects the arguments the agent passed. It
+cannot see a server-side `30x` redirect that a browser engine follows *natively
+inside the renderer*. When the engine returns only the final page (no redirect
+chain, no subresource list), post-action inspection can detect a landing URL
+that is out of scope, but it cannot retroactively block the hop already taken.
+
+Operators who need strict network-level enforcement must attach runtime request
+interception — the injected `build_scope_policy` route guard or a CDP
+`Fetch` / `Network.setRequestInterception` handler. The Guard hooks remain the
+always-on backstop, not a substitute for renderer-level interception.
+
+## Tests
+
+Regression coverage lives in `tests/guard/gates/test_browser_scope.py` and
+covers allowed in-scope flows (navigation, redirect, subresource, form, JS
+navigation, history, WebSocket), rejected out-of-scope and excluded
+transitions, explicit escape schemes, missing/invalid scope fail-closed, and
+pre-call / post-result enforcement.

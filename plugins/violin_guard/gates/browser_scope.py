@@ -1,0 +1,621 @@
+"""Fail-closed browser scope enforcement for Violin Guard.
+
+Enforcement owner
+=================
+
+Browser scope is enforced by the Violin Guard runtime hooks in
+``plugins/violin_guard/hooks.py``:
+
+* ``_pre_tool_call_hook`` -> :func:`check_browser_pre_call` validates the
+  *requested* destination (navigation URL, ``browser_exec`` / ``browser_evaluate``
+  source, click/type/select target args, form actions, WebSocket endpoints)
+  **before** the browser engine is allowed to touch the network.
+* ``_post_tool_call_hook`` -> :func:`check_browser_post_result` inspects the
+  returned tool output (``url`` / ``final_url`` / ``redirect_chain`` /
+  ``subresources`` / ``websocket_urls`` / ``form_action`` / history) and
+  quarantines any transition that left the engagement scope.
+
+Both hooks are *fail-closed*: a missing, invalid, or unparsable engagement
+``scope.yaml`` blocks every browser tool call rather than silently allowing it.
+:func:`build_scope_policy` additionally exposes a CDP / ``Page``-injection
+compatible route guard so an engine that performs its own request interception
+can reuse the exact same host allowlist at runtime.
+
+First-request behavior
+======================
+
+``check_browser_pre_call`` validates the requested URL (and every explicit
+form / JS / WebSocket / redirect target discovered in the arguments) before any
+network access. It refuses when the destination host is out of scope, is
+explicitly excluded, uses an escape scheme (``javascript:``, ``file:``,
+``ftp:``, ``data:``, ...), or when engagement scope cannot be loaded. This is
+the "first request" gate: the initial navigation itself is checked, not only
+later redirects.
+
+Limitations
+===========
+
+The pre-call gate is static: it inspects the arguments the agent passed. It
+cannot see a server-side ``30x`` redirect that a browser engine follows
+*natively inside the renderer* unless runtime request interception is attached
+(the injected :func:`build_scope_policy` guard or a CDP ``Fetch`` /
+``Network.setRequestInterception`` handler). When the engine returns only the
+final page (no redirect chain, no subresource list), post-action inspection can
+detect a landing URL that is out of scope, but it cannot retroactively block the
+hop that was already taken. Operators relying on strict network-level
+enforcement must attach the injected route guard / CDP interception; the Guard
+hooks are the always-on backstop, not a replacement for renderer-level
+interception.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from yarl import URL
+
+from ..core.commands.targets import _host_in_scope_data, scope_hosts
+from ..core.engagement import state
+from .scope_gate import validate_scope
+
+__all__ = [
+    "ALLOWED_BROWSER_SCHEMES",
+    "BLOCKED_BROWSER_SCHEMES",
+    "BROWSER_SCOPED_TOOLS",
+    "TRANSITION_KINDS",
+    "build_scope_policy",
+    "check_browser_post_result",
+    "check_browser_pre_call",
+    "check_browser_transition",
+    "validate_browser_url",
+]
+
+# --------------------------------------------------------------------------- #
+# Tool surface
+# --------------------------------------------------------------------------- #
+
+#: Every browser tool whose arguments or results may name a network
+#: destination. Tools outside this set are ignored by the browser scope gate.
+BROWSER_SCOPED_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_navigate",
+        "browser_click",
+        "browser_type",
+        "browser_select",
+        "browser_scroll",
+        "browser_exec",
+        "browser_evaluate",
+        "browser_evaluate_js",
+        "browser_snapshot",
+        "browser_get_images",
+        "browser_get_text",
+        "browser_get_html",
+        "browser_get_console",
+        "browser_get_network",
+        "browser_screenshot",
+        "browser_hover",
+        "browser_drag",
+        "browser_press_key",
+        "browser_wait_for",
+        "browser_go_back",
+        "browser_go_forward",
+        "browser_tab",
+        "browser_new_tab",
+        "browser_close_tab",
+        "browser_back",
+        "browser_forward",
+    }
+)
+
+#: URL schemes that may legitimately reach the network from a browser.
+ALLOWED_BROWSER_SCHEMES: frozenset[str] = frozenset({"http", "https", "ws", "wss"})
+
+#: Schemes that must never be followed for a navigation/redirect/form/WS hop.
+BLOCKED_BROWSER_SCHEMES: frozenset[str] = frozenset(
+    {
+        "javascript",
+        "vbscript",
+        "file",
+        "ftp",
+        "ftps",
+        "data",
+        "blob",
+        "filesystem",
+        "chrome",
+        "chrome-extension",
+        "jar",
+        "view-source",
+        "about",
+        "resource",
+        "ms-msdt",
+        "search-ms",
+    }
+)
+
+#: Inert tokens that navigate nowhere and are always allowed.
+_INERT_TOKENS: frozenset[str] = frozenset({"about:blank"})
+
+#: Transition kinds understood by :func:`check_browser_transition`.
+TRANSITION_KINDS: frozenset[str] = frozenset(
+    {
+        "navigation",
+        "redirect",
+        "subresource",
+        "form",
+        "js_navigation",
+        "history",
+        "websocket",
+        "frame",
+        "fetch",
+        "xhr",
+        "preload",
+        "beacon",
+    }
+)
+
+#: Transition kinds that are carried over a WebSocket handshake.
+_WEBSOCKET_KINDS: frozenset[str] = frozenset({"websocket"})
+
+_TRANSITION_SCHEMES: dict[str, frozenset[str]] = {
+    **{kind: frozenset({"http", "https"}) for kind in TRANSITION_KINDS},
+    "websocket": frozenset({"ws", "wss"}),
+    "subresource": frozenset({"http", "https", "ws", "wss"}),
+}
+
+# --------------------------------------------------------------------------- #
+# URL and JavaScript extraction
+# --------------------------------------------------------------------------- #
+
+_URL_RE = re.compile(
+    r"(?i)\b(?:https?|wss?|ftps?|file|data|javascript|vbscript|blob|about|chrome-extension):"
+    r"[^\s\"'`<>(){}\[\]\\]+"
+)
+
+_JS_TARGET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # window.location = '...' / location.href = '...'
+    re.compile(r"""(?i)(?:window\s*\.\s*)?location(?:\.href)?\s*=\s*(['"`])(?P<url>.*?)\1"""),
+    # location.assign('...') / location.replace('...') / location.href='...'
+    re.compile(r"""(?i)location\.(?:href|assign|replace)\s*\(\s*(['"`])(?P<url>.*?)\1"""),
+    # history.pushState({}, '', '/x') / history.replaceState(...)
+    re.compile(
+        r"""(?i)history\.(?:pushState|replaceState)\s*\([^,]*,[^,]*,\s*(['"`])(?P<url>.*?)\1"""
+    ),
+    # navigation / fetch / websocket helpers: goto_url, new_tab, open, fetch, WebSocket, ...
+    re.compile(
+        r"""(?i)\b(?:goto_url|new_tab|navigate|fetch|open|sendBeacon|importScripts|"""
+        r"""WebSocket|EventSource)\s*\(\s*(['"`])(?P<url>.*?)\1"""
+    ),
+    # form action targets: action="..." / form.action = '...'
+    re.compile(r"""(?i)\b(?:form\.)?(?:action|href)\s*=\s*(['"`])(?P<url>.*?)\1"""),
+)
+
+_FORM_ACTION_ATTR_RE = re.compile(r"""(?i)<\s*form\b[^>]*?\baction\s*=\s*(['"])(?P<url>.*?)\1""")
+
+
+def _strip_quotes(value: str) -> str:
+    return value.strip().strip("'\"`")
+
+
+def _extract_js_targets(source: str) -> list[str]:
+    """Return ordered, de-duplicated URL-ish targets found in JS/HTML source."""
+    found: list[str] = []
+
+    def _add(candidate: str) -> None:
+        token = _strip_quotes(candidate)
+        if token and token not in found:
+            found.append(token)
+
+    for match in _URL_RE.finditer(source):
+        _add(match.group(0))
+    for pattern in _JS_TARGET_PATTERNS:
+        for match in pattern.finditer(source):
+            _add(match.group("url"))
+    for match in _FORM_ACTION_ATTR_RE.finditer(source):
+        _add(match.group("url"))
+    return found
+
+
+# --------------------------------------------------------------------------- #
+# Scope loading (fail-closed)
+# --------------------------------------------------------------------------- #
+
+
+def _scope_path_for(eng_dir: Path) -> Path:
+    if eng_dir.is_file():
+        return eng_dir
+    canonical = eng_dir / "scope" / "scope.yaml"
+    if canonical.exists():
+        return canonical
+    return canonical
+
+
+def _load_scope_data(eng_dir: str | Path) -> tuple[dict[str, Any] | None, str | None]:
+    """Return validated scope data or a fail-closed reason string."""
+    raw = str(eng_dir or "").strip()
+    if not raw:
+        return None, (
+            "browser scope is unavailable: no engagement directory was associated; "
+            "open an engagement (violin_status) before any browser tool call"
+        )
+    resolved = state.resolve_eng_dir(raw)
+    scope_path = _scope_path_for(resolved)
+    if not scope_path.exists():
+        return None, (
+            f"browser scope is unavailable: no scope.yaml for engagement {resolved} "
+            f"(expected {scope_path}); browser activity is blocked until scope is defined"
+        )
+    result = validate_scope(scope_path)
+    if result.errors:
+        return None, (
+            "browser scope is invalid; browser activity is blocked: " + "; ".join(result.errors)
+        )
+    data = result.scope_data
+    if not isinstance(data, dict):
+        return None, "browser scope is invalid: scope.yaml root must be a mapping"
+    return data, None
+
+
+# --------------------------------------------------------------------------- #
+# URL validation
+# --------------------------------------------------------------------------- #
+
+
+def _parse_url(candidate: str) -> URL | None:
+    try:
+        return URL(candidate)
+    except Exception:
+        return None
+
+
+def _out_of_scope_message(host: str, *, context: str, reason: str) -> str:
+    return (
+        f"browser scope violation ({context}): {reason} for host {host!r}; "
+        "host is not an authorized engagement target (see scope/scope.yaml). "
+        "The operator must confirm authorization before editing scope.yaml; "
+        "Violin never widens scope automatically."
+    )
+
+
+def validate_browser_url(
+    eng_dir: str | Path, url: str, *, context: str = "navigation"
+) -> str | None:
+    """Validate one browser URL against engagement scope, fail-closed.
+
+    Accepts ``http``/``https``/``ws``/``wss`` URLs (and the inert ``about:blank``
+    token). Returns ``None`` when the URL is in scope, otherwise an
+    operator-facing error string explaining why the hop is refused.
+    """
+    if isinstance(url, str) and url.strip().lower() in _INERT_TOKENS:
+        return None
+    if not isinstance(url, str) or not url.strip():
+        return f"browser scope violation ({context}): empty or non-string URL is not allowed"
+
+    parsed = _parse_url(url.strip())
+    if parsed is None:
+        return f"browser scope violation ({context}): URL {url!r} could not be parsed"
+
+    scheme = (parsed.scheme or "").lower()
+    if not scheme:
+        return (
+            f"browser scope violation ({context}): URL {url!r} is relative and has no origin; "
+            "resolve it against a validated page origin before requesting it"
+        )
+    if scheme in BLOCKED_BROWSER_SCHEMES:
+        return (
+            f"browser scope violation ({context}): scheme {scheme!r} is not a permitted "
+            "browser navigation/redirect/WebSocket scheme"
+        )
+    if scheme not in ALLOWED_BROWSER_SCHEMES:
+        return (
+            f"browser scope violation ({context}): unrecognized scheme {scheme!r}; "
+            "allowed schemes are http, https, ws, wss"
+        )
+
+    host = (parsed.host or "").lower().strip()
+    if not host:
+        return f"browser scope violation ({context}): URL {url!r} has no host"
+
+    port = parsed.port
+    if port is not None and not (0 < int(port) < 65536):
+        return f"browser scope violation ({context}): port {port} is out of range"
+
+    scope_data, reason = _load_scope_data(eng_dir)
+    if scope_data is None:
+        return reason
+
+    if not _host_in_scope_data(scope_data, host):
+        return _out_of_scope_message(
+            host,
+            context=context,
+            reason="destination is out of scope or explicitly excluded",
+        )
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Transition-level validation (redirects / subresources / forms / WS / history)
+# --------------------------------------------------------------------------- #
+
+
+def _resolve_destination(destination_url: str, origin_url: str | None) -> str | None:
+    """Resolve a possibly relative destination against the current page origin."""
+    if not isinstance(destination_url, str) or not destination_url.strip():
+        return None
+    candidate = destination_url.strip()
+    if URL(candidate).scheme:
+        return candidate
+    if origin_url:
+        with_origin = _parse_url(origin_url)
+        if with_origin is not None and with_origin.scheme:
+            try:
+                return str(with_origin.join(URL(candidate)))
+            except Exception:
+                return None
+    return None
+
+
+def check_browser_transition(
+    eng_dir: str | Path,
+    *,
+    destination_url: str,
+    kind: str,
+    origin_url: str | None = None,
+) -> str | None:
+    """Validate a browser transition (redirect, subresource, form, WS, ...).
+
+    ``kind`` selects the permitted scheme set (WebSocket kinds require
+    ``ws``/``wss``; navigation/redirect/form/history require ``http``/``https``).
+    Relative destinations are resolved against ``origin_url`` when supplied.
+    Returns ``None`` when allowed, else a fail-closed error string.
+    """
+    transition = (kind or "navigation").strip().lower()
+    if transition not in TRANSITION_KINDS:
+        return (
+            f"browser scope violation: unknown transition kind {kind!r}; "
+            f"expected one of {sorted(TRANSITION_KINDS)}"
+        )
+
+    resolved = _resolve_destination(destination_url, origin_url)
+    if resolved is None:
+        return (
+            f"browser scope violation ({transition}): destination {destination_url!r} "
+            "could not be resolved to an absolute URL"
+        )
+
+    if resolved.lower() in _INERT_TOKENS:
+        return None
+
+    parsed = _parse_url(resolved)
+    if parsed is None:
+        return (
+            f"browser scope violation ({transition}): destination {destination_url!r} "
+            "could not be parsed"
+        )
+    scheme = (parsed.scheme or "").lower()
+    permitted = _TRANSITION_SCHEMES[transition]
+    if scheme not in permitted:
+        return (
+            f"browser scope violation ({transition}): scheme {scheme!r} is not permitted for a "
+            f"{transition} transition (allowed: {', '.join(sorted(permitted))})"
+        )
+    return validate_browser_url(eng_dir, resolved, context=transition)
+
+
+# --------------------------------------------------------------------------- #
+# Pre-call enforcement
+# --------------------------------------------------------------------------- #
+
+
+def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return ``(kind, url)`` candidates from a tool call's arguments."""
+    candidates: list[tuple[str, str]] = []
+
+    if tool_name == "browser_navigate" and isinstance(args.get("url"), str):
+        candidates.append(("navigation", args["url"]))
+
+    if tool_name in {"browser_exec", "browser_evaluate", "browser_evaluate_js"}:
+        source = args.get("code") or args.get("script") or args.get("js") or ""
+        if isinstance(source, str) and source.strip():
+            for target in _extract_js_targets(source):
+                kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
+                candidates.append((kind, target))
+
+    for key in ("url", "href", "target", "destination", "action", "form_action"):
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            kind = "form" if key in {"action", "form_action"} else "navigation"
+            candidates.append((kind, value))
+
+    websocket = args.get("websocket_url") or args.get("ws_url")
+    if isinstance(websocket, str) and websocket.strip():
+        candidates.append(("websocket", websocket))
+
+    return candidates
+
+
+def check_browser_pre_call(
+    tool_name: str | None, args: Any, eng_dir: str | Path | None
+) -> str | None:
+    """Validate a browser tool call before any network access, fail-closed.
+
+    Returns ``None`` when the call is permitted, otherwise an operator-facing
+    block message. Unknown browser tools return ``None``; tools in
+    :data:`BROWSER_SCOPED_TOOLS` always require a loaded engagement scope.
+    """
+    if tool_name not in BROWSER_SCOPED_TOOLS:
+        return None
+    call_args = args if isinstance(args, dict) else {}
+
+    # Fail closed: a browser-scoped tool with no resolvable scope is blocked even
+    # when no URL argument is present, because the engine may still act on the
+    # current page.
+    scope_data, reason = _load_scope_data(eng_dir or "")
+    if scope_data is None:
+        return reason
+
+    for kind, url in _candidate_args_urls(tool_name, call_args):
+        origin = call_args.get("origin_url") or call_args.get("base_url")
+        error = check_browser_transition(
+            eng_dir or "",
+            destination_url=url,
+            kind=kind,
+            origin_url=origin if isinstance(origin, str) else None,
+        )
+        if error:
+            return error
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Post-result quarantine
+# --------------------------------------------------------------------------- #
+
+_TRANSITION_BY_RESULT_KEY: dict[str, str] = {
+    "url": "navigation",
+    "current_url": "navigation",
+    "final_url": "navigation",
+    "page_url": "navigation",
+    "location": "navigation",
+    "redirect_chain": "redirect",
+    "redirects": "redirect",
+    "subresources": "subresource",
+    "resources": "subresource",
+    "network_requests": "subresource",
+    "websocket_urls": "websocket",
+    "websockets": "websocket",
+    "form_action": "form",
+    "history": "history",
+}
+
+
+def _coerce_result_mapping(result: Any) -> dict[str, Any] | None:
+    if isinstance(result, dict):
+        return result
+    if isinstance(result, str):
+        text = result.strip()
+        if text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return None
+            return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def _iter_result_urls(result: Any) -> Iterable[tuple[str, str]]:
+    mapping = _coerce_result_mapping(result)
+    if mapping is None:
+        # A bare string result may still be a URL (e.g. current_location).
+        if isinstance(result, str):
+            for target in _extract_js_targets(result):
+                yield "navigation", target
+        return
+    for key, kind in _TRANSITION_BY_RESULT_KEY.items():
+        if key not in mapping:
+            continue
+        value = mapping[key]
+        values = value if isinstance(value, list) else [value]
+        for item in values:
+            if isinstance(item, str) and item.strip():
+                yield kind, item
+            elif isinstance(item, dict):
+                nested = item.get("url") or item.get("href") or item.get("location")
+                if isinstance(nested, str) and nested.strip():
+                    yield kind, nested
+
+
+def check_browser_post_result(
+    tool_name: str | None, result: Any, eng_dir: str | Path | None
+) -> str | None:
+    """Inspect browser tool output and quarantine out-of-scope transitions.
+
+    Returns ``None`` when every observed URL stays in scope, otherwise a
+    fail-closed quarantine message naming the offending transition.
+    """
+    if tool_name not in BROWSER_SCOPED_TOOLS:
+        return None
+
+    scope_data, reason = _load_scope_data(eng_dir or "")
+    if scope_data is None:
+        return reason
+
+    for kind, url in _iter_result_urls(result):
+        error = check_browser_transition(eng_dir or "", destination_url=url, kind=kind)
+        if error:
+            return f"browser result quarantined: {error}"
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Runtime route-guard policy / JS helper
+# --------------------------------------------------------------------------- #
+
+_SCOPE_POLICY_JS = """\
+(function () {
+  const ALLOWED = %(allowed)s;
+  const EXCLUDED = %(excluded)s;
+  const SCHEMES = %(schemes)s;
+  function matchHost(host, patterns) {
+    host = String(host || "").toLowerCase();
+    return patterns.some(function (p) {
+      if (p === host) return true;
+      return p.indexOf("*.") === 0 && host.length > p.length - 1 && host.slice(-(p.length - 1)) === p.slice(1) && host !== p.slice(2);
+    });
+  }
+  function inScope(raw) {
+    try {
+      const u = new URL(String(raw), (typeof location !== "undefined" && location.href) || undefined);
+      if (SCHEMES.indexOf(u.protocol) === -1) return false;
+      if (matchHost(u.hostname, EXCLUDED)) return false;
+      return matchHost(u.hostname, ALLOWED);
+    } catch (e) {
+      return false;
+    }
+  }
+  const guard = { inScope: inScope, allowed: ALLOWED, excluded: EXCLUDED };
+  if (typeof globalThis !== "undefined") { globalThis.__violinScopeGuard = guard; }
+  return guard;
+})();
+"""
+
+
+def build_scope_policy(eng_dir: str | Path) -> dict[str, Any]:
+    """Return a CDP/injection route-guard policy derived from engagement scope.
+
+    The returned mapping is JSON-serializable and safe to hand to a browser
+    renderer for ``Page.addScriptToEvaluateOnNewDocument`` or a CDP
+    ``Fetch``/``Network`` interceptor. The embedded JavaScript defines
+    ``globalThis.__violinScopeGuard.inScope(url)`` which mirrors the Python host
+    allowlist (exact hosts plus ``*.wildcard`` patterns). When scope is missing
+    or invalid the policy fails closed: ``ok`` is ``False`` and the allowlist is
+    empty so every destination is denied.
+    """
+    scope_data, reason = _load_scope_data(eng_dir)
+    if scope_data is None:
+        payload: dict[str, Any] = {
+            "ok": False,
+            "error": reason,
+            "allowed_hosts": [],
+            "excluded_hosts": [],
+            "schemes": sorted(f"{scheme}:" for scheme in ALLOWED_BROWSER_SCHEMES),
+        }
+    else:
+        allowed = sorted(scope_hosts(scope_data, "targets"))
+        excluded = sorted(scope_hosts(scope_data, "exclusions"))
+        payload = {
+            "ok": True,
+            "error": None,
+            "allowed_hosts": allowed,
+            "excluded_hosts": excluded,
+            "schemes": sorted(f"{scheme}:" for scheme in ALLOWED_BROWSER_SCHEMES),
+        }
+    payload["javascript"] = _SCOPE_POLICY_JS % {
+        "allowed": json.dumps(payload["allowed_hosts"]),
+        "excluded": json.dumps(payload["excluded_hosts"]),
+        "schemes": json.dumps(payload["schemes"]),
+    }
+    return payload
