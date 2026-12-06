@@ -7,6 +7,11 @@ from ..core.engagement import hypotheses, state
 from ..gates.scope_gate import load_scope
 from .base import _eng_path, _json, _serialize_errors
 
+_CANONICAL_SCHEMA = (
+    "hypotheses.md needs exactly one '## Active Theories' section; each record is "
+    "'### H-<number>: <title>' followed by '- **Field:** value' lines"
+)
+
 
 def _scope_hosts(eng_dir: str, target: str) -> set[str] | None:
     """Return canonical scope hosts, requiring a valid scope for targeted records.
@@ -48,4 +53,9 @@ def handle_record_hypothesis(args, **kwargs):
         ):
             state.record_research_attempt(eng_dir, "hypothesis_research", True)
     operation = "updated" if requested_id and hypothesis_record.id in existing else "created"
-    return _json("ok", operation=operation, hypothesis=hypothesis_record.to_dict())
+    return _json(
+        "ok",
+        operation=operation,
+        hypothesis=hypothesis_record.to_dict(),
+        canonical_schema=_CANONICAL_SCHEMA,
+    )

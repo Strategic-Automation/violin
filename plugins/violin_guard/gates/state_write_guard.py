@@ -1,0 +1,113 @@
+"""Fail-closed protection for guard-owned engagement state files.
+
+``hypotheses.md`` and ``state/ptt.md`` are written by guard tools
+(``violin_record_hypothesis`` / ``violin_record_ptt``). A raw ``write_file`` of
+the whole document can silently discard records the guard already persisted —
+the observed failure dropped rows written by the guard until the phase gate
+blocked, with no error at write time.
+
+``check_state_file_write`` inspects the prospective content of a bulk write and
+refuses when it would drop existing records, unless the caller explicitly
+confirms the destructive overwrite. It never mutates the file and never raises
+on malformed input: an unparseable existing board is treated as protected.
+
+Hook wiring (owned by ``hooks.py``, wired during merge): in
+``_pre_tool_call_hook`` add, before other dispatch::
+
+    if tool_name == "write_file":
+        block = check_state_file_write(args.get("path", ""), args.get("content", ""))
+        if block:
+            return {"action": "block", "message": block}
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from ..core.engagement import hypotheses
+
+__all__ = ["check_state_file_write"]
+
+# Canonical PTT task rows are the first cell of a pipe-table row, e.g.
+# ``| PT-001 | [ ] | Task | Notes |``. Prose references to ``PT-XXX`` are not
+# rows and must not be read as records.
+_PTT_ROW_ID = re.compile(r"^\|\s*(PT-[\w-]+)\s*\|", re.MULTILINE)
+
+
+def check_state_file_write(
+    path: str | Path,
+    content: str,
+    *,
+    confirm: bool = False,
+) -> str | None:
+    """Return a block reason if writing ``content`` to ``path`` drops records.
+
+    ``None`` means the write is safe (or the file is not guard-owned). The check
+    is fail-closed: a board that cannot be parsed counts as protected.
+    """
+    target = Path(path)
+    if confirm:
+        return None
+    if target.name == "hypotheses.md":
+        return _check_hypothesis_board_write(target, content)
+    if target.name == "ptt.md":
+        return _check_ptt_write(target, content)
+    return None
+
+
+def _check_hypothesis_board_write(target: Path, content: str) -> str | None:
+    if not target.exists():
+        return None
+    try:
+        existing = hypotheses.parse_hypotheses(target)
+    except (ValueError, OSError) as exc:
+        return (
+            f"refusing to overwrite {target.name}: the existing board cannot be parsed "
+            f"({exc}); repair it with violin_record_hypothesis or pass explicit confirmation"
+        )
+    existing_ids = {record.id for record in existing}
+    if not existing_ids:
+        return None
+    try:
+        incoming = hypotheses.parse_hypotheses_from_text(content)
+    except ValueError as exc:
+        return (
+            f"refusing to overwrite {target.name}: the new content is not a valid canonical "
+            f"board ({exc}); this write would discard guard-written record(s) "
+            f"{_format_ids(existing_ids)}. Preserve them and use the canonical "
+            "'### H-<number>: <title>' shape"
+        )
+    discarded = sorted(existing_ids - {record.id for record in incoming})
+    if discarded:
+        return (
+            f"refusing to overwrite {target.name}: it would discard guard-written "
+            f"record(s) {', '.join(f'H-{identifier}' for identifier in discarded)}. Preserve "
+            "the existing records in the new content, update them with "
+            "violin_record_hypothesis, or pass explicit confirmation"
+        )
+    return None
+
+
+def _check_ptt_write(target: Path, content: str) -> str | None:
+    if not target.exists():
+        return None
+    try:
+        existing_text = target.read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"refusing to overwrite {target.name}: existing file unreadable ({exc})"
+    existing_ids = set(_PTT_ROW_ID.findall(existing_text))
+    if not existing_ids:
+        return None
+    discarded = sorted(existing_ids - set(_PTT_ROW_ID.findall(content)))
+    if discarded:
+        return (
+            f"refusing to overwrite {target.name}: it would drop guard-managed task(s) "
+            f"{', '.join(discarded)}. Preserve the existing rows, update them with "
+            "violin_record_ptt, or pass explicit confirmation"
+        )
+    return None
+
+
+def _format_ids(identifiers: set[str]) -> str:
+    return ", ".join(f"H-{identifier}" for identifier in sorted(identifiers))

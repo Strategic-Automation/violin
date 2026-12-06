@@ -5,6 +5,7 @@ Creates guard-clean artifacts from templates. No subprocess calls.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from ..results import GuardResult
 __all__ = [
     "init_engagement",
     "check_bootstrap",
+    "seed_guard_state",
     "BootstrapResult",
 ]
 
@@ -44,7 +46,16 @@ _REPAIR_TEMPLATES = {
         "skills/pentest/templates/methodology-gates.yaml",
         None,
     ),
+    Path("state/checkpoint.json"): ("skills/pentest/templates/checkpoint.json", None),
 }
+
+# Guard-owned state files both ``init_engagement`` and the benchmark harness
+# must seed. Kept in ``_REPAIR_TEMPLATES`` order so auto-repair/init remain
+# consistent; ``seed_guard_state`` re-uses the same creation path.
+_GUARD_STATE_REL = (
+    Path("state/checkpoint.json"),
+    Path("state/methodology-gates.yaml"),
+)
 
 
 _ARTIFACT_DIRECTORIES = (
@@ -85,6 +96,37 @@ def _profile_root() -> Path:
     return Path(__file__).resolve().parents[4]
 
 
+def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
+    """Render the checkpoint template into a valid initial state document.
+
+    The shipped template carries placeholders (``$ENG_DIR``, ``target-YYYY-MM-DD``,
+    a dummy timestamp); a real initial checkpoint must carry the resolved paths,
+    engagement id, and a concrete ``last_checkpoint`` so resuming sessions read
+    usable state rather than template tokens.
+    """
+    try:
+        data = json.loads(template_content)
+    except json.JSONDecodeError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("version", 1)
+    data["engagement_id"] = f"{host}-{date.today().isoformat()}"
+    data["eng_dir"] = str(eng_dir)
+    data["last_checkpoint"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for key, default in (
+        ("scope_file", "scope/scope.yaml"),
+        ("phase_current", "SCOPING"),
+        ("ptt_file", "state/ptt.md"),
+        ("history_file", "state/history.md"),
+        ("hypotheses_file", "hypotheses.md"),
+        ("phase_summary_file", "state/phase-summary.md"),
+        ("open_items", []),
+    ):
+        data.setdefault(key, default)
+    return json.dumps(data, indent=2) + "\n"
+
+
 def _create_artifact(
     eng_dir: Path,
     rel: Path,
@@ -117,6 +159,8 @@ def _create_artifact(
             )
             if ctf:
                 content = _ctf_ptt(host or _derive_host(eng_dir))
+        if rel == Path("state/checkpoint.json"):
+            content = _render_checkpoint(eng_dir, host or _derive_host(eng_dir), content)
         atomic_text(target, content)
 
 
@@ -206,6 +250,33 @@ def _ctf_scope(host: str) -> dict:
     }
 
 
+def seed_guard_state(
+    eng_dir: str | Path,
+    host: str | None = None,
+    *,
+    ctf: bool = False,
+) -> list[str]:
+    """Create the guard-owned state files idempotently; return created rel paths.
+
+    Seeds ``state/checkpoint.json`` and ``state/methodology-gates.yaml`` from
+    their templates. Existing files are left untouched, so an operator's
+    caller-authored state is never clobbered and the call is safe to repeat.
+    Shared by ``init_engagement`` and the benchmark harness so both produce the
+    same required state.
+    """
+    eng_dir = resolve_eng_dir(eng_dir)
+    resolved_host = (host or "").strip() or _derive_host(eng_dir)
+    created: list[str] = []
+    for rel in _GUARD_STATE_REL:
+        template_rel, placeholder = _REPAIR_TEMPLATES[rel]
+        target = eng_dir / rel
+        if target.exists():
+            continue
+        _create_artifact(eng_dir, rel, template_rel, placeholder, resolved_host, ctf)
+        created.append(rel.as_posix())
+    return created
+
+
 def init_engagement(
     eng_dir: str | Path, host: str | None = None, *, ctf: bool = False, session_id: str = ""
 ) -> int:
@@ -226,6 +297,10 @@ def init_engagement(
                 continue
             _create_artifact(eng_dir, rel, template_rel, placeholder, host, ctf)
             result.add_info(f"created {rel}")
+        # Re-run the shared guard-state seeder so the required state files are
+        # produced by one explicit path (idempotent: the loop above already
+        # created them and this is a no-op).
+        seed_guard_state(eng_dir, host, ctf=ctf)
 
         if ctf:
             scope_path = eng_dir / "scope" / "scope.yaml"
@@ -275,6 +350,7 @@ def check_bootstrap(
         (eng_dir / "state" / "ptt.md", "Pentesting Task Tree"),
         (eng_dir / "hypotheses.md", "hypothesis board"),
         (eng_dir / "state" / "history.md", "command history"),
+        (eng_dir / "state" / "checkpoint.json", "checkpoint state file"),
     ]
 
     for path, label in required:
@@ -319,6 +395,10 @@ def check_bootstrap(
     if eng_dir.exists() and not (eng_dir / "state" / "history.md").exists():
         result.add_info(
             'initialize command history with: echo "# Command History — $(date +%F)" > <ENG_DIR>/state/history.md'
+        )
+    if eng_dir.exists() and not (eng_dir / "state" / "checkpoint.json").exists():
+        result.add_info(
+            "create the resume checkpoint with: cp skills/pentest/templates/checkpoint.json <ENG_DIR>/state/checkpoint.json"
         )
 
     # Stale PTT detection (warn only on resumed sessions where history contains executed commands)
@@ -410,6 +490,8 @@ def _auto_repair_corrupt_artifacts(eng_dir: Path, result: BootstrapResult) -> Bo
         "state/ptt.md",
         "hypotheses.md",
         "state/history.md",
+        "state/checkpoint.json",
+        "checkpoint state file",
     }
     for error in result.errors:
         e_norm = error.replace("\\", "/")
