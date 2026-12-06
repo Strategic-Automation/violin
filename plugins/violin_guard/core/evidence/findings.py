@@ -291,6 +291,11 @@ def submit_finding(
             **record,
             "duplicate": index is not None,
             "receipt_validation": "verified",
+            # Sealed files a cited receipt can no longer vouch for (bytes changed,
+            # removed, or replaced). Authentication is per file, so these never
+            # block a finding that rests on intact evidence — but closeout and the
+            # verification response surface them instead of hiding the staleness.
+            "stale_evidence": sorted(stale_paths),
             "warnings": _proof_byte_warnings(engagement, verified_paths, record["evidence_paths"]),
         }
 
