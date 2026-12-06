@@ -35,6 +35,22 @@ from .execution_support import (
 )
 
 
+def _safe_exit_code(terminal: dict[str, Any]) -> int:
+    """Return a terminal record's exit code, tolerating a missing/``null`` value.
+
+    A finalizing manifest may carry ``terminal.exit_code: null`` (or a non-numeric
+    string) when a monitor wrote a partial intent. ``int(None)`` raises
+    ``TypeError`` and would crash the status path; default to ``-1`` instead.
+    """
+    value = terminal.get("exit_code")
+    if value is None:
+        return -1
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return -1
+
+
 def _finalize_execution(
     *,
     engagement: Path,
@@ -103,7 +119,7 @@ def _finalize_execution(
         engagement,
         command,
         phase,
-        int(terminal["exit_code"]),
+        _safe_exit_code(terminal),
         str(record.get("evidence_paths", {}).get("manifest") or ""),
         status=str(terminal["status"]),
         execution_id=execution_id,
@@ -118,6 +134,7 @@ def _finalize_execution(
             raise RuntimeError("execution terminal intent disappeared during finalization")
         receipt = {key: value for key, value in record.items() if key != "terminal"}
         receipt.update(terminal)
+        receipt["exit_code"] = _safe_exit_code(terminal)
         receipt["receipt_kind"] = "execution"
         receipt["history_recorded"] = True
         receipt = seal_execution_receipt(receipt, engagement)
@@ -220,7 +237,23 @@ def _start_background_monitor(
         daemon=True,
         name=f"violin-exec-{execution_id[:8]}",
     )
-    monitor.start()
+    try:
+        monitor.start()
+    except Exception:
+        # The monitor thread could not be created (e.g. resource exhaustion or
+        # interpreter shutdown). The subprocess is already running but untracked,
+        # so terminate it and finalize the receipt here rather than orphaning it.
+        # Re-raise so the caller's outer handler records the failure consistently.
+        with contextlib.suppress(Exception):
+            _terminate_process(proc)
+        with contextlib.suppress(Exception):
+            _finalize_execution(
+                engagement=engagement,
+                manifest_path=manifest_path,
+                exit_code=-1,
+                status_name="failed_to_track",
+            )
+        raise
     output_locks.transfer()
     return {
         **record,
@@ -255,7 +288,7 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
             record = _finalize_execution(
                 engagement=engagement,
                 manifest_path=manifest_path,
-                exit_code=int(terminal.get("exit_code", -1)),
+                exit_code=_safe_exit_code(terminal),
                 status_name=str(terminal.get("status") or "lost"),
                 timed_out=bool(terminal.get("timed_out")),
                 cancelled=bool(terminal.get("cancelled")),
@@ -306,7 +339,7 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
                     return _finalize_execution(
                         engagement=engagement,
                         manifest_path=manifest_path,
-                        exit_code=int(terminal.get("exit_code", -1)),
+                        exit_code=_safe_exit_code(terminal),
                         status_name=str(terminal.get("status") or "lost"),
                         timed_out=bool(terminal.get("timed_out")),
                         cancelled=bool(terminal.get("cancelled")),
