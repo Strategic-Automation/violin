@@ -169,7 +169,20 @@ def check_hypothesis_freshness(
     is_operational_task = bool(task_id and task_id.strip().upper() in {"PT-103", "PT-104"})
 
     hyp_path = eng_dir / "hypotheses.md"
-    hyps = hypotheses.parse_hypotheses(hyp_path)
+    try:
+        hyps = hypotheses.parse_hypotheses(hyp_path)
+    except ValueError as exc:
+        # A structurally broken board (duplicate/missing '## Active Theories',
+        # malformed heading) raises during parse. Fail closed with the same
+        # diagnostic shape as the empty-board branch instead of crashing.
+        result.add_error(
+            f"phase {phase.value} requires at least one hypothesis in hypotheses.md. "
+            f"The board is not canonical: {exc}. "
+            f"{hypotheses.describe_hypotheses_board(hyp_path)}. "
+            f"Use violin_record_hypothesis (e.g. id='H-001' title='...' target='...' "
+            f"phase='{phase.value}' status='Candidate') to record a canonical hypothesis."
+        )
+        return result
 
     if not hyps:
         if phase == Phase.EXPLOITATION and is_operational_task and not hypothesis_id:
@@ -179,6 +192,7 @@ def check_hypothesis_freshness(
             return result
         result.add_error(
             f"phase {phase.value} requires at least one hypothesis in hypotheses.md. "
+            f"{hypotheses.describe_hypotheses_board(hyp_path)}. "
             f"Use violin_record_hypothesis (e.g. id='H-001' title='...' target='...' "
             f"phase='{phase.value}' status='Candidate') before executing target commands."
         )

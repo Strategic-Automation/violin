@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 from yarl import URL
 
+from plugins.violin_guard.core.engagement import bootstrap
 from plugins.violin_guard.gates.command import validate_scope
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -176,12 +177,22 @@ def init_benchmark_engagement(eng_dir: Path, target: str) -> None:
         encoding="utf-8",
     )
 
+    host = URL(target).host or target
     hyp_md = eng_dir / "hypotheses.md"
     hyp_md.write_text(
-        """# Hypothesis Board
-### H-001: Initial Target Assessment
-**Status:** Candidate
-""",
+        "\n".join(
+            [
+                "# Hypothesis Board",
+                "",
+                "## Active Theories",
+                "",
+                "### H-001: Initial Target Assessment",
+                "- **Status:** Candidate",
+                "- **Phase:** VULN_RESEARCH",
+                f"- **Target:** {host}",
+                "",
+            ]
+        ),
         encoding="utf-8",
     )
 
@@ -227,3 +238,8 @@ CRITICAL: Whenever you inspect or read the guard codebase (e.g. plugins/violin_g
         "# Command History Log\n# Format: TIMESTAMP | PHASE | TARGET | CMD\n",
         encoding="utf-8",
     )
+
+    # Seed the shared guard state (state/checkpoint.json + methodology-gates.yaml)
+    # through the same helper init_engagement uses so a benchmark engagement is
+    # a valid guard engagement.
+    bootstrap.seed_guard_state(eng_dir, host)
