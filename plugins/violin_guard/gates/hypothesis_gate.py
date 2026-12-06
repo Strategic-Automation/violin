@@ -102,12 +102,22 @@ def check_http_proof_flags(command: str) -> HypothesisResult:
     return result
 
 
+# HTTP(S) URL tokens: their path components are remote, not local filesystem
+# paths, so a remote `/engagements/<name>` segment must not be read as a local
+# engagement reference.
+_URL_TOKEN_RE = re.compile(r"""(?i)\bhttps?://[^\s'"`|]+""")
+
+
 def check_cross_engagement_paths(command: str, active_eng_dir: Path) -> HypothesisResult:
     """Block commands that reference a foreign engagement directory under engagements/."""
     result = HypothesisResult()
+    # Exclude HTTP(S) URLs before scanning so remote path segments are never
+    # mistaken for local engagement directories; a local path that names a
+    # foreign engagement (outside any URL) is still rejected.
+    scannable = _URL_TOKEN_RE.sub(" ", command)
     pattern = r"(?i)(?:[/\\]|^)engagements[/\\]([a-zA-Z0-9_-]+)\b"
     active_name = active_eng_dir.name
-    for match in re.finditer(pattern, command):
+    for match in re.finditer(pattern, scannable):
         ref_name = match.group(1)
         if ref_name != active_name:
             result.add_error(

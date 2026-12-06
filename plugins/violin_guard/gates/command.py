@@ -135,8 +135,12 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
     artifact_result = check_local_artifact_paths(args.command)
     result.infos.extend(artifact_result.infos)
 
-    # 3. Session identity gate
-    session_id = state.resolve_session_id(eng_dir, args.session_id)
+    # 3. Session identity gate — resolve the hook-recorded session identity only.
+    # args.session_id is a transport echo the model can read from
+    # violin_status.skill.session_id, so a caller-supplied value must not satisfy
+    # the binding gate on its own; the runtime hook records the authoritative id
+    # (state.resolve_session_id with no caller fallback).
+    session_id = state.resolve_session_id(eng_dir)
     if not session_id:
         result.add_error(
             "session_id is required for the skill receipt gate — pass a session_id "

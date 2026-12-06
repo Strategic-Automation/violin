@@ -9,7 +9,13 @@ from plugins.violin_guard.core import schemas
 from plugins.violin_guard.core.evidence import findings, receipt_integrity
 
 
-def test_updates_accumulate_more_receipts_than_one_request_allows(tmp_path, monkeypatch):
+def test_updates_accumulate_receipts_up_to_the_record_cap(tmp_path, monkeypatch):
+    """#285: the stored record carries the same provenance bounds as a submission.
+
+    A finding still accumulates receipts across submissions, but the canonical
+    record is capped at eight — a batch that would push it over is rejected
+    without disturbing the stored record.
+    """
     monkeypatch.setattr(receipt_integrity, "_RUNTIME_KEY", b"f" * 32)
     monkeypatch.setattr(receipt_integrity, "_RUNTIME_SIGNING_KEY", None)
     receipts = []
@@ -32,19 +38,31 @@ def test_updates_accumulate_more_receipts_than_one_request_allows(tmp_path, monk
         receipts.append(relative)
 
     claim = {"title": "One finding", "severity": "High", "summary": "Verified proof"}
-    for batch in (receipts[:8], receipts[8:]):
+    # Each request carries at most eight receipts; the record accumulates them up
+    # to its cap across two submissions.
+    for batch in (receipts[:4], receipts[4:8]):
         schemas.SubmitFindingArgsModel(eng_dir=str(tmp_path), receipt_paths=batch, **claim)
         findings.submit_finding(tmp_path, receipt_paths=batch, **claim)
     stored = findings.load_findings(tmp_path)
     assert len(stored) == 1
-    assert stored[0]["receipt_paths"] == receipts
-    assert len(stored[0]["execution_ids"]) == 9
+    assert stored[0]["receipt_paths"] == receipts[:8]
+    assert len(stored[0]["execution_ids"]) == 8
     findings.generate_report_md(tmp_path, target="example.test")
+
+    # A further submission that would exceed the record cap is rejected and leaves
+    # the stored record untouched.
+    path = tmp_path / findings.FINDINGS_PATH
+    before = path.read_bytes()
+    with pytest.raises(ValidationError):
+        findings.submit_finding(tmp_path, receipt_paths=receipts[8:], **claim)
+    assert path.read_bytes() == before
+    assert len(findings.load_findings(tmp_path)[0]["receipt_paths"]) == 8
+
+    # A single request still cannot carry more than eight receipts.
     with pytest.raises(ValidationError):
         schemas.SubmitFindingArgsModel(eng_dir=str(tmp_path), receipt_paths=receipts, **claim)
 
-    path = tmp_path / findings.FINDINGS_PATH
-    before = path.read_bytes()
+    # An invalid claim is rejected before the store is written.
     with pytest.raises(ValidationError):
         findings.submit_finding(
             tmp_path, receipt_paths=receipts[-1:], **{**claim, "severity": "invalid"}

@@ -235,6 +235,58 @@ def test_adapter_returns_structured_success_and_failure() -> None:
     assert failure.view("pentest").error == "not installed"
 
 
+def test_binding_readiness_compares_the_bindings_own_session(tmp_path: Path) -> None:
+    """binding_readiness must judge the binding's session, not the store context.
+
+    The store's context.session_id can be advanced by a later delivery in another
+    session while the task binding keeps its own session_id; comparing the
+    binding's field keeps this layer in agreement with check_skill_binding.
+    """
+
+    delivery = _deliver(tmp_path)
+    bind_task(tmp_path, task_id="PT-001", delivery_id=delivery.id)
+
+    state_path = tmp_path / "state" / "skills.json"
+    data = json.loads(state_path.read_text(encoding="utf-8"))
+    data["context"]["session_id"] = "advanced-context"
+    state_path.write_text(json.dumps(data), encoding="utf-8")
+
+    binding, reason = binding_readiness(tmp_path, task_id="PT-001", session_id="session-a")
+    assert reason is None
+    assert binding is not None
+
+    rejected, rejected_reason = binding_readiness(
+        tmp_path, task_id="PT-001", session_id="advanced-context"
+    )
+    assert rejected is None
+    assert rejected_reason is not None and "different session" in rejected_reason
+
+
+def test_skill_binding_layers_agree_on_the_bound_session(tmp_path: Path) -> None:
+    from plugins.violin_guard.core.engagement.phases import Phase
+    from plugins.violin_guard.gates.hypothesis_gate import check_skill_binding
+
+    delivery = _deliver(tmp_path)
+    bind_task(tmp_path, task_id="PT-001", delivery_id=delivery.id)
+
+    state_path = tmp_path / "state" / "skills.json"
+    data = json.loads(state_path.read_text(encoding="utf-8"))
+    data["context"]["session_id"] = "advanced-context"
+    state_path.write_text(json.dumps(data), encoding="utf-8")
+
+    binding, reason = binding_readiness(tmp_path, task_id="PT-001", session_id="session-a")
+    assert reason is None and binding is not None
+    assert not check_skill_binding(tmp_path, "PT-001", "session-a", Phase.RECON).errors
+
+    store_binding, store_reason = binding_readiness(
+        tmp_path, task_id="PT-001", session_id="advanced-context"
+    )
+    gate_result = check_skill_binding(tmp_path, "PT-001", "advanced-context", Phase.RECON)
+    assert store_binding is None and store_reason is not None
+    assert "different session" in store_reason
+    assert any("different session" in error for error in gate_result.errors)
+
+
 def test_skill_preparation_rechecks_content_before_reusing_receipt(tmp_path: Path) -> None:
     from plugins.violin_guard.handlers.base import _prepare_skill_reservation_payload
 
