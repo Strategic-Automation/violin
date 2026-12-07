@@ -18,9 +18,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "packaging>=24,<27",
-    "pytest>=9.0.3,<10",
-    "ruff>=0.11,<0.17",
+    "packaging>=26.4,<27",
+    "pytest>=9.2.0,<10",
+    "ruff>=0.17.6,<0.18",
 ]
 
 [tool.ruff]
