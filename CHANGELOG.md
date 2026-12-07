@@ -1,5 +1,39 @@
 # Changelog
 
+## 4.1.0
+
+### Added
+
+- Add a routed `network-services` specialist skill and deterministic per-service coverage obligations (TCP/UDP, IPv6, deduplication, unknown-service fallback, auth gating) so service enumeration produces dispositioned route obligations.
+- Add an independent Photoview 2.4.0 comparison benchmark workflow so Violin's result can be reproduced against a second target family instead of a single target.
+
+### Security
+
+- Enforce browser scope fail-closed before and after every browser call: redirects, subresources, form submissions, JavaScript navigation, history changes, and WebSockets that leave the engagement scope are denied and reported.
+- Provision a private mode-0600 Ed25519 receipt signing key for native Hermes profiles, require Ed25519 when a key is loaded, fail fast on malformed keys, and surface per-file stale evidence in `violin_submit_finding` and `generate-closeout`.
+- Enforce stored-finding provenance caps (`receipt_paths` <= 8, `evidence_paths` <= 16) for new and updated records while keeping legacy pre-cap records readable for reporting, and pin uncited-receipt rejection.
+- Add an AST remote-shell deny check that blocks denied remote execution shapes without blocking tool discovery.
+
+### Fixed
+
+- Stop treating URL path segments as foreign engagement directories, so cross-engagement detection only fires on real engagement paths.
+- Align the two skill-binding session checks and stop trusting caller-supplied `session_id`.
+- Align required engagement state with initialization and diagnose non-canonical hypotheses so a hand-written `hypotheses.md` parses to records instead of reporting "no hypothesis".
+- Admit short-lived local lookups whose arguments contain `server` or `watch` without relaxing the long-running-service policy.
+- Clarify short credential masking in native tool display and distinguish secret masking from report changes.
+- Keep the live benchmark runtime container attached to the target network and document local lookups and display masking.
+- Sanitize inherited foreign `PYTHONPATH` in the Violin CLI and re-enable the `violin_guard` CLI toolset after plugin dependency admission.
+- Replace the unsupported `display.tool_progress` value with a supported mode.
+- Replace `term.isupper()` benchmark sentinel routing with an explicit registry so uppercase literals match case-insensitively, and preserve stdout consumers in `http_proof` with nested-span safety.
+
+### Changed
+
+- Remove the phantom `tirith` dependency, redundant `guard-check`/`lint` workflows, and dead runtime code, and regenerate `uv.lock`.
+- Remove orphaned skill files, align skill routing with canonical `vuln_class` routes, and deduplicate repeated rate-limit and PTAI rules.
+- Restore area labelling for same-repository pull requests and automatic issue closure from trusted `dev` pushes.
+- Resolve Vite build dependency advisories in the documentation site and align navigation, sitemap, and styling across pages.
+- Launch the Violin sponsorship programme with a dedicated sponsor page and README entry.
+
 ## 4.0.1
 
 ### Added
