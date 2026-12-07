@@ -2,14 +2,17 @@
 
 import copy
 import ipaddress
+import json
 import shutil
 import tempfile
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import yaml
 from yarl import URL
 
+from plugins.violin_guard.core.engagement import bootstrap
 from plugins.violin_guard.gates.command import validate_scope
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -176,12 +179,27 @@ def init_benchmark_engagement(eng_dir: Path, target: str) -> None:
         encoding="utf-8",
     )
 
+    host = URL(target).host or target
     hyp_md = eng_dir / "hypotheses.md"
     hyp_md.write_text(
-        """# Hypothesis Board
-### H-001: Initial Target Assessment
-**Status:** Candidate
-""",
+        "\n".join(
+            [
+                f"# Hypothesis Board — {host}",
+                "",
+                "## Active Theories",
+                "",
+                "<!-- Add hypotheses using violin_record_hypothesis (### H-001: <title> / - **Status:** Candidate). -->",
+                "",
+                "## Observations (ungrouped)",
+                "",
+                "## Decoy Trail",
+                "",
+                "## Research Log",
+                "",
+                "## Resolved Theories",
+                "",
+            ]
+        ),
         encoding="utf-8",
     )
 
@@ -227,3 +245,29 @@ CRITICAL: Whenever you inspect or read the guard codebase (e.g. plugins/violin_g
         "# Command History Log\n# Format: TIMESTAMP | PHASE | TARGET | CMD\n",
         encoding="utf-8",
     )
+
+    # Seed the shared guard state (state/checkpoint.json + methodology-gates.yaml)
+    # through the same helper init_engagement uses so a benchmark engagement is
+    # a valid guard engagement.
+    bootstrap.seed_guard_state(eng_dir, host)
+
+
+def write_optional_outputs(
+    json_out: Path | None,
+    markdown_out: Path | None,
+    payload: Any,
+    markdown: str,
+    *,
+    verbose: bool = False,
+) -> None:
+    """Write optional benchmark JSON and Markdown outputs with explicit UTF-8."""
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        if verbose:
+            print(f"Wrote JSON results to {json_out}")
+    if markdown_out is not None:
+        markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        markdown_out.write_text(markdown, encoding="utf-8")
+        if verbose:
+            print(f"Wrote Markdown summary to {markdown_out}")

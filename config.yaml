@@ -42,7 +42,7 @@ display:
   streaming: true
   skin: default
   interim_assistant_messages: true
-  tool_progress: minimal
+  tool_progress: new
   long_running_notifications: true
   busy_ack_detail: true
   background_process_notifications: all
@@ -137,16 +137,15 @@ approvals:
     - "*dd if=* of=/dev/*"
     - "*:(){ :|& };:*"
     - "*chmod -R 777 /*"
-    # Conservative remote-shell floor: deny any curl/wget pipeline whose text
-    # contains a shell invocation, including alternate shells (powershell,
-    # pwsh, ksh93, zsh) and wrapped sh/bash. The broad globs cost a known class
-    # of false positives on benign read-only discovery that happens to contain
-    # "sh" after the pipe (e.g. `... | grep -i shop`); command-position-aware
-    # matching is deferred to v4.1.0 (issue #252). Do not narrow these globs
-    # without replacing the unconditional floor with a verified native
-    # pre-deny boundary.
-    - "*curl*|*sh*"
-    - "*wget*|*sh*"
+    # Remote-shell pipeline denial is enforced unconditionally by Violin Guard's
+    # AST/command-position-aware pre-tool gate (`detect_remote_shell_pipeline`),
+    # which runs on every raw terminal call AND on violin_exec/violin_exec_burst.
+    # It blocks curl/wget piped into any shell (alternate, wrapped, quoted, or
+    # full-path) while admitting benign discovery and benign pipes that merely
+    # contain "sh" after a pipe (e.g. `... | grep -i shop`). The previous
+    # overbroad "*curl*|*sh*" / "*wget*|*sh*" fnmatch globs were removed here
+    # (issue #252) because they cost a known class of false positives; the AST
+    # gate supersedes them without losing the security floor.
 
 security:
   redact_secrets: true

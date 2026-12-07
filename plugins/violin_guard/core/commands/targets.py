@@ -436,6 +436,12 @@ def resolve_target(
     elif host_query:
         normalized_host = normalize_target(host_query)
         if not _host_in_scope_data(scope_data, normalized_host):
+            if _host_is_excluded(scope_data, normalized_host):
+                raise ValueError(
+                    f"target host {host_query!r} is explicitly excluded in scope.yaml "
+                    "(exclusions win over inclusion); remove it from exclusions or "
+                    "choose an in-scope target"
+                )
             if scope_path is not None and not _is_ip_network(normalized_host):
                 raise ValueError(
                     _unknown_hostname_diagnostic(
@@ -465,7 +471,7 @@ def resolve_target(
         by_host: dict[str, str] = {}
         raw_values_kept = _collapse_covered_networks(raw_values)
         for value in raw_values_kept:
-            by_host.setdefault(normalize_target(value), value)
+            by_host.setdefault(_target_identity(value), value)
         if len(by_host) > 1:
             raise ValueError("multiple targets are in scope; select one with host or role")
         target_val = next(iter(by_host.values()), None)
@@ -657,6 +663,34 @@ def scope_hosts(scope: dict[str, Any], section: str = "targets") -> set[str]:
         else ("ip_addresses", "in_scope_urls", "urls", "domains", "hostnames", "roles")
     )
     return {normalize_target(value) for key in keys for value in _values(values.get(key, []))}
+
+
+def _host_is_excluded(scope: dict[str, Any], host: str) -> bool:
+    """Return True when ``host`` is explicitly listed under ``exclusions``.
+
+    Exclusions win over inclusion, so a host that is both in scope and excluded
+    is reported as excluded (a distinct, actionable diagnosis) rather than as
+    merely "not present in scope.yaml".
+    """
+    if not host:
+        return False
+    return _matches_host(host, scope_hosts(scope, "exclusions")) or _matches_ip_set(
+        host, _scope_ip_set(scope, "exclusions")
+    )
+
+
+def _target_identity(value: str) -> str:
+    """Return a CIDR-aware identity key for an in-scope target value.
+
+    Two overlapping-but-distinct networks (``10.0.2.0/24`` and ``10.0.2.0/25``)
+    must not collapse to the same identity (previously both normalized to their
+    network address and were silently treated as one target). Non-network values
+    fall back to ``normalize_target``.
+    """
+    if "/" in value:
+        with contextlib.suppress(Exception):
+            return str(netaddr.IPNetwork(value))
+    return normalize_target(value)
 
 
 def _host_in_scope_data(scope: dict[str, Any], host: str) -> bool:

@@ -74,7 +74,10 @@ def _validate_review_ptt_state(
     if not already_recorded:
         validation = ptt.validate_ptt(tasks)
         if validation.errors:
-            raise ValueError("PTT must have exactly one valid active task before batch review")
+            raise ValueError(
+                "PTT must have exactly one valid active task before batch review: "
+                + "; ".join(validation.errors)
+            )
         active = ptt.find_active_task(tasks)
         if not active or active.id != task_id:
             raise ValueError(f"batch task {task_id!r} must be the sole active [~] task")

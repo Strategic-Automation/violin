@@ -69,7 +69,6 @@ jobs:
               notes = f"Release {tag}"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"version={version}\n")
               fh.write(f"tag={tag}\n")
               fh.write("tag_exists=false\n")
 

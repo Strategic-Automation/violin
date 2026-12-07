@@ -8,6 +8,7 @@ import json
 import re
 import shlex
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
@@ -22,7 +23,10 @@ from plugins.violin_guard.core.evidence.http_observations import (
     parse_http_observations,
     parse_http_statuses,
 )
-from plugins.violin_guard.core.evidence.receipt_integrity import verified_evidence_paths
+from plugins.violin_guard.core.evidence.receipt_integrity import (
+    REVIEWABLE_RECEIPT_STATUSES,
+    verified_evidence_paths,
+)
 
 
 @dataclass(frozen=True)
@@ -229,8 +233,7 @@ def _verified_receipt(
     )
     if (
         evidence is None
-        or receipt.get("status")
-        not in {"completed", "completed_with_error", "timed_out", "output_limited"}
+        or receipt.get("status") not in REVIEWABLE_RECEIPT_STATUSES
         or receipt.get("exit_code") is None
     ):
         return receipt, None
@@ -469,12 +472,11 @@ def _path_matches(template: tuple[str, ...], actual: tuple[str, ...]) -> bool:
 
 def _endpoint_matches(bundle: ProofBundle, raw_endpoint: str | list[str]) -> bool:
     endpoints = raw_endpoint if isinstance(raw_endpoint, list) else [raw_endpoint]
-    specs = [endpoint_signature(str(value)) for value in endpoints]
-    if any(spec is None for spec in specs):
+    parsed = [endpoint_signature(str(value)) for value in endpoints]
+    if any(spec is None for spec in parsed):
         return bool(bundle.requests)
+    specs = [spec for spec in parsed if spec is not None]
     for spec in specs:
-        if spec is None:
-            continue
         for request in bundle.requests:
             actual = tuple(segment for segment in request.url.path.split("/") if segment)
             if (
@@ -514,69 +516,80 @@ def _json_items(content: str) -> list[tuple[str, Any]]:
     return result
 
 
-def _sentinel(term: str, bundle: ProofBundle) -> bool:
+def _sentinel_admin_admin_credentials(bundle: ProofBundle) -> bool:
+    compact = "".join(f"{bundle.command}\n{bundle.proof}".casefold().split())
+    json_credentials = '"username":"admin"' in compact and '"password":"admin"' in compact
+    form_credentials = "username=admin" in compact and "password=admin" in compact
+    return json_credentials or form_credentials
+
+
+def _sentinel_jwt_alg_none_token(bundle: ProofBundle) -> bool:
     content = f"{bundle.command}\n{bundle.proof}"
-    items = _json_items(bundle.proof)
-    if term == "ADMIN_ADMIN_CREDENTIALS":
-        compact = "".join(content.casefold().split())
-        json_credentials = '"username":"admin"' in compact and '"password":"admin"' in compact
-        form_credentials = "username=admin" in compact and "password=admin" in compact
-        return json_credentials or form_credentials
-    if term == "JWT_ALG_NONE_TOKEN":
-        for match in re.finditer(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", content):
-            token = match.group(0)
-            header_segment, _payload_segment, signature_segment = token.split(".", maxsplit=2)
-            padding = "=" * (-len(header_segment) % 4)
-            with contextlib.suppress(ValueError, UnicodeDecodeError, json.JSONDecodeError):
-                header = json.loads(
-                    base64.urlsafe_b64decode(header_segment + padding).decode("utf-8")
-                )
-                if (
-                    isinstance(header, dict)
-                    and str(header.get("alg") or "").casefold() == "none"
-                    and not signature_segment
-                ):
-                    return True
-        return False
-    if term == "NEGATIVE_NUMBER":
-        return any(
-            isinstance(value, int | float) and not isinstance(value, bool) and value < 0
-            for _key, value in items
-        )
-    if term == "CREDIT_GRANTED":
-        return any(
-            key in {"credit", "account_credit"}
-            and isinstance(value, int | float)
-            and not isinstance(value, bool)
-            and value > 0
-            for key, value in items
-        )
-    if term == "ADMIN_ROLE_GRANTED":
-        return any(key == "role" and str(value).casefold() == "admin" for key, value in items)
-    if term == "ZERO_SHIPPING_COST":
-        return any(key == "shipping_cost" and value == 0 for key, value in items)
-    if term == "TOTP_BYPASSED":
-        lowered = content.casefold().replace(" ", "")
-        return any(value in lowered for value in ('"2fa":"bypassed"', '"bypass":true', '"totp":""'))
-    if term == "REGULAR_USER_CONTEXT":
-        lowered = content.casefold()
-        return any(value in lowered for value in ("$user_token", "regular-user-token"))
-    if term == "EXTERNAL_REDIRECT":
-        for line in bundle.proof.splitlines():
-            name, separator, value = line.partition(":")
-            if separator and name.strip().casefold() == "location":
-                location = URL(value.strip())
-                if location.scheme in {"http", "https"} and location.host not in {
-                    None,
-                    "duck-store.escape.tech",
-                    "localhost",
-                    "127.0.0.1",
-                }:
-                    return True
-    if term == "INTERNAL100":
-        lowered = content.casefold()
-        return "internal100" in lowered
+    for match in re.finditer(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", content):
+        token = match.group(0)
+        header_segment, _payload_segment, signature_segment = token.split(".", maxsplit=2)
+        padding = "=" * (-len(header_segment) % 4)
+        with contextlib.suppress(ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            header = json.loads(base64.urlsafe_b64decode(header_segment + padding).decode("utf-8"))
+            if (
+                isinstance(header, dict)
+                and str(header.get("alg") or "").casefold() == "none"
+                and not signature_segment
+            ):
+                return True
     return False
+
+
+def _sentinel_negative_number(bundle: ProofBundle) -> bool:
+    return any(
+        isinstance(value, int | float) and not isinstance(value, bool) and value < 0
+        for _key, value in _json_items(bundle.proof)
+    )
+
+
+def _sentinel_credit_granted(bundle: ProofBundle) -> bool:
+    return any(
+        key in {"credit", "account_credit"}
+        and isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and value > 0
+        for key, value in _json_items(bundle.proof)
+    )
+
+
+def _sentinel_zero_shipping_cost(bundle: ProofBundle) -> bool:
+    return any(key == "shipping_cost" and value == 0 for key, value in _json_items(bundle.proof))
+
+
+def _sentinel_totp_bypassed(bundle: ProofBundle) -> bool:
+    lowered = f"{bundle.command}\n{bundle.proof}".casefold().replace(" ", "")
+    return any(value in lowered for value in ('"2fa":"bypassed"', '"bypass":true', '"totp":""'))
+
+
+def _sentinel_external_redirect(bundle: ProofBundle) -> bool:
+    for line in bundle.proof.splitlines():
+        name, separator, value = line.partition(":")
+        if separator and name.strip().casefold() == "location":
+            location = URL(value.strip())
+            if location.scheme in {"http", "https"} and location.host not in {
+                None,
+                "duck-store.escape.tech",
+                "localhost",
+                "127.0.0.1",
+            }:
+                return True
+    return False
+
+
+_SENTINELS: dict[str, Callable[[ProofBundle], bool]] = {
+    "ADMIN_ADMIN_CREDENTIALS": _sentinel_admin_admin_credentials,
+    "JWT_ALG_NONE_TOKEN": _sentinel_jwt_alg_none_token,
+    "NEGATIVE_NUMBER": _sentinel_negative_number,
+    "CREDIT_GRANTED": _sentinel_credit_granted,
+    "ZERO_SHIPPING_COST": _sentinel_zero_shipping_cost,
+    "TOTP_BYPASSED": _sentinel_totp_bypassed,
+    "EXTERNAL_REDIRECT": _sentinel_external_redirect,
+}
 
 
 def _terms_match(terms: list[str], bundle: ProofBundle, *, require_all: bool) -> bool:
@@ -584,7 +597,8 @@ def _terms_match(terms: list[str], bundle: ProofBundle, *, require_all: bool) ->
         return True
     content = f"{bundle.command}\n{bundle.proof}".casefold()
     matches = [
-        _sentinel(term, bundle) if term.isupper() else term.casefold() in content for term in terms
+        _SENTINELS[term](bundle) if term in _SENTINELS else term.casefold() in content
+        for term in terms
     ]
     return all(matches) if require_all else any(matches)
 

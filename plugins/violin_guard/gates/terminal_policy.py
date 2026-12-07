@@ -24,6 +24,7 @@ from ..core.commands.bash_ast import (
     parse_bash_segments,
     split_heredoc_body,
 )
+from ..core.commands.remote_shell import detect_remote_shell_pipeline
 from ..core.commands.targets import KNOWN_FILE_EXTENSIONS
 
 # ---------------------------------------------------------------------------
@@ -317,6 +318,15 @@ def _block_terminal_segment(seg: CommandSegment) -> str | None:
     ):
         return None
 
+    # Read-only, host-local index lookups such as ``searchsploit <keyword>`` bind
+    # no port and touch no target: they are admitted here as ordinary non-local
+    # commands precisely because they are *not* in ``_LOCAL_COMMANDS``. Keeping
+    # them out of that set is deliberate, because it leaves every target literal
+    # in their arguments (an IP, domain, or URL) subject to the check below, so
+    # the target-touching admission rule is never weakened. The native runtime's
+    # foreground ``server``/``watch`` heuristic can still refuse the raw terminal
+    # form; ``skills/pentest/playbooks/tools.md`` documents the admitted form to
+    # use instead.
     if executable not in _LOCAL_COMMANDS and _has_target_literal_in_segment(seg):
         return _message("target host literal detected in the raw terminal command")
 
@@ -327,6 +337,14 @@ def block_terminal_command(command: str) -> str | None:
     """Return a block message for clearly target-touching raw terminal calls."""
     if not isinstance(command, str) or not command.strip():
         return None
+
+    # Unconditional floor: a downloader piped into any shell (or an alternate,
+    # wrapped, quoted, or full-path shell) executes remote code. This runs first
+    # and is command-position aware, so benign discovery/benign pipes that merely
+    # contain "sh" after a pipe are still admitted.
+    remote_shell = detect_remote_shell_pipeline(command)
+    if remote_shell:
+        return _message(remote_shell)
 
     # A shell fed by a here-document executes the body: scan it as its own
     # command. (Non-shell interpreters like python3 - <<EOF treat the body as

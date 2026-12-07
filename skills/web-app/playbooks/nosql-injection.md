@@ -148,7 +148,7 @@ curl -X POST https://target.com/rest/user/login \
 - Generic baseline — see `references/shared-safety.md` §Generic Stop Conditions (pause on unexpected behavior, scope breach, or WAF/IDS trip).
 
 ## Blocked Actions
-- Generic baseline — see `.hermes.md` §Forbidden Behaviour (destructive DB ops, exfiltration beyond PoC, persistence, lateral movement all prohibited there).
+- Generic baseline — see `.hermes.md` §Forbidden behavior (destructive DB ops, exfiltration beyond PoC, persistence, lateral movement all prohibited there).
 
 ## Remediation
 

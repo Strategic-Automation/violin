@@ -171,7 +171,12 @@ def validate_ptt(tasks: list[PttTask]) -> PttValidationResult:
             active_count += 1
             result.active_task = task.id
         elif task.status not in _VALID_STATUSES:
-            result.add_error(f"{task.id}: non-standard status '{task.status}'")
+            valid = " ".join(_VALID_STATUSES)
+            result.add_error(
+                f"{task.id}: non-standard status '{task.status}'; valid statuses are "
+                f"one of: {valid}. Use violin_record_ptt (or edit the phase table) to "
+                "replace the status cell with one of those tokens."
+            )
 
         if not task.title.strip():
             result.add_error(f"{task.id}: empty title")

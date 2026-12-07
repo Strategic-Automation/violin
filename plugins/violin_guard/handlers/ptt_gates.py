@@ -13,6 +13,7 @@ from ..core.engagement.disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
 )
+from ..core.engagement.service_inventory import discover_service_obligations
 from ..core.evidence import findings, history
 from ..core.evidence.redaction import redact_single_line
 
@@ -73,9 +74,13 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 if not isinstance(entries, dict) or not entries:
                     close_errors.append("coverage matrix must contain a non-empty coverage mapping")
                 else:
-                    obligations = (scope_data.get("engagement") or {}).get(
+                    declared = (scope_data.get("engagement") or {}).get(
                         "coverage_obligations"
                     ) or []
+                    # Discovered services add dynamic obligations after bootstrap;
+                    # the close gate maps them deterministically into the same
+                    # canonical coverage vocabulary (see service_inventory).
+                    obligations = [*declared, *discover_service_obligations(engagement)]
                     evaluation = evaluate_dispositions(entries, obligations=obligations)
                     existing_keys = {str(key).strip().lower() for key in entries}
                     absent_obligations = [
