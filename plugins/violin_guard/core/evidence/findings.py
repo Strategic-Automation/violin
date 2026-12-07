@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import Field
+
 from ...core import schemas
 from ...core.engagement import state
 from ...core.evidence import receipt_integrity
@@ -16,6 +18,13 @@ from ..results import GuardResult
 from . import finding_reports
 
 FINDINGS_PATH = Path("evidence/findings.jsonl")
+
+
+class _ReadableFindingRecord(schemas.FindingRecordModel):
+    """Read v1 records written before the caps; never use this model for new writes."""
+
+    receipt_paths: list[str] = Field(..., min_length=1)
+    evidence_paths: list[str] = Field(default_factory=list)
 
 
 def _store_path(engagement: Path) -> Path:
@@ -47,7 +56,7 @@ def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError as exc:
             raise ValueError(f"{FINDINGS_PATH}:{line_number}: invalid JSON") from exc
         try:
-            record = schemas.FindingRecordModel.model_validate(value).model_dump()
+            record = _ReadableFindingRecord.model_validate(value).model_dump()
         except ValueError as exc:
             raise ValueError(f"{FINDINGS_PATH}:{line_number}: invalid finding record") from exc
         identity = _identity(str(record.get("title") or ""))
