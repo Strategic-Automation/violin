@@ -95,7 +95,9 @@ def test_submit_finding_rejects_evidence_authenticated_only_by_an_uncited_receip
     other.write_text("HTTP/1.1 200 OK\n\nok\n", encoding="utf-8")
     cited = _seal(engagement, "cited", "evidence/other.txt", "cited")
 
-    with pytest.raises(ValueError, match="unbound evidence"):
+    with pytest.raises(
+        ValueError, match=r"unbound evidence.*sealed by: evidence/executions/uncited\.json"
+    ):
         findings.submit_finding(
             engagement,
             title="Uncited receipt cannot authenticate evidence",

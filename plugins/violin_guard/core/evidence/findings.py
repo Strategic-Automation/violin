@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import Field
+
 from ...core import schemas
 from ...core.engagement import state
 from ...core.evidence import receipt_integrity
@@ -16,6 +18,13 @@ from ..results import GuardResult
 from . import finding_reports
 
 FINDINGS_PATH = Path("evidence/findings.jsonl")
+
+
+class _ReadableFindingRecord(schemas.FindingRecordModel):
+    """Read v1 records written before the caps; never use this model for new writes."""
+
+    receipt_paths: list[str] = Field(..., min_length=1)
+    evidence_paths: list[str] = Field(default_factory=list)
 
 
 def _store_path(engagement: Path) -> Path:
@@ -47,7 +56,7 @@ def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError as exc:
             raise ValueError(f"{FINDINGS_PATH}:{line_number}: invalid JSON") from exc
         try:
-            record = schemas.FindingRecordModel.model_validate(value).model_dump()
+            record = _ReadableFindingRecord.model_validate(value).model_dump()
         except ValueError as exc:
             raise ValueError(f"{FINDINGS_PATH}:{line_number}: invalid finding record") from exc
         identity = _identity(str(record.get("title") or ""))
@@ -110,6 +119,28 @@ def _verified_receipt(
     return receipt, evidence
 
 
+def _find_sealing_receipts(engagement: Path, normalized: str, limit: int = 3) -> list[str]:
+    """Return up to ``limit`` execution receipts that currently seal ``normalized``."""
+    receipt_root = engagement / "evidence" / "executions"
+    if not receipt_root.is_dir():
+        return []
+    matches: list[str] = []
+    for candidate in sorted(receipt_root.glob("*.json")):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            receipt = state.read_json(candidate)
+            evidence = receipt_integrity.verify_runtime_receipt(receipt, engagement)
+        except (OSError, ValueError):
+            continue
+        authenticated = {path.relative_to(engagement).as_posix() for path in evidence.authenticated}
+        if normalized in authenticated:
+            matches.append(candidate.relative_to(engagement).as_posix())
+            if len(matches) >= limit:
+                break
+    return matches
+
+
 def _verified_evidence_files(
     engagement: Path,
     evidence_paths: list[str],
@@ -140,9 +171,15 @@ def _verified_evidence_files(
         if normalized not in authenticated_paths:
             if normalized in stale_paths:
                 raise _stale_evidence_error([normalized])
+            sealers = _find_sealing_receipts(engagement, normalized)
+            hint = (
+                f" (sealed by: {', '.join(sealers)})"
+                if sealers
+                else "; include the receipt that sealed this file"
+            )
             raise ValueError(
                 "evidence_paths must be authenticated by an execution receipt cited in "
-                f"receipt_paths; unbound evidence: {normalized!r}; include the receipt that sealed this file"
+                f"receipt_paths; unbound evidence: {normalized!r}{hint}"
             )
         valid.append(normalized)
     return valid
@@ -314,17 +351,57 @@ def generate_report_md(eng_dir: str | Path, *, target: str, force: bool = False)
     )
 
 
+def _collect_stale_evidence(engagement: Path, records: list[dict[str, Any]]) -> list[str]:
+    """Return sorted stale sealed paths across cited receipts when runtime verification is active."""
+    if receipt_integrity.receipt_signing_diagnostic() is not None:
+        return []
+    expected_root = (engagement / "evidence" / "executions").resolve()
+    seen_receipts: set[str] = set()
+    stale: set[str] = set()
+    for record in records:
+        for receipt_path in record.get("receipt_paths") or ():
+            normalized = str(receipt_path).strip()
+            if not normalized or normalized in seen_receipts:
+                continue
+            seen_receipts.add(normalized)
+            relative = Path(normalized)
+            if relative.is_absolute():
+                continue
+            candidate = (engagement / relative).resolve()
+            if (
+                not candidate.is_relative_to(expected_root)
+                or candidate.suffix.lower() != ".json"
+                or candidate.is_symlink()
+                or not candidate.is_file()
+            ):
+                continue
+            try:
+                receipt = state.read_json(candidate)
+                evidence = receipt_integrity.verify_runtime_receipt(receipt, engagement)
+            except (OSError, ValueError):
+                continue
+            stale.update(evidence.stale)
+    return sorted(stale)
+
+
 def generate_closeout(eng_dir: str | Path, *, target: str, force: bool = False) -> GuardResult:
     """Generate both closeout artifacts with the existing CLI result contract."""
     result = GuardResult()
     try:
-        yaml_path = generate_findings_yaml(eng_dir, force=force)
-        report_path = generate_report_md(eng_dir, target=target, force=force)
+        engagement = state.resolve_eng_dir(eng_dir)
+        records = load_findings(engagement)
+        yaml_path = finding_reports.generate_findings_yaml(engagement, records, force=force)
+        report_path = finding_reports.generate_report_md(
+            engagement, records, target=target, force=force
+        )
     except ValueError as exc:
         result.add_error(str(exc))
         return result
     result.add_info(f"wrote {yaml_path}")
     result.add_info(f"wrote {report_path}")
+    stale_paths = _collect_stale_evidence(engagement, records)
+    if stale_paths:
+        result.add_info(f"stale_evidence_count={len(stale_paths)} ({', '.join(stale_paths)})")
     return result
 
 

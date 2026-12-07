@@ -68,3 +68,25 @@ def test_updates_accumulate_receipts_up_to_the_record_cap(tmp_path, monkeypatch)
             tmp_path, receipt_paths=receipts[-1:], **{**claim, "severity": "invalid"}
         )
     assert path.read_bytes() == before
+
+
+def test_existing_over_cap_records_remain_readable_without_truncation(tmp_path):
+    legacy = {
+        "finding_id": "FIND-001",
+        "title": "Existing finding",
+        "severity": "High",
+        "summary": "Stored by a previous release",
+        "receipt_paths": [f"evidence/executions/{index}.json" for index in range(9)],
+        "evidence_paths": [f"evidence/{index}.txt" for index in range(17)],
+    }
+    store = tmp_path / findings.FINDINGS_PATH
+    store.parent.mkdir()
+    store.write_text(json.dumps(legacy) + "\n", encoding="utf-8")
+    before = store.read_bytes()
+
+    (loaded,) = findings.load_findings(tmp_path)
+    assert loaded["receipt_paths"] == legacy["receipt_paths"]
+    assert loaded["evidence_paths"] == legacy["evidence_paths"]
+    report = findings.generate_report_md(tmp_path, target="example.test")
+    assert "Existing finding" in report.read_text(encoding="utf-8")
+    assert store.read_bytes() == before

@@ -39,7 +39,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # precedes /usr/bin on PATH, so a bare `httpx` silently resolved to the wrong
 # tool. Expose the security tool under the name the playbooks use; the Python
 # client stays reachable as `python -m httpx`.
-RUN mkdir -p /root/.local/bin && ln -sf /usr/bin/httpx-toolkit /root/.local/bin/httpx
+RUN mkdir -p /root/.local/bin \
+    && ln -sf /usr/bin/httpx-toolkit /root/.local/bin/httpx \
+    && ln -sf /usr/bin/httpx-toolkit /usr/local/bin/httpx
 
 # ripgrep backs Hermes' `search_files` tool (bounded broad search) and is in the
 # guard's read-only command allowlist, so it is provisioned as tooling rather
@@ -57,7 +59,9 @@ RUN mkdir -p /root/.local/bin && ln -sf /usr/bin/httpx-toolkit /root/.local/bin/
 # Install uv and pinned Hermes v0.21.5 into a Python 3.13 environment.
 # The upstream project declares requires-python >=3.11,<3.14; keep the CLI
 # runtime inside that supported range and install the immutable audited source.
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
+    && ln -sf /root/.local/bin/uv /usr/local/bin/uv \
+    && ln -sf /root/.local/bin/uvx /usr/local/bin/uvx
 ENV PATH="/root/.local/bin:/root/.cargo/bin:/opt/hermes/bin:${PATH}"
 ENV HOME="/root"
 ARG HERMES_TAG=v2026.9.24

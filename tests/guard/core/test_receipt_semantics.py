@@ -212,3 +212,50 @@ def test_submit_finding_handler_reports_stale_evidence_count(
 
     assert response["stale_evidence"] == ["evidence/recon/second.txt"]
     assert response["stale_evidence_count"] == 1
+
+
+def test_generate_closeout_surfaces_stale_sealed_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = b"\x23" * 32
+    monkeypatch.setattr(receipt_integrity, "_RUNTIME_KEY", None)
+    monkeypatch.setattr(receipt_integrity, "_RUNTIME_SIGNING_KEY", seed)
+
+    first = tmp_path / "evidence" / "recon" / "first.txt"
+    second = tmp_path / "evidence" / "recon" / "second.txt"
+    first.parent.mkdir(parents=True, exist_ok=True)
+    first.write_text("HTTP/1.1 200 OK\nContent-Type: text/plain\n\nok\n", encoding="utf-8")
+    second.write_text("original\n", encoding="utf-8")
+
+    receipt = receipt_integrity.seal_execution_receipt(
+        {
+            "execution_id": "exec-closeout-stale",
+            "status": "completed",
+            "exit_code": 0,
+            "declared_evidence_outputs": [
+                "evidence/recon/first.txt",
+                "evidence/recon/second.txt",
+            ],
+        },
+        tmp_path,
+    )
+    receipt_path = tmp_path / "evidence" / "executions" / "closeout-stale.json"
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    findings.submit_finding(
+        tmp_path,
+        title="Rests on intact sibling",
+        severity="High",
+        summary="Validated against intact evidence.",
+        receipt_paths=["evidence/executions/closeout-stale.json"],
+        evidence_paths=["evidence/recon/first.txt"],
+    )
+    second.write_text("tampered\n", encoding="utf-8")
+
+    closeout = findings.generate_closeout(tmp_path, target="example.test", force=True)
+    assert closeout.exit_code() == 0
+    assert any(
+        "stale_evidence_count=1" in item and "evidence/recon/second.txt" in item
+        for item in closeout.infos
+    )
