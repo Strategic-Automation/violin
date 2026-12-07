@@ -9,9 +9,12 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .cli_environment import cli_imports
+    from .cli_environment import cli_imports, isolate_cli_pythonpath
 else:
-    from cli_environment import cli_imports
+    from cli_environment import cli_imports, isolate_cli_pythonpath
+
+if __name__ == "__main__":
+    isolate_cli_pythonpath()
 
 with cli_imports():
     from plugins.violin_guard import handlers
