@@ -1,0 +1,38 @@
+# Violin
+
+> Supervised, Hermes-native penetration-testing profile: 44 routed playbooks behind a required execution guard, disk-persistent engagement state, and findings bound to signed execution receipts. MIT licensed.
+
+Violin is an installable profile plus plugin for Hermes Agent. The agent plans an engagement against an approved scope, routes security playbooks by task, executes target commands only through the guard, and submits findings that must cite authenticated execution receipts. A human operator approves scope and signs off on severity and report inclusion.
+
+Key facts:
+
+- Install: `hermes profile install https://github.com/Strategic-Automation/violin` (Hermes Agent 0.21.5 or later)
+- Runs on Kali Linux or Parrot OS; no profile-specific credentials and no extra API keys — it inherits the model provider already configured in Hermes
+- The guard checks approved scope, engagement phase, active task (PTT) state, hypothesis linkage and command history before a target command starts
+- Findings require signed receipts from guarded execution, so a claim without proof is rejected at submission
+- Not containment: no network isolation, no cgroup or resource limits, no multi-tenant sandbox. The raw-terminal path is best-effort, and a command the guard fails to parse runs with the operator's privileges
+- Engagement state is filesystem JSON and Markdown without transactional guarantees; concurrent sessions are not prevented
+
+## Documentation
+
+- [Landing page](https://strategic-automation.github.io/violin/): what Violin is, the accountability chain, and design intent
+- [Get started](https://strategic-automation.github.io/violin/guide.html): install the profile, approve a scope, work through a first supervised engagement
+- [Guard and evidence](https://strategic-automation.github.io/violin/guard.html): what happens at the execution boundary and what receipts can and cannot prove
+- [Coverage](https://strategic-automation.github.io/violin/coverage.html): the playbook inventory by technique and vulnerability class
+- [Tools](https://strategic-automation.github.io/violin/tools.html): registry tools the profile exposes
+- [Engineering notes](https://strategic-automation.github.io/violin/engineering.html): why prompt-level guardrails fail, AST-based command parsing, findings bound to receipts
+- [Reviewer kit](https://strategic-automation.github.io/violin/review.html): setup, proof rules, known limits and a reproducible benchmark path for independent evaluation
+- [Support](https://strategic-automation.github.io/violin/support.html): licensing and support surfaces
+
+## Source
+
+- [Repository](https://github.com/Strategic-Automation/violin): source, issues and release history
+- [Releases](https://github.com/Strategic-Automation/violin/releases): version notes, including the current 4.0.x line
+- [Changelog](https://github.com/Strategic-Automation/violin/blob/master/CHANGELOG.md): full change history
+- [Discussions](https://github.com/Strategic-Automation/violin/discussions): announcements and design threads
+
+## Articles
+
+- [Guardrails for agentic pentesting](https://strategic-automation.github.io/violin/articles/guardrails-for-agentic-pentesting.html): the required-guard architecture and its honest limits
+- [How to evaluate an agentic pentest tool](https://strategic-automation.github.io/violin/articles/how-to-evaluate-an-agentic-pentest-tool.html): a practitioner checklist for non-determinism, proof rules and reproducibility
+- [Coverage discipline for agent-assisted pentests](https://strategic-automation.github.io/violin/articles/coverage-discipline-for-agent-assisted-pentests.html): why technique coverage beats tool count
