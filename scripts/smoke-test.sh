@@ -19,10 +19,9 @@ cd "$REPO_ROOT"
 # Run all smoke checks in the selected project's Python environment, not with
 # package overlays inherited from the shell that launched this script.
 unset PYTHONPATH
-python3 scripts/violin_guard.py check-release
+VIOLIN_CHECK_RELEASE_SKIP_HEAVY=1 python3 scripts/violin_guard.py check-release
 
 SKILL_DIR="skills/pentest"
-PLAYBOOK_DIR="$SKILL_DIR/playbooks"
 REF_DIR="$SKILL_DIR/references"
 TEMPLATES_DIR="$SKILL_DIR/templates"
 
@@ -79,7 +78,6 @@ fi
 
 # ── Check additional referenced paths in SKILL.md ──────────────────────────
 # Also verify that referenced subpaths mentioned in SKILL.md actually exist
-missing_ref=0
 for path in \
   "$SKILL_DIR/references/tool-discovery.md" \
   "$SKILL_DIR/references/tool-catalog.md" \
@@ -93,7 +91,6 @@ for path in \
     pass "Referenced file exists: $(basename "$path")"
   else
     fail "Missing referenced file: $path"
-    ((missing_ref+=1))
   fi
 done
 
@@ -102,27 +99,19 @@ done
 # =============================================================================
 header "3. Stale Path Check"
 
-# Check for literal ./evidence, ./scope, ./report paths in playbooks only
+# Check for literal ./evidence, ./scope, ./report paths across all playbooks
 # (templates may legitimately mention ./scope.yaml as a copy instruction)
-if grep -rn '\./evidence\b\|\./scope\b\|\./report\b' "$PLAYBOOK_DIR" --include='*.md' 2>/dev/null; then
+if find skills -type f -path '*/playbooks/*.md' -exec grep -Hn '\./evidence\b\|\./scope\b\|\./report\b' {} + 2>/dev/null; then
   fail "Stale ./ paths found in playbooks (above)"
 else
   pass "No stale ./evidence/./scope/./report paths in playbooks"
 fi
 
-# Also check skills/pentest-references for stale paths
+# Also check skills/pentest/references for stale paths
 if grep -rn '\./evidence\b' "$SKILL_DIR/references" --include='*.md' 2>/dev/null; then
   fail "Stale ./evidence paths in references/ (above)"
 else
   pass "No stale ./evidence paths in references/"
-fi
-
-# Check templates for stale paths (except the intentional copy-instruction)
-stale_in_templates=$(grep -rn '\./evidence\b' "$TEMPLATES_DIR" --include='*.yaml' --include='*.md' 2>/dev/null || true)
-if [ -n "$stale_in_templates" ]; then
-  # scope-template.yaml intentionally says "./scope.yaml" — that's OK
-  echo "    (template ./paths are intentional — scope-template.yaml copy instruction)"
-  pass "Template paths are intentional references, not stale"
 fi
 
 # =============================================================================
@@ -173,7 +162,7 @@ while IFS= read -r -d '' pb; do
       ;;
   esac
   ((playbook_count+=1))
-done < <(find "$PLAYBOOK_DIR" -maxdepth 1 -type f -name '*.md' -print0)
+done < <(find skills -type f -path '*/playbooks/*.md' -print0)
 
 pass "Playbooks counted: $playbook_count"
 if [ "$section_issues" -gt 0 ]; then

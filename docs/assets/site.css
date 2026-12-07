@@ -967,7 +967,6 @@ details[id] {
   }
   .hero-intro {
     font-size: 1rem;
-    line-height: 1.7;
     margin: 20px 0;
   }
   .actions {
@@ -976,14 +975,10 @@ details[id] {
     align-items: stretch;
     margin: 24px 0;
   }
-  .button {
-    min-height: 48px;
-  }
   .hero-install {
     margin-top: 28px;
   }
   .hero-meta {
-    font-size: 0.75rem;
     max-width: 32ch;
   }
   .command-box {
@@ -995,9 +990,7 @@ details[id] {
     font-size: 0.75rem;
   }
   .copy-btn {
-    font-size: 0.8125rem;
     padding-inline: 10px;
-    min-height: 44px;
   }
   .copy-status {
     font-size: 0.75rem;
@@ -1103,14 +1096,8 @@ details[id] {
   .doc-section {
     margin: 28px 0;
   }
-  .first-section {
-    margin-top: 0;
-  }
   h2 {
     font-size: 1.375rem;
-  }
-  h3 {
-    font-size: 1.125rem;
   }
   .doc-section p {
     font-size: 1rem;
@@ -1174,9 +1161,6 @@ details[id] {
   .cols2 {
     grid-template-columns: 1fr;
     gap: 4px;
-  }
-  .feature-card p {
-    font-size: 0.9375rem;
   }
   .filter-pill {
     font-size: 0.8125rem;

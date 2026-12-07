@@ -72,7 +72,6 @@ RUN git clone --depth 1 --branch "$HERMES_TAG" https://github.com/NousResearch/h
     && uv pip install --python /opt/hermes/bin/python \
         --editable /opt/hermes-agent \
         duckduckgo-search \
-        tirith \
         filelock \
         bashlex \
         netaddr \

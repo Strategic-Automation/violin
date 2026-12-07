@@ -176,3 +176,35 @@ def test_articles_do_not_carry_promotional_material() -> None:
 
         assert "<!-- PROMO" not in text, f"{path.name} carries a promo block"
         assert "cover_image_note" not in text, f"{path.name} carries a cover-graphic note"
+
+
+def test_docs_sidebar_navigation_and_sitemap_parity() -> None:
+    """Every docs subpage shares the same sidebar/mobile nav and appears in sitemap.xml."""
+    expected_nav = [
+        "guide.html",
+        "guard.html",
+        "coverage.html",
+        "tools.html",
+        "engineering.html",
+        "review.html",
+    ]
+    for name in expected_nav:
+        text = (PAGE.parent / name).read_text(encoding="utf-8")
+        nav_blocks = re.findall(r"<nav\b[^>]*>.*?</nav>", text, re.S)
+        # Desktop sidebar nav and mobile docs nav both carry all six doc pages.
+        doc_navs = [
+            re.findall(r'href="([^"]+)"', block) for block in nav_blocks if "guard.html" in block
+        ]
+        assert len(doc_navs) == 2, f"{name}: expected desktop and mobile docs nav"
+        for links in doc_navs:
+            assert links == expected_nav, f"{name}: nav drift {links} != {expected_nav}"
+
+    sitemap = (PAGE.parent / "sitemap.xml").read_text(encoding="utf-8")
+    locs = set(
+        re.findall(r"<loc>https://strategic-automation\.github\.io/violin/([^<]*)</loc>", sitemap)
+    )
+    assert locs == {"", *expected_nav}
+
+    guard_html = page("guard")
+    assert "yes-box" not in guard_html
+    assert "no-box" not in guard_html

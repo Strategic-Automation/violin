@@ -47,12 +47,10 @@ jobs:
           # branch, so this release PR is the one place they take effect. The
           # runner image ships the gh CLI the script reads GitHub with.
           git fetch --tags --force origin dev master
-          base="$(git describe --tags --abbrev=0 origin/dev 2>/dev/null || git merge-base origin/master origin/dev)"
           printf '%s' "$BODY" > release-body.md
           python3 scripts/issue_closure.py check-release \
             --body-file release-body.md \
             --repo "$REPOSITORY" \
-            --base "$base" \
             --head origin/dev
 
   pr-title:
