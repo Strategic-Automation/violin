@@ -16,6 +16,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
+# Run all smoke checks in the selected project's Python environment, not with
+# package overlays inherited from the shell that launched this script.
+unset PYTHONPATH
 python3 scripts/violin_guard.py check-release
 
 SKILL_DIR="skills/pentest"

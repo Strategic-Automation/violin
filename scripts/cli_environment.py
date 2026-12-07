@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shlex
 import sys
 from collections.abc import Iterator
@@ -76,6 +78,32 @@ def ensure_venv(profile_root: Path) -> None:
             profile_root,
             f"Cannot import Violin runtime dependency {exc.name!r}.",
         )
+
+
+def isolate_cli_pythonpath() -> None:
+    """Remove inherited package directories explicitly labeled for another Python version."""
+    inherited = os.environ.get("PYTHONPATH")
+    if not inherited:
+        return
+
+    entries = inherited.split(os.pathsep)
+    foreign = set()
+    for entry in entries:
+        path = Path(entry)
+        if path.name.casefold() not in {"site-packages", "dist-packages"}:
+            continue
+        version = re.fullmatch(r"python(\d+)\.(\d+)", path.parent.name, re.IGNORECASE)
+        if version and tuple(map(int, version.groups())) != sys.version_info[:2]:
+            foreign.add(path.absolute())
+    if not foreign:
+        return
+
+    sys.path[:] = [entry for entry in sys.path if Path(entry).absolute() not in foreign]
+    kept = os.pathsep.join(entry for entry in entries if Path(entry).absolute() not in foreign)
+    if kept:
+        os.environ["PYTHONPATH"] = kept
+    else:
+        os.environ.pop("PYTHONPATH", None)
 
 
 @contextmanager
