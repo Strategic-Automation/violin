@@ -42,7 +42,7 @@ display:
   streaming: true
   skin: default
   interim_assistant_messages: true
-  tool_progress: minimal
+  tool_progress: new
   long_running_notifications: true
   busy_ack_detail: true
   background_process_notifications: all
