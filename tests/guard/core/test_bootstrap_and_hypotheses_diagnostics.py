@@ -107,9 +107,9 @@ def test_init_benchmark_engagement_uses_canonical_hypothesis_board(tmp_path: Pat
 
     board = (eng / "hypotheses.md").read_text(encoding="utf-8")
     assert "## Active Theories" in board
-    parsed = hypotheses.parse_hypotheses(eng / "hypotheses.md")
-    assert len(parsed) == 1
-    assert parsed[0].title == "Initial Target Assessment"
+    assert "## Decoy Trail" in board
+    assert "## Resolved Theories" in board
+    assert hypotheses.parse_hypotheses(eng / "hypotheses.md") == []
 
 
 # --------------------------------------------------------------------------- #

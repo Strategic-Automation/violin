@@ -57,16 +57,20 @@ def _segment_spans(command: str, segments: list[CommandSegment]) -> list[tuple[i
     spans: list[tuple[int, int] | None] = []
     search_start = 0
     for segment in segments:
+        nested_start = -1
+        for outer in reversed(spans):
+            if outer is None:
+                continue
+            pos = command.find(segment.raw_text, outer[0] + 1, outer[1])
+            if pos >= 0:
+                prefix = command[outer[0] : pos]
+                if "$(" in prefix or "`" in prefix:
+                    nested_start = pos
+                    break
+        if nested_start >= 0:
+            spans.append((nested_start, nested_start + len(segment.raw_text)))
+            continue
         start = command.find(segment.raw_text, search_start)
-        if start < 0:
-            nested_start = command.find(segment.raw_text)
-            if nested_start >= 0 and any(
-                outer is not None
-                and outer[0] <= nested_start
-                and nested_start + len(segment.raw_text) <= outer[1]
-                for outer in spans
-            ):
-                start = nested_start
         if start < 0:
             spans.append(None)
             continue

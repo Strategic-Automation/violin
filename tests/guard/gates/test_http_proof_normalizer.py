@@ -188,3 +188,18 @@ def test_leaves_arbitrary_python_or_script_probes_untouched():
         "python probe.py --url https://example.test/api",
     ):
         assert normalize_http_proof_flags(command) == command
+
+
+def test_nested_command_substitution_does_not_corrupt_later_curl_with_output_and_writeout():
+    """A nested curl inside T=$(...) must map inside its substitution, never to a later curl -o -w."""
+    cmd = (
+        "T=$(curl -sS -X POST https://example.test/api/login -H 'Content-Type: application/json' "
+        '-d \'{"u":"a"}\' | python3 -c \'import sys,json;print(json.load(sys.stdin)["t"])\'); '
+        "curl -sS -X POST https://example.test/api/login -H 'Content-Type: application/json' "
+        "-d '{\"u\":\"a\"}' -o evidence/login.json -w 'login=%{http_code}\\n'"
+    )
+    out = normalize_http_proof_flags(cmd)
+    first, second = out.split("; ", 1)
+    assert "-w '%{stderr}HTTP/%{http_version} %{http_code}\\n'" in first
+    assert "-i" not in second
+    assert second.startswith("curl -sS -X POST https://example.test/api/login")

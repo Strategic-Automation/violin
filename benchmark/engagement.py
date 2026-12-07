@@ -182,14 +182,19 @@ def init_benchmark_engagement(eng_dir: Path, target: str) -> None:
     hyp_md.write_text(
         "\n".join(
             [
-                "# Hypothesis Board",
+                f"# Hypothesis Board — {host}",
                 "",
                 "## Active Theories",
                 "",
-                "### H-001: Initial Target Assessment",
-                "- **Status:** Candidate",
-                "- **Phase:** VULN_RESEARCH",
-                f"- **Target:** {host}",
+                "<!-- Add hypotheses using violin_record_hypothesis (### H-001: <title> / - **Status:** Candidate). -->",
+                "",
+                "## Observations (ungrouped)",
+                "",
+                "## Decoy Trail",
+                "",
+                "## Research Log",
+                "",
+                "## Resolved Theories",
                 "",
             ]
         ),
