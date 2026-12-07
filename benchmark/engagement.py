@@ -2,10 +2,12 @@
 
 import copy
 import ipaddress
+import json
 import shutil
 import tempfile
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import yaml
 from yarl import URL
@@ -248,3 +250,24 @@ CRITICAL: Whenever you inspect or read the guard codebase (e.g. plugins/violin_g
     # through the same helper init_engagement uses so a benchmark engagement is
     # a valid guard engagement.
     bootstrap.seed_guard_state(eng_dir, host)
+
+
+def write_optional_outputs(
+    json_out: Path | None,
+    markdown_out: Path | None,
+    payload: Any,
+    markdown: str,
+    *,
+    verbose: bool = False,
+) -> None:
+    """Write optional benchmark JSON and Markdown outputs with explicit UTF-8."""
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        if verbose:
+            print(f"Wrote JSON results to {json_out}")
+    if markdown_out is not None:
+        markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        markdown_out.write_text(markdown, encoding="utf-8")
+        if verbose:
+            print(f"Wrote Markdown summary to {markdown_out}")

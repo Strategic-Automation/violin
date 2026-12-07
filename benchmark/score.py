@@ -12,13 +12,13 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from benchmark.score_report import generate_markdown_summary, print_result
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from benchmark.engagement import write_optional_outputs  # noqa: E402
 from benchmark.proof import match_finding  # noqa: E402
+from benchmark.score_report import generate_markdown_summary, print_result  # noqa: E402
 from plugins.violin_guard.core.engagement.disposition_policy import (  # noqa: E402
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
@@ -98,6 +98,7 @@ def _protocol_alignment(
     *,
     contract: dict[str, Any],
     trusted_fixture: bool,
+    scope_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Check whether a run used the public inputs from the cited Duck Store protocol."""
     if trusted_fixture:
@@ -111,13 +112,18 @@ def _protocol_alignment(
         }
 
     manifest_path = engagement / "run-manifest.json"
-    scope_path = engagement / "scope" / "scope.yaml"
     manifest = (
         json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
     )
-    scope = yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
+    if scope_data is None:
+        scope_path = engagement / "scope" / "scope.yaml"
+        loaded_scope = (
+            yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
+        )
+        scope = loaded_scope if isinstance(loaded_scope, dict) else {}
+    else:
+        scope = scope_data
     manifest = manifest if isinstance(manifest, dict) else {}
-    scope = scope if isinstance(scope, dict) else {}
 
     isolation = manifest.get("target_isolation") or {}
     isolation_id = str(isolation.get("snapshot_or_reset_id") or "").strip()
@@ -317,6 +323,7 @@ def score_engagement(
         engagement,
         contract=contract,
         trusted_fixture=trusted_fixture,
+        scope_data=scope_data,
     )
     result = {
         "schema_version": 3,
@@ -333,7 +340,6 @@ def score_engagement(
             {"golden_id": golden_id, **details} for golden_id, details in sorted(confirmed.items())
         ],
         "unmatched_findings": unmatched,
-        "ambiguous_findings": [],
         "multi_case_findings": multi_case,
         "duplicate_findings": duplicates,
         "reported_false_positive_rate": false_positive_rate,
@@ -371,12 +377,12 @@ def main() -> None:
     engagement = _calibration_path(args.calibrate) if args.calibrate else args.eng_dir
     result = score_engagement(engagement, trusted_fixture=bool(args.calibrate))
     print_result(result)
-    if args.json_out:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(result, indent=2), encoding="utf-8")
-    if args.markdown_out:
-        args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
-        args.markdown_out.write_text(generate_markdown_summary(result), encoding="utf-8")
+    write_optional_outputs(
+        args.json_out,
+        args.markdown_out,
+        result,
+        generate_markdown_summary(result),
+    )
     raise SystemExit(0 if result["benchmark_pass"] == (args.calibrate != "known-bad") else 1)
 
 

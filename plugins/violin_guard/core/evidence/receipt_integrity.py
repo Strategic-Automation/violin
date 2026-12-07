@@ -38,6 +38,9 @@ RECEIPT_SIGNING_KEY_ENV = "VIOLIN_RECEIPT_SIGNING_KEY"
 SIGNATURE_FIELD = "receipt_hmac_sha256"
 PUBLIC_SIGNATURE_FIELD = "receipt_ed25519"
 DIGESTS_FIELD = "evidence_sha256"
+REVIEWABLE_RECEIPT_STATUSES = frozenset(
+    {"completed", "completed_with_error", "timed_out", "output_limited"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -426,6 +429,7 @@ __all__ = [
     "DIGESTS_FIELD",
     "RECEIPT_KEY_ENV",
     "RECEIPT_SIGNING_KEY_ENV",
+    "REVIEWABLE_RECEIPT_STATUSES",
     "PUBLIC_SIGNATURE_FIELD",
     "SIGNATURE_FIELD",
     "EvidenceState",

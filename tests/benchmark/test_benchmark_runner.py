@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from benchmark.engagement import _scope_for_target
 from benchmark.run import (
     _hermes_environment,
     _run_manifest,
-    _scope_for_target,
     init_benchmark_engagement,
     main,
     parse_args,

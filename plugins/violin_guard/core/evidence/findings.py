@@ -103,12 +103,7 @@ def _verified_receipt(
         raise ValueError("receipt_paths must name execution JSON files beneath evidence/executions")
     receipt = state.read_json(candidate)
     evidence = receipt_integrity.verify_runtime_receipt(receipt, engagement)
-    if receipt.get("status") not in {
-        "completed",
-        "completed_with_error",
-        "timed_out",
-        "output_limited",
-    }:
+    if receipt.get("status") not in receipt_integrity.REVIEWABLE_RECEIPT_STATUSES:
         raise ValueError(f"receipt did not execute to a reviewable result: {receipt_path}")
     if receipt.get("exit_code") is None:
         raise ValueError(f"receipt has no exit status: {receipt_path}")
