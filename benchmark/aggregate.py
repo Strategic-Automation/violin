@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from benchmark.engagement import write_optional_outputs  # noqa: E402
 from benchmark.score import load_golden_set, score_engagement  # noqa: E402
 
 
@@ -256,14 +257,7 @@ def main() -> int:
     result = aggregate_engagements(eng_dirs)
     print_result(result)
     markdown = generate_markdown_summary(result)
-    if args.json_out:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(result, indent=2), encoding="utf-8")
-        print(f"Wrote {args.json_out}")
-    if args.markdown_out:
-        args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
-        args.markdown_out.write_text(markdown, encoding="utf-8")
-        print(f"Wrote {args.markdown_out}")
+    write_optional_outputs(args.json_out, args.markdown_out, result, markdown, verbose=True)
     return 0
 
 

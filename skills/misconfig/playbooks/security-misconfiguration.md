@@ -22,8 +22,8 @@ Security misconfiguration covers a wide range of flaws arising from improper sys
 | **Information Leakage via Headers** | Server version, framework version, tech stack in headers | `X-Powered-By: Express`, `Server: Apache/2.4.49` |
 | **Unvalidated Redirects** | User-controlled redirect target not validated against an allowlist | `?redirect=http://evil.com`, `?next=//evil.com`, `Location: http://external` |
 
-> **Open redirect testing lives in `playbooks/redirects-unvalidated.md`** — open it
-> via `skill_view` whenever a redirect target is reachable. Any route that accepts
+> **Open redirect testing lives in `skills/identity-auth/playbooks/redirects-unvalidated.md`** — open it
+> via `skill_view(name="identity-auth")` whenever a redirect target is reachable. Any route that accepts
 > a URL-ish parameter (`redirect`, `next`, `url`, `return`, `callback`, `dest`) is
 > a candidate; the decisive proof is a `3xx` response with a `Location:` header
 > whose host is outside the target's domain.
@@ -167,7 +167,7 @@ curl -s "https://target.com/ftp/" | grep -oE 'href="[^"]+"' | head -10
 - Generic baseline — see `references/shared-safety.md` §Generic Stop Conditions (pause on unexpected behavior, scope breach, or WAF/IDS trip).
 
 ## Blocked Actions
-- Generic baseline — see `.hermes.md` §Forbidden Behaviour (destructive DB ops, exfiltration beyond PoC, persistence, lateral movement all prohibited there).
+- Generic baseline — see `.hermes.md` §Forbidden behavior (destructive DB ops, exfiltration beyond PoC, persistence, lateral movement all prohibited there).
 
 ## Remediation
 

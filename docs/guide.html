@@ -80,7 +80,8 @@
             ><a href="guard.html">Guard &amp; evidence</a
             ><a href="coverage.html">Playbooks</a
             ><a href="tools.html">Tool reference</a
-            ><a href="engineering.html">Engineering notes</a>
+            ><a href="engineering.html">Engineering notes</a
+            ><a href="review.html">Reviewer kit</a>
           </nav>
           <a
             class="sidebar-source"
@@ -96,7 +97,8 @@
               ><a href="guard.html">Guard &amp; evidence</a
               ><a href="coverage.html">Playbooks</a
               ><a href="tools.html">Tool reference</a
-              ><a href="engineering.html">Engineering notes</a>
+              ><a href="engineering.html">Engineering notes</a
+              ><a href="review.html">Reviewer kit</a>
             </nav>
           </details>
           <div class="page-heading">
@@ -129,6 +131,21 @@
               </button>
             </div>
             <p class="copy-status" role="status" aria-live="polite"></p>
+            <p>Then admit the guard plugin dependencies and re-enable the toolset:</p>
+            <pre class="code-block">
+hermes -p violin plugins disable violin_guard
+hermes -p violin plugins enable violin_guard --no-allow-tool-override
+hermes -p violin tools enable violin_guard</pre>
+            <p>
+              The <code>plugins</code> disable/enable cycle drops
+              <code>violin_guard</code> from
+              <code>platform_toolsets.cli</code>, so the trailing
+              <code>tools enable violin_guard</code> restores it and registers the
+              <code>violin_*</code> tools. If a multiplexed gateway is already
+              running, restart it (<code>hermes gateway restart</code>, or the
+              service unit) so the daemon loads the newly admitted plugin
+              dependencies.
+            </p>
             <p>Then launch the profile:</p>
             <pre class="code-block">hermes -p violin</pre>
             <div class="notice-callout">

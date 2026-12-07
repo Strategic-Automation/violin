@@ -1,4 +1,21 @@
-"""Authenticate execution receipts and their evidence artifacts."""
+"""Authenticate execution receipts and their evidence artifacts.
+
+Signing material never lives in an image or a config. It reaches the guard one
+of two ways, strongest last:
+
+* ``VIOLIN_RECEIPT_SIGNING_KEY`` — a private Ed25519 seed passed at launch by an
+  isolated runner (the benchmark harness). Read once at import and removed from
+  ``os.environ`` so a target subprocess cannot inherit it.
+* ``VIOLIN_RECEIPT_KEY`` — a legacy HMAC secret, same runtime-injection rule.
+* the installed profile's private key at ``<profile>/state/receipt-signing-key``
+  (mode ``0600``), created on first use for a normal engagement.
+
+A configured Ed25519 signing key is used *exclusively*: the weaker HMAC secret is
+never forwarded alongside it, so a dual-key deployment cannot be silently
+downgraded to HMAC-only receipts. ``receipt_signing_diagnostic`` names the cause
+and the supported remedy when no key is available, so an unsigned receipt blocks
+closeout with an actionable status rather than a bare "foreign receipt".
+"""
 
 from __future__ import annotations
 
@@ -6,6 +23,7 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 from base64 import b64decode, b64encode
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,12 +31,16 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from filelock import FileLock
 
 RECEIPT_KEY_ENV = "VIOLIN_RECEIPT_KEY"
 RECEIPT_SIGNING_KEY_ENV = "VIOLIN_RECEIPT_SIGNING_KEY"
 SIGNATURE_FIELD = "receipt_hmac_sha256"
 PUBLIC_SIGNATURE_FIELD = "receipt_ed25519"
 DIGESTS_FIELD = "evidence_sha256"
+REVIEWABLE_RECEIPT_STATUSES = frozenset(
+    {"completed", "completed_with_error", "timed_out", "output_limited"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,10 +70,108 @@ def _decode_key(value: str | bytes | None) -> bytes | None:
     return decoded if len(decoded) >= 32 else None
 
 
-# The runner injects this only into the Hermes process. Remove it from the
-# process environment as the plugin loads so target commands cannot inherit it.
-_RUNTIME_KEY = _decode_key(os.environ.pop(RECEIPT_KEY_ENV, None))
-_RUNTIME_SIGNING_KEY = _decode_key(os.environ.pop(RECEIPT_SIGNING_KEY_ENV, None))
+def _load_or_create_profile_signing_key(key_path: Path) -> bytes:
+    """Load a stable native-profile Ed25519 seed, creating it once at mode 0600.
+
+    The seed is 32 raw bytes. Refusing a symlinked, non-regular, over-shared, or
+    foreign-owned file keeps another account or a redirected path from swapping
+    the signer. Creation is atomic under a file lock so concurrent guard
+    processes agree on one key.
+    """
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(key_path) + ".lock", timeout=20):
+        if key_path.is_symlink():
+            raise ValueError(f"native receipt signing key must not be a symlink: {key_path}")
+        if key_path.exists():
+            metadata = key_path.stat()
+            if not key_path.is_file():
+                raise ValueError(f"native receipt signing key must be a regular file: {key_path}")
+            if os.name != "nt" and metadata.st_mode & 0o077:
+                raise ValueError(f"native receipt signing key permissions must be 0600: {key_path}")
+            if hasattr(os, "getuid") and metadata.st_uid != os.getuid():
+                raise ValueError(
+                    f"native receipt signing key must be owned by this user: {key_path}"
+                )
+            key = key_path.read_bytes()
+            if len(key) != 32:
+                raise ValueError(f"native receipt signing key must contain 32 bytes: {key_path}")
+            return key
+        key = secrets.token_bytes(32)
+        descriptor = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(key)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            key_path.unlink(missing_ok=True)
+            raise
+        return key
+
+
+def _native_profile_signing_key(profile_root: Path | None = None) -> bytes | None:
+    """Use profile-local signing only from an installed Hermes profile tree.
+
+    The plugin lives at ``<profile>/plugins/violin_guard/...`` in an installed
+    profile, so the profile root is four parents above this module. A profile
+    root is recognised by its ``profiles`` path component plus its
+    ``config.yaml`` and installed ``plugin.yaml``; a development checkout under
+    a repo path (no ``profiles`` component) returns ``None`` and stays on the
+    explicit-diagnostic path instead of silently minting a key.
+    """
+    profile_root = profile_root or Path(__file__).resolve().parents[4]
+    path_parts = {part.casefold() for part in profile_root.parts}
+    if "profiles" not in path_parts:
+        return None
+    if not (profile_root / "config.yaml").is_file():
+        return None
+    if not (profile_root / "plugins" / "violin_guard" / "plugin.yaml").is_file():
+        return None
+    return _load_or_create_profile_signing_key(profile_root / "state" / "receipt-signing-key")
+
+
+# Runner keys take precedence and are removed as the plugin loads so target
+# child processes cannot inherit signing material. Ordinary installed Hermes
+# profiles use a persistent key held under their private profile state. A
+# malformed environment key is a misconfiguration and fails fast at import
+# rather than silently sealing unsigned receipts.
+_injected_hmac_key = os.environ.pop(RECEIPT_KEY_ENV, None)
+_injected_signing_key = os.environ.pop(RECEIPT_SIGNING_KEY_ENV, None)
+_RUNTIME_KEY = _decode_key(_injected_hmac_key)
+_RUNTIME_SIGNING_KEY = _decode_key(_injected_signing_key)
+if _injected_hmac_key is not None and _RUNTIME_KEY is None:
+    raise ValueError(f"{RECEIPT_KEY_ENV} must contain at least 32 bytes of hex key material")
+if _injected_signing_key is not None and (
+    _RUNTIME_SIGNING_KEY is None or len(_RUNTIME_SIGNING_KEY) != 32
+):
+    raise ValueError(f"{RECEIPT_SIGNING_KEY_ENV} must contain exactly 32 bytes of hex key material")
+if _RUNTIME_KEY is None and _RUNTIME_SIGNING_KEY is None:
+    _RUNTIME_SIGNING_KEY = _native_profile_signing_key()
+
+
+def receipt_signing_diagnostic() -> str | None:
+    """Explain why receipts cannot be signed, or ``None`` when a key is present.
+
+    When no signing material is configured, execution receipts are sealed
+    unsigned and closeout is blocked. The message names both the cause and the
+    supported remedy so an operator is not left guessing how to unblock it.
+    """
+    if _RUNTIME_KEY is not None or _RUNTIME_SIGNING_KEY is not None:
+        return None
+    return (
+        "no receipt-signing key is configured, so execution receipts are unsigned and "
+        "closeout is blocked. An installed Hermes profile auto-provisions a private "
+        "Ed25519 key at <profile>/state/receipt-signing-key (mode 0600, never baked "
+        "into an image or config); for an isolated run pass VIOLIN_RECEIPT_SIGNING_KEY "
+        "at launch (the guard pops it from the process environment at import)."
+    )
+
+
+def _with_signing_diagnostic(message: str) -> str:
+    diagnostic = receipt_signing_diagnostic()
+    if diagnostic is None:
+        return message
+    return f"{message} — {diagnostic}"
 
 
 def _canonical_receipt(record: dict[str, Any]) -> bytes:
@@ -108,9 +228,30 @@ def seal_execution_receipt(
     key: str | bytes | None = None,
     signing_key: str | bytes | None = None,
 ) -> dict[str, Any]:
-    """Bind a completed receipt to the exact evidence bytes it produced."""
-    secret = _decode_key(key) if key is not None else _RUNTIME_KEY
-    signer_bytes = _decode_key(signing_key) if signing_key is not None else _RUNTIME_SIGNING_KEY
+    """Bind a completed receipt to the exact evidence bytes it produced.
+
+    With signing material configured the receipt is sealed and its evidence
+    digests are covered by the signature. With **no** key configured the
+    receipt is returned explicitly unsigned (it carries no ``evidence_sha256``);
+    such a receipt does not authenticate and blocks closeout, whose status names
+    the cause and remedy via ``receipt_signing_diagnostic``. A key that is
+    passed but malformed fails fast here rather than silently sealing unsigned
+    output.
+    """
+    if key is None:
+        secret = _RUNTIME_KEY
+    else:
+        secret = _decode_key(key)
+        if secret is None:
+            raise ValueError("receipt HMAC key must be at least 32 bytes of hex key material")
+    if signing_key is None:
+        signer_bytes = _RUNTIME_SIGNING_KEY
+    else:
+        signer_bytes = _decode_key(signing_key)
+        if signer_bytes is None or len(signer_bytes) != 32:
+            raise ValueError(
+                "receipt Ed25519 signing key must be exactly 32 bytes of hex key material"
+            )
     sealed = dict(record)
     sealed.pop(SIGNATURE_FIELD, None)
     sealed.pop(PUBLIC_SIGNATURE_FIELD, None)
@@ -128,6 +269,7 @@ def seal_execution_receipt(
 def _sign_receipt(
     record: dict[str, Any], secret: bytes | None, signer_bytes: bytes | None
 ) -> dict[str, Any]:
+    """Sign a receipt with the strongest configured key: Ed25519 over HMAC."""
     sealed = dict(record)
     sealed.pop(SIGNATURE_FIELD, None)
     sealed.pop(PUBLIC_SIGNATURE_FIELD, None)
@@ -147,10 +289,21 @@ def _signed_digests(
     key: str | bytes | None = None,
     public_key: str | bytes | None = None,
 ) -> dict[str, str]:
-    """Return the evidence digests a receipt's own signature covers."""
-    failure = f"receipt is unsigned or foreign: {record.get('execution_id') or 'no execution_id'}"
+    """Return the evidence digests a receipt's own signature covers.
+
+    The strongest configured key is authoritative. When an Ed25519 public key is
+    available the receipt must carry an Ed25519 signature: the weaker HMAC path
+    is never accepted as a fallback, so a dual-key deployment cannot be
+    downgraded to an HMAC-only receipt that a signing-key-only deployment
+    refuses.
+    """
+    failure = _with_signing_diagnostic(
+        f"receipt is unsigned or foreign: {record.get('execution_id') or 'no execution_id'}"
+    )
     public_signature = str(record.get(PUBLIC_SIGNATURE_FIELD) or "")
-    if public_signature.startswith("ed25519:") and public_key is not None:
+    if public_key is not None:
+        if not public_signature.startswith("ed25519:"):
+            raise ValueError(failure)
         try:
             verifier_bytes = (
                 public_key if isinstance(public_key, bytes) else bytes.fromhex(public_key)
@@ -187,7 +340,10 @@ def _evidence_state(
 
     Evidence is authenticated file by file: a sealed artifact whose bytes changed
     is stale, but it never disqualifies the siblings its own command produced.
-    Callers reject a stale file only when their work relies on it, naming the file.
+    Callers reject a stale file only when their work relies on it, naming the
+    file. ``EvidenceState.stale`` carries the count and the engagement-relative
+    paths of the stale sealed files so closeout and finding verification can
+    surface them instead of hiding the partial result.
     """
     digests = _signed_digests(record, key=key, public_key=public_key)
     evidence_root = (engagement / "evidence").resolve()
@@ -237,33 +393,49 @@ def _runtime_public_key() -> bytes | None:
     return None
 
 
+def _strongest_runtime_key() -> tuple[bytes | None, bytes | None]:
+    """Return the runtime's (hmac_secret, ed25519_public_key), strongest only.
+
+    An Ed25519 signing key is exclusive: the weaker HMAC secret is never
+    forwarded alongside it, so verification cannot fall back to HMAC when a
+    stronger key is configured.
+    """
+    if _RUNTIME_SIGNING_KEY is not None:
+        return None, _runtime_public_key()
+    return _RUNTIME_KEY, None
+
+
 def complete_execution_accounting(record: dict[str, Any]) -> dict[str, Any]:
     """Authenticate an accounting retry and preserve its sealed evidence identity."""
+    secret, public_key = _strongest_runtime_key()
     if (
-        _RUNTIME_KEY is not None
-        or _RUNTIME_SIGNING_KEY is not None
+        secret is not None
+        or public_key is not None
         or any(field in record for field in (SIGNATURE_FIELD, PUBLIC_SIGNATURE_FIELD))
     ):
-        _signed_digests(record, key=_RUNTIME_KEY, public_key=_runtime_public_key())
+        _signed_digests(record, key=secret, public_key=public_key)
     updated = {**record, "accounting_pending": False}
     updated.pop("accounting_error", None)
-    return _sign_receipt(updated, _RUNTIME_KEY, _RUNTIME_SIGNING_KEY)
+    return _sign_receipt(updated, secret, _RUNTIME_SIGNING_KEY if public_key is not None else None)
 
 
 def verify_runtime_receipt(record: dict[str, Any], engagement: Path) -> EvidenceState:
     """Verify a receipt inside the guard process without exposing signing material."""
-    return _evidence_state(record, engagement, key=_RUNTIME_KEY, public_key=_runtime_public_key())
+    secret, public_key = _strongest_runtime_key()
+    return _evidence_state(record, engagement, key=secret, public_key=public_key)
 
 
 __all__ = [
     "DIGESTS_FIELD",
     "RECEIPT_KEY_ENV",
     "RECEIPT_SIGNING_KEY_ENV",
+    "REVIEWABLE_RECEIPT_STATUSES",
     "PUBLIC_SIGNATURE_FIELD",
     "SIGNATURE_FIELD",
     "EvidenceState",
     "file_digest",
     "complete_execution_accounting",
+    "receipt_signing_diagnostic",
     "seal_execution_receipt",
     "verify_runtime_receipt",
     "verified_evidence_paths",

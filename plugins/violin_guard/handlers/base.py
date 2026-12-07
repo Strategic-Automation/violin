@@ -161,6 +161,25 @@ def _prepare_skill_reservation_payload(
         if not reservation.owner:
             finish_skill_view(eng_dir, view_reservation)
             slot_open = False
+            if reservation.status != "delivered":
+                # A concurrent request already owns the in-flight preparation for
+                # this exact skill content. Report that plainly instead of letting
+                # the caller fall through to bind_task, which would surface the
+                # misleading "a delivered skill receipt is required before binding".
+                early_resp = _json(
+                    "skill_preparing",
+                    transition_applied=False,
+                    next_step=_REPEAT_CALL_NOTE,
+                    **(extra_fields or {}),
+                    skill={
+                        "name": skill,
+                        "digest": digest,
+                        "content": "",
+                        "delivery_id": reservation.id,
+                        "status": reservation.status,
+                    },
+                )
+                return reservation, digest, early_resp
             return reservation, digest, None
         completed = complete_delivery(eng_dir, reservation, viewed)
         finish_skill_view(eng_dir, view_reservation)

@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts import issue_closure
 from scripts.issue_closure import (
     ClosureReport,
     GitHubClient,
@@ -445,3 +446,21 @@ def test_the_release_gate_still_runs_the_check_on_release_pull_requests() -> Non
 
 def test_the_client_is_the_shared_gh_backed_implementation() -> None:
     assert isinstance(GitHubClient("Strategic-Automation/violin"), GitHubClient)
+
+
+def test_default_release_base_prefers_latest_tag_then_falls_back_to_merge_base(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(issue_closure, "latest_release_tag", lambda head: "v4.0.1")
+    assert issue_closure.default_release_base("origin/dev") == "v4.0.1"
+
+    monkeypatch.setattr(issue_closure, "latest_release_tag", lambda head: None)
+    calls: list[tuple[str, ...]] = []
+
+    def fake_git(*args: str) -> str:
+        calls.append(args)
+        return "abc1234\n"
+
+    monkeypatch.setattr(issue_closure, "_git", fake_git)
+    assert issue_closure.default_release_base("origin/dev") == "abc1234"
+    assert calls == [("merge-base", "origin/master", "origin/dev")]

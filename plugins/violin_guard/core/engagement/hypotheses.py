@@ -26,8 +26,10 @@ from ...core.engagement.state import atomic_text, ensure_dir
 
 __all__ = [
     "Hypothesis",
+    "describe_hypotheses_board",
     "find_by_id",
     "parse_hypotheses",
+    "parse_hypotheses_from_text",
     "update_hypothesis",
     "validate_hypothesis_record",
 ]
@@ -62,7 +64,16 @@ def parse_hypotheses(path: Path) -> list[Hypothesis]:
     """Parse canonical hypothesis records from the Active Theories section."""
     if not path.exists():
         return []
-    return [record for record, _start, _end in _hypothesis_record_spans(read_markdown(path))[1]]
+    return parse_hypotheses_from_text(read_markdown(path))
+
+
+def parse_hypotheses_from_text(source: str) -> list[Hypothesis]:
+    """Parse canonical hypothesis records from an in-memory board.
+
+    Mirrors :func:`parse_hypotheses` so guard checks can parse prospective
+    content before it reaches disk.
+    """
+    return [record for record, _start, _end in _hypothesis_record_spans(source)[1]]
 
 
 _HYPOTHESIS_HEADING = re.compile(r"^H-(?P<id>\d+):\s*(?P<title>.+?)\s*$")
@@ -330,6 +341,61 @@ def _hypothesis_record_spans(
                 _apply_field(record, lines[line_index].strip())
         records.append((record, heading.start, record_end))
     return (section_start, section_end), records
+
+
+def describe_hypotheses_board(path: Path) -> str:
+    """Explain why a board yielded no records, without raising.
+
+    ``parse_hypotheses`` returns ``[]`` for a board that simply lists nothing
+    canonical, and raises for a structurally broken one. A caller that only saw
+    "zero records" could not tell a missing section from a wrong heading shape,
+    so this summarises what the file actually contains and the shape expected.
+    """
+    if not path.exists():
+        return f"{path.name} not found"
+    try:
+        source = read_markdown(path)
+    except OSError as exc:
+        return f"could not read {path.name}: {exc}"
+    blocks = list(iter_markdown_blocks(source))
+    headings = [block for block in blocks if block.kind == "heading"]
+    sections = [
+        heading
+        for heading in headings
+        if heading.level == 2 and heading.text.casefold() == _HYPOTHESIS_SECTION
+    ]
+    expected_shape = "records must use '### H-<number>: <title>' with '- **Field:** value' lines"
+    if len(sections) > 1:
+        return (
+            f"found {len(sections)} '## Active Theories' sections; exactly one is required "
+            f"({expected_shape})"
+        )
+    if not sections:
+        return "no '## Active Theories' section found; add exactly one and " + expected_shape
+    section = sections[0]
+    section_start = section.end
+    section_end = next(
+        (
+            heading.start
+            for heading in headings
+            if heading.start > section.start and heading.level <= 2
+        ),
+        len(source.splitlines()),
+    )
+    inner = [h for h in headings if section_start <= h.start < section_end and h.level > 2]
+    matched = [heading for heading in inner if _parse_heading_text(heading) is not None]
+    if matched:
+        return f"{len(matched)} canonical record(s) parsed under '## Active Theories'"
+    unmatched = [heading.text.strip() for heading in inner]
+    if unmatched:
+        sample = ", ".join(f"'{text}'" for text in unmatched[:3])
+        more = " ..." if len(unmatched) > 3 else ""
+        return (
+            f"found {len(unmatched)} sub-heading(s) under '## Active Theories' but none "
+            f"matched the expected '### H-<number>: <title>' shape (saw: {sample}{more}); "
+            + expected_shape
+        )
+    return "no hypothesis records under '## Active Theories'; " + expected_shape
 
 
 def _rewrite_hypotheses(path: Path, hypotheses_list: list[Hypothesis]) -> None:

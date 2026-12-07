@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..core.commands.http_proof import has_capture_flag
+from ..core.commands.remote_shell import detect_remote_shell_pipeline
 from ..core.commands.targets import normalize_target, resolve_command_targets
 from ..core.engagement import hypotheses, state
 from ..core.engagement.hypothesis_record import normalize_hypothesis_id
@@ -69,6 +70,13 @@ def check_destructive_patterns(command: str) -> HypothesisResult:
         if re.search(pattern, command):
             result.add_error(reason)
             break
+    # Command-position-aware floor: a downloader piped into ANY shell (alternate,
+    # wrapped, quoted, or full-path) is blocked unconditionally on violin_exec /
+    # violin_exec_burst too, not only through the raw-terminal gate. The narrow
+    # ``(curl|wget) ... | sh`` regex above is retained but no longer the sole guard.
+    remote_shell = detect_remote_shell_pipeline(command)
+    if remote_shell:
+        result.add_error(remote_shell)
     return result
 
 
@@ -102,12 +110,22 @@ def check_http_proof_flags(command: str) -> HypothesisResult:
     return result
 
 
+# HTTP(S) URL tokens: their path components are remote, not local filesystem
+# paths, so a remote `/engagements/<name>` segment must not be read as a local
+# engagement reference.
+_URL_TOKEN_RE = re.compile(r"""(?i)\bhttps?://[^\s'"`|]+""")
+
+
 def check_cross_engagement_paths(command: str, active_eng_dir: Path) -> HypothesisResult:
     """Block commands that reference a foreign engagement directory under engagements/."""
     result = HypothesisResult()
+    # Exclude HTTP(S) URLs before scanning so remote path segments are never
+    # mistaken for local engagement directories; a local path that names a
+    # foreign engagement (outside any URL) is still rejected.
+    scannable = _URL_TOKEN_RE.sub(" ", command)
     pattern = r"(?i)(?:[/\\]|^)engagements[/\\]([a-zA-Z0-9_-]+)\b"
     active_name = active_eng_dir.name
-    for match in re.finditer(pattern, command):
+    for match in re.finditer(pattern, scannable):
         ref_name = match.group(1)
         if ref_name != active_name:
             result.add_error(
@@ -169,7 +187,20 @@ def check_hypothesis_freshness(
     is_operational_task = bool(task_id and task_id.strip().upper() in {"PT-103", "PT-104"})
 
     hyp_path = eng_dir / "hypotheses.md"
-    hyps = hypotheses.parse_hypotheses(hyp_path)
+    try:
+        hyps = hypotheses.parse_hypotheses(hyp_path)
+    except ValueError as exc:
+        # A structurally broken board (duplicate/missing '## Active Theories',
+        # malformed heading) raises during parse. Fail closed with the same
+        # diagnostic shape as the empty-board branch instead of crashing.
+        result.add_error(
+            f"phase {phase.value} requires at least one hypothesis in hypotheses.md. "
+            f"The board is not canonical: {exc}. "
+            f"{hypotheses.describe_hypotheses_board(hyp_path)}. "
+            f"Use violin_record_hypothesis (e.g. id='H-001' title='...' target='...' "
+            f"phase='{phase.value}' status='Candidate') to record a canonical hypothesis."
+        )
+        return result
 
     if not hyps:
         if phase == Phase.EXPLOITATION and is_operational_task and not hypothesis_id:
@@ -179,6 +210,7 @@ def check_hypothesis_freshness(
             return result
         result.add_error(
             f"phase {phase.value} requires at least one hypothesis in hypotheses.md. "
+            f"{hypotheses.describe_hypotheses_board(hyp_path)}. "
             f"Use violin_record_hypothesis (e.g. id='H-001' title='...' target='...' "
             f"phase='{phase.value}' status='Candidate') before executing target commands."
         )

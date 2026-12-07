@@ -17,7 +17,6 @@ benchmark:
   - changed-files:
       - any-glob-to-any-file:
           - "benchmark/**"
-          - "scripts/run_benchmark*"
 
 docs:
   - changed-files:

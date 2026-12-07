@@ -14,6 +14,7 @@ from ...core.engagement import state
 _FILE_NAME = "skills.json"
 _SCHEMA_VERSION = 3
 _MAX_DELIVERIES = 200
+_MAX_BINDINGS = 200
 _PREPARING_TTL_SECONDS = 300
 
 
@@ -102,6 +103,7 @@ def _mutate(eng_dir: str | Path, mutation: Callable[[dict[str, Any]], Any]) -> A
         if recovered:
             data["recovered_at"] = _now()
         result = mutation(data)
+        _prune(data)
         state.atomic_json(path, data)
         return result
 
@@ -123,6 +125,18 @@ def _delivery_key(session_id: str, generation: int, skill: str, content_digest: 
 
 
 def _prune(data: dict[str, Any]) -> None:
+    """Bound every unbounded map in the receipt document.
+
+    Runs after each mutation (and inline on delivery prepare): expired in-flight
+    view reservations are dropped, and old bindings are capped so neither map can
+    grow without limit across a long engagement.
+    """
+    _prune_deliveries(data)
+    _prune_view_reservations(data)
+    _prune_bindings(data)
+
+
+def _prune_deliveries(data: dict[str, Any]) -> None:
     deliveries = data["deliveries"]
     if len(deliveries) <= _MAX_DELIVERIES:
         return
@@ -133,3 +147,22 @@ def _prune(data: dict[str, Any]) -> None:
     )
     for entry in removable[: max(0, len(deliveries) - _MAX_DELIVERIES)]:
         deliveries.pop(entry["id"], None)
+
+
+def _prune_view_reservations(data: dict[str, Any]) -> None:
+    """Drop expired in-flight view reservations so they cannot accumulate."""
+    reservations = data.get("view_reservations")
+    if not isinstance(reservations, dict):
+        return
+    for key in [key for key, entry in reservations.items() if _preparing_expired(entry)]:
+        reservations.pop(key, None)
+
+
+def _prune_bindings(data: dict[str, Any]) -> None:
+    """Cap the bindings map, keeping the most recently bound entries."""
+    bindings = data.get("bindings")
+    if not isinstance(bindings, dict) or len(bindings) <= _MAX_BINDINGS:
+        return
+    ordered = sorted(bindings.items(), key=lambda item: str(item[1].get("bound_at") or ""))
+    for task_id, _ in ordered[: len(bindings) - _MAX_BINDINGS]:
+        bindings.pop(task_id, None)

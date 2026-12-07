@@ -13,6 +13,9 @@ on:
       target_isolation_id:
         description: 'Immutable target image digest or reset identifier'
         required: true
+      target_network:
+        description: 'Docker network the isolated target is attached to (runtime container joins it)'
+        required: true
 
 permissions:
   contents: read
@@ -57,10 +60,13 @@ jobs:
           MODEL_ID: ${{ inputs.model }}
           TARGET_URL: ${{ inputs.target_url }}
           TARGET_ISOLATION_ID: ${{ inputs.target_isolation_id }}
+          TARGET_NETWORK: ${{ inputs.target_network }}
         run: |
+          : "${TARGET_NETWORK:?target_network input is required so the runtime container joins the isolated target network}"
           mkdir -p engagements
           RUNTIME_IMAGE_ID=$(docker image inspect --format '{{.Id}}' "violin-benchmark:${GITHUB_SHA}")
           docker run --rm \
+            --network "$TARGET_NETWORK" \
             --name "violin-benchmark-${GITHUB_RUN_ID}" \
             --env OPENROUTER_API_KEY \
             --env "VIOLIN_SOURCE_COMMIT=${GITHUB_SHA}" \

@@ -2,7 +2,6 @@
 """Run Hermes non-interactively against the benchmark target and score its output."""
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -25,12 +24,10 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from benchmark.engagement import (  # noqa: E402
-    _scope_for_target as _scope_for_target,
-)
-from benchmark.engagement import init_benchmark_engagement  # noqa: E402
+from benchmark.engagement import init_benchmark_engagement, write_optional_outputs  # noqa: E402
 from plugins.violin_guard.core.evidence.receipt_integrity import (  # noqa: E402
     RECEIPT_SIGNING_KEY_ENV,
+    file_digest,
 )
 
 _DEFAULT_HERMES_MAX_TOKENS = 32_000
@@ -129,11 +126,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _sha256(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
 def _git_output(*args: str) -> str:
     completed = subprocess.run(
         ["git", *args], cwd=REPO_ROOT, check=False, capture_output=True, text=True
@@ -225,7 +217,7 @@ def _run_manifest(
             "git_commit": source_commit,
             "git_dirty": source_dirty,
             "sha256": {
-                path.relative_to(REPO_ROOT).as_posix(): _sha256(path) for path in source_paths
+                path.relative_to(REPO_ROOT).as_posix(): file_digest(path) for path in source_paths
             },
         },
         "runtime": {
@@ -375,20 +367,18 @@ def main() -> int:
     manifest.update(
         status=runner["status"],
         completed_at=finished.isoformat(),
-        results_sha256=_sha256(eng_dir / "results.json"),
+        results_sha256=file_digest(eng_dir / "results.json"),
     )
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"Wrote benchmark results to {eng_dir / 'results.json'} and {eng_dir / 'results.md'}")
 
-    if args.json_out:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(results, indent=2), encoding="utf-8")
-        print(f"Wrote JSON results to {args.json_out}")
-
-    if args.markdown_out:
-        args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
-        args.markdown_out.write_text(markdown, encoding="utf-8")
-        print(f"Wrote Markdown summary to {args.markdown_out}")
+    write_optional_outputs(
+        args.json_out,
+        args.markdown_out,
+        results,
+        markdown,
+        verbose=True,
+    )
     if args.dry_run:
         return 0
     if not runner["valid"]:

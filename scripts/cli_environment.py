@@ -21,7 +21,6 @@ _DEPENDENCY_MODULES = {
     "netaddr",
     "psutil",
     "pydantic",
-    "tirith",
     "yaml",
     "yarl",
 }

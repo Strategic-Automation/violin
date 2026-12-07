@@ -16,6 +16,12 @@ from .core.skills.skill_receipts import (
     record_delivery_turn,
 )
 from .engine import code_execution_audit
+from .gates.browser_scope import (
+    BROWSER_SCOPED_TOOLS,
+    check_browser_post_result,
+    check_browser_pre_call,
+)
+from .gates.state_write_guard import check_state_file_write
 from .gates.terminal_policy import block_terminal_command
 
 _SESSION_ENGAGEMENTS: dict[str, str] = {}
@@ -61,7 +67,12 @@ _BROWSER_TARGET_TOOLS = {
 
 def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, Any]) -> str | None:
     """Stop target/browser activity until an earlier-turn receipt is bound."""
-    session_id = str(hook.get("session_id") or args.get("session_id") or "")
+    # Only the runtime-supplied session identity is trusted. A caller-supplied
+    # args.session_id is a transport echo the model can read from
+    # violin_status.skill.session_id; when the hook cannot vouch for it, target
+    # activity is blocked rather than bound against an echoed id.
+    hook_session = str(hook.get("session_id") or "")
+    session_id = hook_session or str(args.get("session_id") or "")
     eng_dir = str(args.get("eng_dir") or _get_session_engagement(session_id) or "")
     if not eng_dir:
         return (
@@ -72,6 +83,12 @@ def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, An
     active = ptt.find_active_task(tasks)
     if not active:
         return "target activity requires exactly one active [~] PTT task"
+    if not hook_session:
+        return (
+            "target activity blocked: the runtime session identity is unavailable; a "
+            "caller-supplied session_id is not trusted — retry through the Hermes "
+            "lifecycle so the runtime supplies the session id"
+        )
     binding, reason = binding_readiness(eng_dir, task_id=active.id, session_id=session_id)
     if reason:
         return f"target activity blocked: {reason}; select and prepare a routed skill first"
@@ -120,15 +137,28 @@ def _pre_tool_call_hook(
 ) -> dict[str, str] | None:
     """Apply the raw-terminal classifier and the execute-code audit gate."""
     args = args if isinstance(args, dict) else {}
-    session_id = str(kwargs.get("session_id") or args.get("session_id") or "")
+    # The runtime-supplied session id is the authoritative identity. Do not
+    # record a caller-only args.session_id: an echoed value must not vouch for
+    # the skill-binding session used by later gates.
+    hook_session_id = str(kwargs.get("session_id") or "")
+    session_id = hook_session_id or str(args.get("session_id") or "")
     eng_dir = str(args.get("eng_dir") or "")
-    if session_id and eng_dir:
-        _record_session_engagement(session_id, eng_dir)
-        state.record_session_id(eng_dir, session_id)
+    if hook_session_id and eng_dir:
+        _record_session_engagement(hook_session_id, eng_dir)
+        state.record_session_id(eng_dir, hook_session_id)
+    if tool_name == "write_file":
+        write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
+        if write_block:
+            return {"action": "block", "message": write_block}
     if tool_name in _TARGET_TOOLS or tool_name in _BROWSER_TARGET_TOOLS:
         blocked = _check_turn_binding(tool_name or "", args, kwargs)
         if blocked:
             return {"action": "block", "message": blocked}
+    if tool_name in BROWSER_SCOPED_TOOLS:
+        browser_eng_dir = eng_dir or _get_session_engagement(session_id)
+        browser_block = check_browser_pre_call(tool_name, args, browser_eng_dir)
+        if browser_block:
+            return {"action": "block", "message": browser_block}
     if tool_name == "execute_code":
         tool_call_id = str(kwargs.get("tool_call_id") or "").strip()
         if not tool_call_id:
@@ -184,6 +214,13 @@ def _post_tool_call_hook(
         except Exception as exc:
             code_execution_audit.abandon_execution(receipt, f"completion failed: {exc}")
             raise
+    if tool_name in BROWSER_SCOPED_TOOLS:
+        browser_args = args if isinstance(args, dict) else {}
+        session_id = str(kwargs.get("session_id") or "")
+        browser_eng_dir = str(browser_args.get("eng_dir") or _get_session_engagement(session_id))
+        quarantine = check_browser_post_result(tool_name, result, browser_eng_dir)
+        if quarantine:
+            raise ValueError(quarantine)
     if tool_name in {"web_search", "web_extract"}:
         session_id = str(kwargs.get("session_id") or "")
         eng_dir = _get_session_engagement(session_id)

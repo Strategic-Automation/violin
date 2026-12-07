@@ -39,7 +39,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # precedes /usr/bin on PATH, so a bare `httpx` silently resolved to the wrong
 # tool. Expose the security tool under the name the playbooks use; the Python
 # client stays reachable as `python -m httpx`.
-RUN mkdir -p /root/.local/bin && ln -sf /usr/bin/httpx-toolkit /root/.local/bin/httpx
+RUN mkdir -p /root/.local/bin \
+    && ln -sf /usr/bin/httpx-toolkit /root/.local/bin/httpx \
+    && ln -sf /usr/bin/httpx-toolkit /usr/local/bin/httpx
 
 # ripgrep backs Hermes' `search_files` tool (bounded broad search) and is in the
 # guard's read-only command allowlist, so it is provisioned as tooling rather
@@ -57,7 +59,9 @@ RUN mkdir -p /root/.local/bin && ln -sf /usr/bin/httpx-toolkit /root/.local/bin/
 # Install uv and pinned Hermes v0.21.5 into a Python 3.13 environment.
 # The upstream project declares requires-python >=3.11,<3.14; keep the CLI
 # runtime inside that supported range and install the immutable audited source.
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
+    && ln -sf /root/.local/bin/uv /usr/local/bin/uv \
+    && ln -sf /root/.local/bin/uvx /usr/local/bin/uvx
 ENV PATH="/root/.local/bin:/root/.cargo/bin:/opt/hermes/bin:${PATH}"
 ENV HOME="/root"
 ARG HERMES_TAG=v2026.9.24
@@ -68,7 +72,6 @@ RUN git clone --depth 1 --branch "$HERMES_TAG" https://github.com/NousResearch/h
     && uv pip install --python /opt/hermes/bin/python \
         --editable /opt/hermes-agent \
         duckduckgo-search \
-        tirith \
         filelock \
         bashlex \
         netaddr \
@@ -91,6 +94,7 @@ COPY skills /violin/skills/
 COPY scripts /violin/scripts/
 COPY assets /violin/assets/
 COPY benchmark/run.py benchmark/engagement.py /violin/benchmark/
+COPY benchmark/photoview/__init__.py benchmark/photoview/run.py benchmark/photoview/usage.py /violin/benchmark/photoview/
 COPY benchmark/targets/duck-store/scope.yaml benchmark/targets/duck-store/engage.md /violin/benchmark/targets/duck-store/
 
 # The image has no tests/ tree (whitelist above), so pytest must not be
@@ -103,9 +107,13 @@ RUN sed -i '/^\[tool\.pytest\.ini_options\]/,$d' /violin/pyproject.toml \
     && ! grep -q 'tool\.pytest' /violin/pyproject.toml
 
 # Install the violin profile into Hermes per official distribution.yaml spec
+# The plugin dependency admission cycle (disable then enable) drops
+# violin_guard from platform_toolsets.cli, so the toolset must be re-enabled
+# explicitly or CLI sessions expose no violin_* tools.
 RUN hermes profile install /violin --name violin -y \
     && hermes -p violin plugins disable violin_guard \
     && hermes -p violin plugins enable violin_guard --no-allow-tool-override \
+    && hermes -p violin tools enable violin_guard \
     && hermes -p violin plugins doctor /root/.hermes/profiles/violin/plugins/violin_guard --ci
 
 # Create home profile link so script paths resolve consistently under Hermes profile execution

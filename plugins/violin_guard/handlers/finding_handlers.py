@@ -17,6 +17,10 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         evidence_paths=args.get("evidence_paths") or [],
     )
     warnings = list(result.get("warnings") or [])
+    # Sealed files a cited receipt no longer authenticates. Per-file semantics
+    # keep the finding valid on its intact evidence, but the stale paths are
+    # reported so the operator sees which sealed artifacts went stale.
+    stale_evidence = list(result.get("stale_evidence") or [])
     return _json(
         "ok",
         finding_id=result["finding_id"],
@@ -24,6 +28,8 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         claim_validation="not_assessed",
         duplicate=result["duplicate"],
         receipt_validation=result["receipt_validation"],
+        stale_evidence=stale_evidence,
+        stale_evidence_count=len(stale_evidence),
         evidence_complete=not warnings,
         warnings=warnings,
     )

@@ -241,7 +241,10 @@ def binding_readiness(
     binding = (data.get("bindings") or {}).get(task_id)
     if not binding:
         return None, "the active PTT task has no delivered skill binding"
-    if str(context.get("session_id") or "") != session_id:
+    # Compare against the binding's own session id (not the store's current
+    # context), so this layer and check_skill_binding agree on ownership and a
+    # cross-session echo of another context's id does not read as ready.
+    if str(binding.get("session_id") or "") != session_id:
         return None, "the skill binding belongs to a different session"
     if int(binding.get("context_generation", -1)) != int(context.get("generation") or 0):
         return None, "the skill binding is stale after a context reset"
