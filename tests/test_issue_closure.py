@@ -27,7 +27,10 @@ CLOSED = {"state": "closed"}
 class StubClient:
     """A ``GitHubClient`` stand-in that answers from a route map and records writes."""
 
-    def __init__(self, routes: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, routes: dict[str, Any] | None = None, *, repository: str = "Example/violin"
+    ) -> None:
+        self.repository = repository
         self.routes = routes or {}
         self.writes: list[tuple[str, str, dict[str, object]]] = []
 
@@ -378,19 +381,57 @@ def _workflow(name: str) -> dict[str, Any]:
     return yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
 
 
+def test_push_closes_only_issues_claimed_by_the_actual_dev_merge(monkeypatch) -> None:
+    from scripts import issue_closure
+
+    before, after = "1" * 40, "2" * 40
+    repo = "Example/violin"
+    base = {"ref": "dev", "repo": {"full_name": repo}}
+    valid = {"number": 10, "base": base, "merged_at": "now", "merge_commit_sha": after}
+    client = StubClient(
+        {
+            f"commits/{after}/pulls?per_page=100": [
+                dict(valid, number=11, merged_at=None),
+                dict(valid, number=12, merge_commit_sha=before),
+                dict(valid, number=13, base={**base, "ref": "master"}),
+                dict(valid, number=14, base={**base, "repo": {"full_name": "Other/violin"}}),
+                valid,
+            ],
+            "pulls/10": {**valid, "body": "Fixes #42\nReferences #43"},
+            "issues/42": OPEN,
+        },
+        repository=repo,
+    )
+    monkeypatch.setattr(issue_closure, "_git", lambda *args: after)
+    assert main(["close-push", "--before", before, "--after", after], api=client) == 0
+    assert [(method, path) for method, path, _ in client.writes] == [
+        ("POST", "issues/42/comments"),
+        ("PATCH", "issues/42"),
+    ]
+
+
 def test_merged_pull_requests_close_their_issues_on_dev() -> None:
     document = _workflow("close-merged-issues.yml")
     trigger = document.get("on") or document.get(True)
     job = document["jobs"]["close"]
 
-    assert trigger["pull_request_target"]["types"] == ["closed"]
-    assert trigger["pull_request_target"]["branches"] == ["dev"]
-    assert job["if"] == "github.event.pull_request.merged == true"
-    assert job["permissions"]["issues"] == "write"
-    assert job["permissions"]["contents"] == "read"
-    assert any("issue_closure.py close-merged" in step.get("run", "") for step in job["steps"]), (
-        "the close job must run scripts/issue_closure.py close-merged"
-    )
+    assert trigger == {"push": {"branches": ["dev"]}}
+    for flag in ("created", "deleted", "forced"):
+        assert f"!github.event.{flag}" in job["if"]
+    assert job["permissions"] == {
+        "issues": "write",
+        "contents": "read",
+        "pull-requests": "read",
+    }
+    checkout, run = job["steps"]
+    assert checkout["with"] == {
+        "ref": "${{ github.sha }}",
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
+    assert "issue_closure.py close-push" in run["run"]
+    assert run["env"]["PUSH_BEFORE"] == "${{ github.event.before }}"
+    assert run["env"]["PUSH_AFTER"] == "${{ github.sha }}"
 
 
 def test_the_release_gate_still_runs_the_check_on_release_pull_requests() -> None:
