@@ -6,6 +6,7 @@
 
 - Add a routed `network-services` specialist skill and deterministic per-service coverage obligations (TCP/UDP, IPv6, deduplication, unknown-service fallback, auth gating) so service enumeration produces dispositioned route obligations.
 - Add an independent Photoview 2.4.0 comparison benchmark workflow so Violin's result can be reproduced against a second target family instead of a single target.
+- Add `docs/llms.txt`, a single index for agentic crawlers, stating what the guard enforces and what it deliberately does not.
 
 ### Security
 
@@ -25,6 +26,8 @@
 - Sanitize inherited foreign `PYTHONPATH` in the Violin CLI and re-enable the `violin_guard` CLI toolset after plugin dependency admission.
 - Replace the unsupported `display.tool_progress` value with a supported mode.
 - Replace `term.isupper()` benchmark sentinel routing with an explicit registry so uppercase literals match case-insensitively, and preserve stdout consumers in `http_proof` with nested-span safety.
+- Score the coverage dimension against the same obligation set the close gate enforces, so discovered per-service obligations no longer count as unrecognised matrix keys.
+- Raise the `filelock` floor past the open security advisories.
 
 ### Changed
 
