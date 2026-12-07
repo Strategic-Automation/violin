@@ -54,7 +54,8 @@ rules. Security vulnerabilities in Violin itself must be reported through
      are required; CI checks this too). Link the issue you close with
      `Fixes #123` on its own line: merging into `dev` closes it (see below).
    - Area labels (guard, playbooks, benchmark, docs, ci, tests, packaging) are
-     applied automatically; add others by hand where useful.
+     applied automatically to same-repository PRs except Dependabot PRs.
+     Maintainers can add area labels manually to fork and Dependabot PRs.
    - Feature branches are squash-merged; release PRs merge with a merge commit.
 
 ### Issue Closure
