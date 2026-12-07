@@ -235,3 +235,35 @@ def test_snapshot_is_hermes_compatible_and_has_required_audit_metadata() -> None
             "digest_required_on_install",
         } <= entry.keys()
         assert entry["category"] == "security"
+
+
+def test_every_shipped_vulnerability_playbook_stem_is_routable() -> None:
+    root = Path(__file__).resolve().parents[3]
+    phase_playbooks = {
+        "scoping",
+        "recon",
+        "vuln-research",
+        "exploitation",
+        "post-exploitation",
+        "reporting",
+        "tools",
+    }
+    for playbook in sorted(root.glob("skills/*/playbooks/*.md")):
+        skill_name = playbook.parents[1].name
+        stem = playbook.stem
+        if skill_name == "pentest" and stem in phase_playbooks:
+            continue
+        decision = resolve_skill_route("vuln-research", stem)
+        assert decision.selected == skill_name, (
+            f"{stem} routed to {decision.selected}, expected {skill_name}"
+        )
+        assert decision.allowed == (skill_name,), f"{stem} was not allowed for {skill_name}"
+        assert not decision.mismatch_reasons, f"{stem}: {decision.mismatch_reasons}"
+
+
+@pytest.mark.parametrize("vuln_class", ["rate-limit", "rate-limiting", "anti-automation"])
+def test_rate_limit_and_anti_automation_route_to_pentest(vuln_class: str) -> None:
+    decision = resolve_skill_route("vuln-research", vuln_class)
+    assert decision.selected == "pentest"
+    assert decision.allowed == ("pentest",)
+    assert not decision.mismatch_reasons

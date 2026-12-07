@@ -46,20 +46,7 @@ Synthetic root-vs-nested resolver control (executed via `violin_exec` with
 
 ## Rate limits and resource controls
 
-Follow written request, concurrency, account-lockout, and state-change limits.
-Where the rules are silent, use the smallest sequential sample that can answer
-the question and obtain approval before increasing frequency or concurrency.
-Prefer synthetic accounts and non-destructive operations. Stop on throttle,
-lockout, CAPTCHA, degradation, or unexpected state change. Do not use bursts,
-account rotation, alternate IPs, or changed identities/headers to evade a
-control.
-
-Record endpoint and operation, identity, request count and interval, ordered
-responses, control, and limitations. No throttle observed in a bounded sample
-describes only those requests and that interval; it does not prove universal
-absence. A suspected control gap needs a demonstrated impact path. A failed
-tool call is not a negative test, and `not_applicable` is only for an absent or
-irrelevant feature supported by evidence.
+Follow the canonical bounded, authorized sampling rules in `skills/pentest/references/standards.md` §1.3 and `skills/pentest/playbooks/anti-automation.md`: stop on throttle, obtain approval before increasing rate, do not evade controls, and treat a bounded sample without throttling as a scoped observation rather than proof of universal absence.
 
 ## Endpoint and source reconciliation
 
