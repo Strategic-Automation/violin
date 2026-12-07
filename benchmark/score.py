@@ -23,6 +23,9 @@ from plugins.violin_guard.core.engagement.disposition_policy import (  # noqa: E
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
 )
+from plugins.violin_guard.core.engagement.service_inventory import (  # noqa: E402
+    discover_service_obligations,
+)
 from plugins.violin_guard.core.evidence.findings import load_findings  # noqa: E402
 
 GOLDEN_PATH = REPO_ROOT / "benchmark" / "private" / "duck-store-golden.json"
@@ -305,6 +308,15 @@ def score_engagement(
     engagement_policy = engagement_value if isinstance(engagement_value, dict) else {}
     obligations_value = engagement_policy.get("coverage_obligations")
     coverage_obligations = obligations_value if isinstance(obligations_value, list) else []
+    # The framework close gate requires dispositions for the declared obligations
+    # plus the dynamic per-service obligations derived from the recorded service
+    # inventory. Scoring the declared list alone would count a correctly
+    # dispositioned service obligation as an unrecognised key and report
+    # incomplete coverage for a compliant engagement.
+    coverage_obligations = [
+        *coverage_obligations,
+        *discover_service_obligations(engagement),
+    ]
     coverage = _disposition_metric(
         engagement / "state" / "coverage-matrix.yaml",
         "coverage",
