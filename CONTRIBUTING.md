@@ -64,10 +64,10 @@ reach the **default branch**, which is `master` here. Feature pull requests
 target `dev`, so GitHub's own closing never applies to them. Violin covers both
 ends of the flow:
 
-- **On merge into `dev`** — `.github/workflows/close-merged-issues.yml` closes
-  the open issues the merged pull request claims and comments on each one with
-  the pull request title and merge commit. `Fixes #123` therefore behaves as
-  expected on a normal pull request.
+- **On merge into `dev`** — `.github/workflows/close-merged-issues.yml` runs on
+  protected `dev` pushes. It matches pushed commits to merged pull requests
+  using GitHub metadata, then closes the open issues they claim with a comment
+  naming the pull request and merge commit.
 - **On release (`dev` → `master`)** — the release pull request must claim every
   issue the work it ships claims, because that merge is the one place GitHub's
   own keywords take effect. The `release-issues` check in

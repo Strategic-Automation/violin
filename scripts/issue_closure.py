@@ -6,10 +6,10 @@ repository's *default* branch. Violin merges feature work into ``dev`` and
 releases ``dev`` into ``master``, so nothing closes an issue on its own. This
 module supplies both halves of the fix:
 
-``close-merged``
-    Runs when a pull request merges into ``dev``. The issues that pull request
-    claims are closed with a comment naming the merge, so the tracker reflects
-    work that has landed.
+``close-push`` / ``close-merged``
+    Identify pull requests merged into ``dev`` from the trusted push range, or
+    process a single known merged pull request. Close the issues they claim with
+    comments naming the corresponding merges.
 
 ``check-release``
     Guards the ``dev`` -> ``master`` release pull request, which is the one place
@@ -376,6 +376,13 @@ def _build_parser() -> argparse.ArgumentParser:
     merged.add_argument("--pr", type=int, required=True, help="the merged pull request number")
     merged.add_argument("--dry-run", action="store_true", help="report without closing anything")
 
+    push = commands.add_parser(
+        "close-push", help="process merged dev pull requests in a push range"
+    )
+    push.add_argument("--before", required=True, help="previous dev commit")
+    push.add_argument("--after", required=True, help="new dev commit")
+    push.add_argument("--dry-run", action="store_true", help="report without closing anything")
+
     release = commands.add_parser(
         "check-release", help="fail when a release description omits a shipped issue"
     )
@@ -388,7 +395,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--default-branch", default="master", help="default branch (default: master)"
     )
 
-    for command in (merged, release):
+    for command in (merged, push, release):
         command.add_argument("--repo", help="owner/name; defaults to the repository gh resolves")
     return parser
 
@@ -403,6 +410,40 @@ def _run_close_merged(arguments: argparse.Namespace, api: GitHubClient) -> int:
     if report.already_closed:
         already = ", ".join(f"#{number}" for number in report.already_closed)
         print(f"Already closed: {already}.")
+    return 0
+
+
+def _run_close_push(arguments: argparse.Namespace, api: GitHubClient) -> int:
+    before, after = arguments.before, arguments.after
+    if any(len(sha) != 40 or set(sha) - set("0123456789abcdef") for sha in (before, after)):
+        raise RuntimeError("push range requires full commit hashes")
+    if "0" * 40 in (before, after):
+        print("Branch creation or deletion: no issue closure.")
+        return 0
+
+    commits = _git("rev-list", "--first-parent", "--reverse", f"{before}..{after}").splitlines()
+    matched = set()
+    for commit in commits:
+        pulls = api.get(f"commits/{commit}/pulls?per_page=100")
+        if not isinstance(pulls, list):
+            raise RuntimeError(f"could not read pull requests for commit {commit}")
+        for pull in pulls:
+            base = pull.get("base") or {}
+            repo = base.get("repo") or {}
+            number = pull.get("number")
+            if (
+                pull.get("merged_at")
+                and pull.get("merge_commit_sha") == commit
+                and base.get("ref") == "dev"
+                and str(repo.get("full_name") or "").casefold() == api.repository.casefold()
+                and type(number) is int
+                and number > 0
+                and number not in matched
+            ):
+                matched.add(number)
+                _run_close_merged(argparse.Namespace(pr=number, dry_run=arguments.dry_run), api)
+    if not matched:
+        print("No pull requests merged into dev in this push range.")
     return 0
 
 
@@ -452,6 +493,8 @@ def main(
     try:
         if arguments.command == "close-merged":
             return _run_close_merged(arguments, client)
+        if arguments.command == "close-push":
+            return _run_close_push(arguments, client)
         return _run_check_release(arguments, client, subjects)
     except RuntimeError as error:
         print(f"::error::{error}")
