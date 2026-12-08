@@ -36,7 +36,13 @@ __all__ = ["check_state_file_patch", "check_state_file_write"]
 _PTT_ROW_ID = re.compile(r"^\|\s*(PT-[\w-]+)\s*\|", re.MULTILINE)
 _GUARD_STATE_FILENAMES = frozenset({"hypotheses.md", "ptt.md"})
 _PATCH_FILE_HEADER_RE = re.compile(
-    r"^(?:\*\*\*\s+(?:Update|Delete|Add)\s+File:\s*|\*\*\*\s+Move\s+to:\s*|---[ \t]+(?:a/)?|(?:\+\+\+)[ \t]+(?:b/)?)(.+?)\s*$",
+    r"^(?:"
+    r"\*\*\*[ \t]*(?:Update|Delete|Add)[ \t]+File:[ \t]*(.+?)"
+    r"|\*\*\*[ \t]*Move[ \t]+File:[ \t]*(.+?)(?:[ \t]*->[ \t]*(.+?))?"
+    r"|\*\*\*[ \t]*Move[ \t]+to:[ \t]*(.+?)"
+    r"|---[ \t]+(?:a/)?([^\t\r\n]+?)(?:[ \t]*\t.*)?"
+    r"|\+\+\+[ \t]+(?:b/)?([^\t\r\n]+?)(?:[ \t]*\t.*)?"
+    r")[ \t\r]*$",
     re.MULTILINE,
 )
 
@@ -73,6 +79,13 @@ def check_state_file_patch(args: Any) -> str | None:
     if bool(args.get("confirm")):
         return None
 
+    mode = args.get("mode")
+    if mode is not None and not isinstance(mode, str):
+        return (
+            "refusing malformed patch call: 'mode' must be a string; "
+            "use violin_record_hypothesis or violin_record_ptt for engagement state"
+        )
+
     targets: list[str] = []
     for key in ("path", "file_path", "target", "file"):
         raw = args.get(key)
@@ -85,7 +98,12 @@ def check_state_file_patch(args: Any) -> str | None:
             )
 
     files_arg = args.get("files")
-    if isinstance(files_arg, list):
+    if files_arg is not None:
+        if not isinstance(files_arg, list):
+            return (
+                "refusing malformed patch call: 'files' must be a list; "
+                "use violin_record_hypothesis or violin_record_ptt for engagement state"
+            )
         for item in files_arg:
             if isinstance(item, str) and item.strip():
                 targets.append(item.strip())
@@ -107,11 +125,18 @@ def check_state_file_patch(args: Any) -> str | None:
         if isinstance(raw, str) and raw.strip():
             patch_text += "\n" + raw
             for match in _PATCH_FILE_HEADER_RE.finditer(raw):
-                targets.append(match.group(1).strip())
+                for group in match.groups():
+                    if group and group.strip():
+                        targets.append(group.strip())
+        elif raw is not None and not isinstance(raw, str):
+            return (
+                f"refusing malformed patch call: {key!r} must be a string; "
+                "use violin_record_hypothesis or violin_record_ptt for engagement state"
+            )
 
     for candidate in targets:
         if _is_guard_state_target(candidate):
-            name = Path(candidate.replace("\\", "/")).name
+            name = Path(candidate.strip().strip("\"'").replace("\\", "/")).name
             if name == "hypotheses.md":
                 return (
                     "refusing to patch hypotheses.md directly: it is a guard-owned board. "
