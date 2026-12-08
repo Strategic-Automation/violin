@@ -84,7 +84,7 @@ def _pipes_into(separator: str) -> bool:
     """Whether the text between two parsed commands pipes stdout into the next one.
 
     A pipeline stage's stdout belongs to its consumer, so a capture flag must not
-    be injected there: ``curl -s ... | python3 -c 'json.load(sys.stdin)'`` would
+    be injected there: ``curl -s ... | jq .`` would
     otherwise decode headers as JSON and silently degrade the probe. ``||`` is the
     logical-or operator - it runs the next command but does not consume this one's
     stdout - so it is not a pipe.
