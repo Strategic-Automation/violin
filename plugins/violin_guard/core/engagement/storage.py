@@ -57,6 +57,16 @@ def resolve_eng_dir(eng_dir: str | Path) -> Path:
     return resolved
 
 
+def require_existing_eng_dir(eng_dir: str | Path) -> Path:
+    """Validate a non-blank engagement path and ensure its directory exists."""
+    if not str(eng_dir or "").strip():
+        raise ValueError("eng_dir is required")
+    resolved = resolve_eng_dir(eng_dir)
+    if not resolved.is_dir():
+        raise ValueError(f"engagement directory does not exist: {resolved}")
+    return resolved
+
+
 def resolve_session_id(eng_dir: str | Path, session_id: str | None = None) -> str:
     """Return an explicit session id or the engagement's recorded session.
 

@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from ..schema_base import MAX_RECORD_BATCH_SIZE
 from . import state
 from .disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
@@ -92,6 +93,8 @@ def _validate_batch(
     seen_keys: dict[str, int] = {}
     validated: list[tuple[int, str, str, str]] = []
     for index, item in enumerate(entries):
+        if not isinstance(item, dict):
+            raise ValueError(f"entries[{index}]: expected an object")
         raw_key = str(item.get("key") or "")
         normalized_key = raw_key.strip().lower()
         if not normalized_key:
@@ -144,12 +147,12 @@ def record_dispositions(
     """Validate and atomically persist 1-25 coverage or methodology dispositions."""
     if document not in _DOCUMENT_TARGETS:
         raise ValueError(f"unsupported disposition document: {document!r}")
-    if not entries:
+    if not isinstance(entries, Sequence) or isinstance(entries, (str, bytes)) or not entries:
         raise ValueError("entries must contain at least one disposition")
+    if len(entries) > MAX_RECORD_BATCH_SIZE:
+        raise ValueError(f"entries batch supports at most {MAX_RECORD_BATCH_SIZE} items")
 
-    eng_path = state.resolve_eng_dir(eng_dir)
-    if not eng_path.is_dir():
-        raise ValueError(f"engagement directory does not exist: {eng_path}")
+    eng_path = state.require_existing_eng_dir(eng_dir)
 
     rel_path, section_key = _DOCUMENT_TARGETS[document]
     doc_path = eng_path / rel_path

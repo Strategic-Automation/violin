@@ -12,6 +12,7 @@ from ..core.skills.skill_policy import (
     _normalize,
     _vulnerability_class_suggestion,
 )
+from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank
 
 
 class RecordPttArgsModel(BaseModel):
@@ -228,17 +229,22 @@ class RecordHypothesisArgsModel(HypothesisBatchItemModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    eng_dir: str
+    eng_dir: str = Field(..., min_length=1, description="Engagement directory path")
     hypotheses: list[HypothesisBatchItemModel] | None = Field(
         default=None,
         min_length=1,
-        max_length=25,
+        max_length=MAX_RECORD_BATCH_SIZE,
         description=(
             "Optional batch of 1-25 hypothesis entries to validate and persist atomically. "
             "Must not be combined with top-level single-record hypothesis fields. "
             "Pass explicit 'id' values or inspect hypotheses.md before retrying a batch."
         ),
     )
+
+    @field_validator("eng_dir", mode="after")
+    @classmethod
+    def _validate_eng_dir(cls, value: str) -> str:
+        return require_non_blank(value, "eng_dir")
 
     @model_validator(mode="after")
     def _validate_single_or_batch(self) -> RecordHypothesisArgsModel:

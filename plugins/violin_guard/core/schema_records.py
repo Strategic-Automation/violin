@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank
 
 
 class DispositionEntryInputModel(BaseModel):
@@ -42,7 +44,7 @@ class RecordDispositionsArgsModel(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    eng_dir: str = Field(..., description="Engagement directory path.")
+    eng_dir: str = Field(..., min_length=1, description="Engagement directory path.")
     document: Literal["coverage", "methodology"] = Field(
         ...,
         description=(
@@ -53,6 +55,11 @@ class RecordDispositionsArgsModel(BaseModel):
     entries: list[DispositionEntryInputModel] = Field(
         ...,
         min_length=1,
-        max_length=25,
+        max_length=MAX_RECORD_BATCH_SIZE,
         description="Batch of 1-25 disposition entries validated atomically before persistence.",
     )
+
+    @field_validator("eng_dir", mode="after")
+    @classmethod
+    def _validate_eng_dir(cls, value: str) -> str:
+        return require_non_blank(value, "eng_dir")
