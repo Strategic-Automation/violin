@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 _CANONICAL_EVIDENCE_REFERENCE = re.compile(r"evidence/|FIND-\d+|H-\d+", re.IGNORECASE)
+_EVIDENCE_PATH_TOKEN_RE = re.compile(
+    r"[^\s'\"()\[\]<>,;]*evidence[/\\][^\s'\"()\[\]<>,;]*",
+    re.IGNORECASE,
+)
 EXPECTED_METHODOLOGY_GATES = frozenset(
     {
         "information-gathering",
@@ -44,7 +49,43 @@ class DispositionEvaluation:
         )
 
 
-def disposition_entry_errors(name: str, entry: Any) -> tuple[str, ...]:
+def _extract_evidence_tokens(reason: str) -> list[str]:
+    """Extract path-like tokens referencing ``evidence/`` from disposition prose."""
+    tokens: list[str] = []
+    for match in _EVIDENCE_PATH_TOKEN_RE.finditer(reason):
+        token = match.group(0).strip("'\"()[]<>,;:")
+        if not (token == ".." or token.endswith("/..") or token.endswith("\\..")):
+            token = token.rstrip(".")
+        if token:
+            tokens.append(token)
+    return tokens
+
+
+def evidence_reference_path_errors(name: str, reason: str, eng_dir: Path) -> tuple[str, ...]:
+    """Reject ``evidence/`` path references that escape the engagement directory."""
+    normalized_name = str(name).strip().lower()
+    eng_root = Path(eng_dir).resolve()
+    evidence_root = (eng_root / "evidence").resolve()
+    for token in _extract_evidence_tokens(reason):
+        normalized = token.replace("\\", "/")
+        if (
+            Path(token).is_absolute()
+            or Path(normalized).is_absolute()
+            or normalized.startswith("/")
+            or (len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha())
+        ):
+            return (f"{normalized_name} (evidence path must be engagement-relative: {token})",)
+        candidate = (eng_root / Path(normalized)).resolve()
+        if not candidate.is_relative_to(eng_root) or not candidate.is_relative_to(evidence_root):
+            return (
+                f"{normalized_name} (evidence path escapes engagement evidence directory: {token})",
+            )
+    return ()
+
+
+def disposition_entry_errors(
+    name: str, entry: Any, *, eng_dir: Path | None = None
+) -> tuple[str, ...]:
     """Return the domain violations for one coverage or methodology disposition."""
 
     normalized_name = str(name).strip().lower()
@@ -53,6 +94,15 @@ def disposition_entry_errors(name: str, entry: Any) -> tuple[str, ...]:
 
     status = str(entry.get("status") or "").strip().lower()
     reason = str(entry.get("evidence_or_reason") or "").strip()
+    if eng_dir is not None and reason:
+        path_errors = evidence_reference_path_errors(normalized_name, reason, eng_dir)
+        if path_errors:
+            return path_errors
+    if status == "pending":
+        return (
+            f"{normalized_name} (status is pending; complete with evidence before closing; "
+            "status in {tested, not_applicable, blocked} + reason)",
+        )
     if status not in {"tested", "not_applicable", "blocked"} or not reason:
         return (f"{normalized_name} (status in {{tested, not_applicable, blocked}} + reason)",)
     if status == "not_applicable" and "evidence/" not in reason:
@@ -69,6 +119,7 @@ def evaluate_dispositions(
     *,
     obligations: list[Any] | tuple[Any, ...] = (),
     required_names: set[str] | frozenset[str] = frozenset(),
+    eng_dir: Path | None = None,
 ) -> DispositionEvaluation:
     """Evaluate a flat disposition mapping against its applicable domain rules.
 
@@ -103,7 +154,7 @@ def evaluate_dispositions(
     valid_names: set[str] = set()
     for name, entry in entries.items():
         normalized_name = str(name).strip().lower()
-        cell_errors = disposition_entry_errors(name, entry)
+        cell_errors = disposition_entry_errors(name, entry, eng_dir=eng_dir)
         entry_errors.extend(cell_errors)
         if cell_errors:
             invalid_entries.add(normalized_name)
@@ -124,7 +175,8 @@ def evaluate_dispositions(
         total = len(normalized_obligations) + len(invalid_entries)
     else:
         valid_count = sum(
-            not disposition_entry_errors(name, entry) for name, entry in entries.items()
+            not disposition_entry_errors(name, entry, eng_dir=eng_dir)
+            for name, entry in entries.items()
         )
         if normalized_required:
             completed = sum(name in valid_names for name in normalized_required) + sum(

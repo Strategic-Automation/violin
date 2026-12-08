@@ -81,7 +81,9 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     # the close gate maps them deterministically into the same
                     # canonical coverage vocabulary (see service_inventory).
                     obligations = [*declared, *discover_service_obligations(engagement)]
-                    evaluation = evaluate_dispositions(entries, obligations=obligations)
+                    evaluation = evaluate_dispositions(
+                        entries, obligations=obligations, eng_dir=engagement
+                    )
                     existing_keys = {str(key).strip().lower() for key in entries}
                     absent_obligations = [
                         obligation
@@ -282,7 +284,7 @@ def _methodology_gate_errors(engagement: Path, scope_data: dict[str, Any]) -> li
     if not isinstance(entries, dict) or not entries:
         return ["methodology gates must contain a non-empty 'gates:' mapping"]
 
-    evaluation = evaluate_dispositions(entries, required_names=expected_gates)
+    evaluation = evaluate_dispositions(entries, required_names=expected_gates, eng_dir=engagement)
     errors: list[str] = []
     if evaluation.missing_required_names:
         errors.append(

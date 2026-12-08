@@ -26,6 +26,12 @@ from .schema_findings import (
 from .schema_findings import (
     SubmitFindingArgsModel,
 )
+from .schema_records import (
+    DispositionEntryInputModel as DispositionEntryInputModel,
+)
+from .schema_records import (
+    RecordDispositionsArgsModel,
+)
 from .schema_tasks import (
     HypothesisBatchItemModel as HypothesisBatchItemModel,
 )
@@ -88,3 +94,6 @@ EXEC_STATUS_SCHEMA = to_tool_schema(ExecStatusArgsModel)
 EXEC_CANCEL_SCHEMA = to_tool_schema(ExecCancelArgsModel)
 TARGET_SCHEMA = to_tool_schema(TargetArgsModel, name="violin_target")
 STATUS_SCHEMA = to_tool_schema(StatusArgsModel, name="violin_status")
+RECORD_DISPOSITIONS_SCHEMA = to_tool_schema(
+    RecordDispositionsArgsModel, name="violin_record_dispositions"
+)

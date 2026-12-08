@@ -14,6 +14,7 @@ from pathlib import Path
 
 import yaml
 
+from ...core.engagement.disposition_policy import EXPECTED_METHODOLOGY_GATES
 from ...core.engagement.state import (
     atomic_text,
     ensure_dir,
@@ -127,6 +128,38 @@ def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
     return json.dumps(data, indent=2) + "\n"
 
 
+def _render_methodology_gates(template_content: str) -> str:
+    """Render state/methodology-gates.yaml with all expected categories pending.
+
+    Preserves leading template comments and key ordering while guaranteeing every
+    category in ``EXPECTED_METHODOLOGY_GATES`` starts with ``status: pending``
+    and ``evidence_or_reason: ""``.
+    """
+    comment_lines: list[str] = []
+    for line in template_content.splitlines():
+        if line.lstrip().startswith("#") or not line.strip():
+            comment_lines.append(line)
+        else:
+            break
+    header = "\n".join(comment_lines).rstrip()
+    try:
+        parsed = yaml.safe_load(template_content)
+    except yaml.YAMLError:
+        parsed = {}
+    template_gates = parsed.get("gates") if isinstance(parsed, dict) else None
+    ordered_keys = [
+        str(key).strip().lower()
+        for key in (template_gates if isinstance(template_gates, dict) else {})
+        if str(key).strip().lower() in EXPECTED_METHODOLOGY_GATES
+    ]
+    for gate in sorted(EXPECTED_METHODOLOGY_GATES):
+        if gate not in ordered_keys:
+            ordered_keys.append(gate)
+    gates = {gate: {"status": "pending", "evidence_or_reason": ""} for gate in ordered_keys}
+    body = yaml.safe_dump({"gates": gates}, sort_keys=False, default_flow_style=False)
+    return f"{header}\n{body}" if header else body
+
+
 def _create_artifact(
     eng_dir: Path,
     rel: Path,
@@ -161,6 +194,8 @@ def _create_artifact(
                 content = _ctf_ptt(host or _derive_host(eng_dir))
         if rel == Path("state/checkpoint.json"):
             content = _render_checkpoint(eng_dir, host or _derive_host(eng_dir), content)
+        if rel == Path("state/methodology-gates.yaml"):
+            content = _render_methodology_gates(content)
         atomic_text(target, content)
 
 

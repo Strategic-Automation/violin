@@ -48,6 +48,13 @@ TOOL_DEFINITIONS = (
         "🔎",
     ),
     ToolDefinition(
+        "violin_record_dispositions",
+        schemas.RecordDispositionsArgsModel,
+        schemas.RECORD_DISPOSITIONS_SCHEMA,
+        handlers.handle_record_dispositions,
+        "📋",
+    ),
+    ToolDefinition(
         "violin_submit_finding",
         schemas.SubmitFindingArgsModel,
         schemas.SUBMIT_FINDING_SCHEMA,
