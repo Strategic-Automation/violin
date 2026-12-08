@@ -12,7 +12,8 @@ def test_plugin_declares_imported_runtime_dependencies():
     root = Path(__file__).resolve().parents[3]
     plugin = root / "plugins" / "violin_guard"
     manifest = yaml.safe_load((plugin / "plugin.yaml").read_text(encoding="utf-8"))
-    declared = {Requirement(spec).name: spec for spec in manifest["pip_dependencies"]}
+    assert "pip_dependencies" not in manifest, "use Hermes Manifest v2 python_dependencies"
+    declared = {Requirement(spec).name: spec for spec in manifest["python_dependencies"]}
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     development = {Requirement(spec).name: spec for spec in project["project"]["dependencies"]}
     distributions = {"yaml": "pyyaml", "markdown_it": "markdown-it-py"}
@@ -36,10 +37,22 @@ def test_plugin_allows_hermes_android_psutil_source_version():
     )
     requirement = next(
         Requirement(spec)
-        for spec in manifest["pip_dependencies"]
+        for spec in manifest["python_dependencies"]
         if Requirement(spec).name == "psutil"
     )
     assert requirement.specifier.contains("8.0.0")
+
+
+def test_plugin_manifest_uses_hermes_v2_fields():
+    root = Path(__file__).resolve().parents[3]
+    plugin = root / "plugins" / "violin_guard"
+    manifest = yaml.safe_load((plugin / "plugin.yaml").read_text(encoding="utf-8"))
+    assert manifest["manifest_version"] == 2
+    assert manifest["api_version"] == 1
+    assert manifest["requires_hermes"]
+    assert manifest["license"] == "MIT"
+    assert "provides_hooks" in manifest and "hooks" not in manifest
+    assert "toolsets" not in manifest and "app_style" not in manifest
 
 
 def test_packaged_plugin_identity_matches_dependency_discovery_directory():
