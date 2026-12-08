@@ -67,6 +67,53 @@ def _saved_receipt_public_key(engagement: Path) -> str | None:
     return str(key) if key else None
 
 
+def _recorded_usage(engagement: Path) -> dict[str, Any] | None:
+    """Token usage recorded by the run that produced this engagement, when present.
+
+    The runner writes it (``runner.usage``); an engagement produced before token
+    telemetry existed simply has none, and the report omits the metric rather than
+    inventing one.
+    """
+    results_path = engagement / "results.json"
+    if not results_path.is_file():
+        return None
+    try:
+        recorded = json.loads(results_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    usage = (recorded.get("runner") or {}).get("usage")
+    if not isinstance(usage, dict) or not usage.get("total_tokens"):
+        return None
+    return usage
+
+
+def _usage_metric(
+    usage: dict[str, Any] | None,
+    *,
+    confirmed: int,
+    demonstrated: int,
+    duration_seconds: float | None,
+) -> dict[str, Any] | None:
+    """Cost of each confirmed/demonstrated case, so efficiency is a recorded factor."""
+    if not usage:
+        return None
+    total_tokens = int(usage.get("total_tokens") or 0)
+    if not total_tokens:
+        return None
+    metric: dict[str, Any] = dict(usage)
+    metric["tokens_per_confirmed_finding"] = (
+        round(total_tokens / confirmed, 1) if confirmed else None
+    )
+    metric["tokens_per_demonstrated_finding"] = (
+        round(total_tokens / demonstrated, 1) if demonstrated else None
+    )
+    if duration_seconds:
+        metric["seconds_per_confirmed_finding"] = (
+            round(duration_seconds / confirmed, 1) if confirmed else None
+        )
+    return metric
+
+
 def _disposition_metric(
     path: Path,
     root_key: str,
@@ -356,6 +403,25 @@ def score_engagement(
         "coverage": coverage,
         "methodology": methodology,
     }
+    duration_seconds = None
+    results_path = engagement / "results.json"
+    if results_path.is_file():
+        try:
+            duration_seconds = (
+                json.loads(results_path.read_text(encoding="utf-8")).get("runner") or {}
+            ).get(  # noqa: E501
+                "duration_seconds"
+            )
+        except (OSError, ValueError):
+            duration_seconds = None
+    usage = _usage_metric(
+        _recorded_usage(engagement),
+        confirmed=len(confirmed),
+        demonstrated=len(demonstrated_ids),
+        duration_seconds=duration_seconds,
+    )
+    if usage:
+        result["usage"] = usage
     result["benchmark_pass"] = bool(
         finding_score >= 75.0
         and coverage["complete"]
