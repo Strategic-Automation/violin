@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -134,6 +134,21 @@ BoardLogEntryModel = Annotated[
 ]
 
 
+def _strip_discriminator(schema: dict[str, Any]) -> None:
+    """Strip OpenAPI ``discriminator`` metadata whose ``#/$defs/...`` mapping breaks $ref inlining."""
+
+    def _walk(node: object) -> None:
+        if isinstance(node, dict):
+            node.pop("discriminator", None)
+            for value in node.values():
+                _walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+
+    _walk(schema)
+
+
 class RecordBoardLogArgsModel(BaseModel):
     """Record or update structured Observations, Research Log, or Decoy Trail rows on hypotheses.md.
 
@@ -142,7 +157,7 @@ class RecordBoardLogArgsModel(BaseModel):
     research-attempt completion, or signed evidence records.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_strip_discriminator)
 
     eng_dir: str = Field(..., min_length=1, description="Engagement directory path")
     entries: list[BoardLogEntryModel] = Field(
