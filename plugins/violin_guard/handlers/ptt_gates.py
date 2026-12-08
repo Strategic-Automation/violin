@@ -9,11 +9,15 @@ from typing import Any
 import yaml
 
 from ..core.engagement import hypotheses, ptt
+from ..core.engagement.depth_profiles import (
+    DepthExpansionResult,
+    expand_coverage_obligations,
+    resolve_assessment_depth,
+)
 from ..core.engagement.disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
 )
-from ..core.engagement.service_inventory import discover_service_obligations
 from ..core.evidence import findings, history
 from ..core.evidence.redaction import redact_single_line
 
@@ -55,14 +59,25 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
             yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
         )
         close_errors: list[str] = []
-        if isinstance(scope_data, dict) and (
-            (scope_data.get("engagement") or {}).get("audit_mode") is True
+        expansion: DepthExpansionResult | None = None
+        if isinstance(scope_data, dict):
+            try:
+                resolve_assessment_depth(scope_data)
+            except ValueError as exc:
+                close_errors.append(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
+        if (
+            isinstance(scope_data, dict)
+            and ((scope_data.get("engagement") or {}).get("audit_mode") is True)
+            and not close_errors
         ):
+            expansion = expand_coverage_obligations(engagement, scope_data)
             gates_required = bool(
                 (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
             )
             if gates_required:
-                close_errors.extend(_methodology_gate_errors(engagement, scope_data))
+                close_errors.extend(
+                    _methodology_gate_errors(engagement, scope_data, expansion=expansion)
+                )
             matrix_path = engagement / "state" / "coverage-matrix.yaml"
             if not matrix_path.is_file():
                 close_errors.append(
@@ -74,15 +89,12 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 if not isinstance(entries, dict) or not entries:
                     close_errors.append("coverage matrix must contain a non-empty coverage mapping")
                 else:
-                    declared = (scope_data.get("engagement") or {}).get(
-                        "coverage_obligations"
-                    ) or []
-                    # Discovered services add dynamic obligations after bootstrap;
-                    # the close gate maps them deterministically into the same
-                    # canonical coverage vocabulary (see service_inventory).
-                    obligations = [*declared, *discover_service_obligations(engagement)]
+                    obligations = list(expansion.obligation_keys)
                     evaluation = evaluate_dispositions(
-                        entries, obligations=obligations, eng_dir=engagement
+                        entries,
+                        obligations=obligations,
+                        eng_dir=engagement,
+                        require_corroboration=expansion.require_corroboration,
                     )
                     existing_keys = {str(key).strip().lower() for key in entries}
                     absent_obligations = [
@@ -251,13 +263,23 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 )
 
 
-def _methodology_gate_errors(engagement: Path, scope_data: dict[str, Any]) -> list[str]:
+def _methodology_gate_errors(
+    engagement: Path,
+    scope_data: dict[str, Any],
+    *,
+    expansion: DepthExpansionResult | None = None,
+) -> list[str]:
     """Return every methodology-gate close failure as a list (empty = pass).
 
     Refactored from _validate_methodology_gates so the phase-exit gate can
     surface ALL missing preconditions in one error instead of one at a time.
     """
-    expected_gates = EXPECTED_METHODOLOGY_GATES
+    resolved_expansion = (
+        expansion
+        if expansion is not None
+        else expand_coverage_obligations(engagement, scope_data or {})
+    )
+    expected_gates = resolved_expansion.methodology_gates or EXPECTED_METHODOLOGY_GATES
     gates_path = engagement / "state" / "methodology-gates.yaml"
     if not gates_path.is_file():
         return [
@@ -284,7 +306,12 @@ def _methodology_gate_errors(engagement: Path, scope_data: dict[str, Any]) -> li
     if not isinstance(entries, dict) or not entries:
         return ["methodology gates must contain a non-empty 'gates:' mapping"]
 
-    evaluation = evaluate_dispositions(entries, required_names=expected_gates, eng_dir=engagement)
+    evaluation = evaluate_dispositions(
+        entries,
+        required_names=expected_gates,
+        eng_dir=engagement,
+        require_corroboration=resolved_expansion.require_corroboration,
+    )
     errors: list[str] = []
     if evaluation.missing_required_names:
         errors.append(

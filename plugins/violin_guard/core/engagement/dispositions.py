@@ -10,12 +10,15 @@ import yaml
 
 from ..schema_base import MAX_RECORD_BATCH_SIZE
 from . import state
+from .depth_profiles import (
+    expand_coverage_obligations,
+    load_assessment_depth,
+    required_methodology_gates,
+)
 from .disposition_policy import (
-    EXPECTED_METHODOLOGY_GATES,
     disposition_entry_errors,
     evidence_reference_path_errors,
 )
-from .service_inventory import discover_service_obligations
 
 __all__ = ["record_dispositions"]
 
@@ -58,7 +61,8 @@ def _accepted_keys(eng_path: Path, document: str, existing_entries: dict[str, An
     """Return the canonical lowercased keys accepted for ``document``."""
     existing_keys = {str(key).strip().lower() for key in existing_entries if str(key).strip()}
     if document == "methodology":
-        return set(EXPECTED_METHODOLOGY_GATES) | existing_keys
+        depth = load_assessment_depth(eng_path)
+        return set(required_methodology_gates(depth)) | existing_keys
 
     scope_path = eng_path / "scope" / "scope.yaml"
     scope_data: dict[str, Any] = {}
@@ -69,17 +73,8 @@ def _accepted_keys(eng_path: Path, document: str, existing_entries: dict[str, An
             raise ValueError(f"invalid YAML in scope.yaml: {exc}") from exc
         if isinstance(loaded, dict):
             scope_data = loaded
-    declared = {
-        str(item).strip().lower()
-        for item in ((scope_data.get("engagement") or {}).get("coverage_obligations") or [])
-        if str(item).strip()
-    }
-    discovered = {
-        str(item).strip().lower()
-        for item in discover_service_obligations(eng_path)
-        if str(item).strip()
-    }
-    obligations = declared | discovered
+    expansion = expand_coverage_obligations(eng_path, scope_data)
+    obligations = set(expansion.obligation_keys)
     return obligations if obligations else existing_keys
 
 
@@ -107,6 +102,8 @@ def _validate_batch(
     document: str,
     entries: Sequence[dict[str, Any]],
     accepted_keys: set[str],
+    *,
+    require_corroboration: bool = False,
 ) -> list[tuple[int, str, dict[str, Any]]]:
     """Validate every batch item before any state mutation occurs."""
     seen_keys: dict[str, int] = {}
@@ -148,6 +145,7 @@ def _validate_batch(
                 normalized_key,
                 entry_payload,
                 eng_dir=eng_path,
+                require_corroboration=require_corroboration,
             )
             if entry_errors:
                 raise ValueError(
@@ -179,8 +177,15 @@ def record_dispositions(
 
     with state.workflow_lock(eng_path), state.lock_file(doc_path):
         doc_data, existing_entries = _load_disposition_mapping(doc_path, section_key)
+        depth = load_assessment_depth(eng_path)
         accepted_keys = _accepted_keys(eng_path, document, existing_entries)
-        validated = _validate_batch(eng_path, document, entries, accepted_keys)
+        validated = _validate_batch(
+            eng_path,
+            document,
+            entries,
+            accepted_keys,
+            require_corroboration=(depth == "deep"),
+        )
 
         incoming = {key: payload for _, key, payload in validated}
         applied: set[str] = set()

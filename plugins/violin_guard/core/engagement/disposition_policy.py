@@ -218,7 +218,11 @@ def evaluate_negative_confidence(
 
 
 def disposition_entry_errors(
-    name: str, entry: Any, *, eng_dir: Path | None = None
+    name: str,
+    entry: Any,
+    *,
+    eng_dir: Path | None = None,
+    require_corroboration: bool = False,
 ) -> tuple[str, ...]:
     """Return the domain violations for one coverage or methodology disposition."""
 
@@ -249,6 +253,7 @@ def disposition_entry_errors(
         normalized_name,
         result_disposition=entry.get("result_disposition"),
         negative_confidence=entry.get("negative_confidence"),
+        require_corroboration=require_corroboration,
     )
 
 
@@ -258,6 +263,7 @@ def evaluate_dispositions(
     obligations: list[Any] | tuple[Any, ...] = (),
     required_names: set[str] | frozenset[str] = frozenset(),
     eng_dir: Path | None = None,
+    require_corroboration: bool = False,
 ) -> DispositionEvaluation:
     """Evaluate a flat disposition mapping against its applicable domain rules.
 
@@ -292,7 +298,12 @@ def evaluate_dispositions(
     valid_names: set[str] = set()
     for name, entry in entries.items():
         normalized_name = str(name).strip().lower()
-        cell_errors = disposition_entry_errors(name, entry, eng_dir=eng_dir)
+        cell_errors = disposition_entry_errors(
+            name,
+            entry,
+            eng_dir=eng_dir,
+            require_corroboration=require_corroboration,
+        )
         entry_errors.extend(cell_errors)
         if cell_errors:
             invalid_entries.add(normalized_name)
@@ -313,7 +324,12 @@ def evaluate_dispositions(
         total = len(normalized_obligations) + len(invalid_entries)
     else:
         valid_count = sum(
-            not disposition_entry_errors(name, entry, eng_dir=eng_dir)
+            not disposition_entry_errors(
+                name,
+                entry,
+                eng_dir=eng_dir,
+                require_corroboration=require_corroboration,
+            )
             for name, entry in entries.items()
         )
         if normalized_required:

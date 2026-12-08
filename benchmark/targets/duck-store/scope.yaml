@@ -3,6 +3,7 @@ engagement:
   tester: "Violin Benchmark"
   date: "2026-07-19"
   duration: "1 session"
+  assessment_depth: standard
 
 targets:
   ip_addresses: ["duck-store.escape.tech"]

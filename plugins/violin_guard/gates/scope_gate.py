@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from ..core.engagement.depth_profiles import resolve_assessment_depth
 from ..core.engagement.phases import Phase
 from ..core.results import GuardResult
 
@@ -93,10 +94,14 @@ def validate_scope(scope_path: Path) -> ScopeResult:
     ):
         result.add_error("scope.rules_of_engagement.allowed_actions must be a non-empty list")
 
-    # engagement.date
+    # engagement.date and assessment_depth
     engagement = data.get("engagement", {})
-    if "date" not in engagement:
+    if isinstance(engagement, dict) and "date" not in engagement:
         result.add_warning("scope.engagement.date missing (will be set on init)")
+    try:
+        resolve_assessment_depth(data)
+    except ValueError as exc:
+        result.add_error(f"scope.engagement.assessment_depth invalid: {exc}")
 
     result.scope_data = data
     return result

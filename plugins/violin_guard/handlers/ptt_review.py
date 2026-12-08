@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.engagement import handoffs, ptt, state
+from ..core.engagement.depth_profiles import load_assessment_depth
 from ..core.engagement.disposition_policy import evaluate_negative_confidence
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence.history import history_contains
@@ -160,10 +161,12 @@ def _execute_batch_review(
     negative_confidence = args.get("negative_confidence")
     conf_errors: tuple[str, ...] = ()
     if result_disposition is not None or negative_confidence is not None:
+        depth = load_assessment_depth(engagement)
         conf_errors = evaluate_negative_confidence(
             context["task_id"],
             result_disposition=result_disposition,
             negative_confidence=negative_confidence,
+            require_corroboration=(depth == "deep"),
         )
     recovery_action = ""
     if conf_errors:
