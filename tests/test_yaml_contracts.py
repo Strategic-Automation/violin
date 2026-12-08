@@ -42,3 +42,23 @@ def test_phantom_tirith_dependency_is_absent_from_packaging() -> None:
 def test_redundant_guard_check_and_lint_workflows_are_removed() -> None:
     assert not (REPO_ROOT / ".github" / "workflows" / "guard-check.yml").exists()
     assert not (REPO_ROOT / ".github" / "workflows" / "lint.yml").exists()
+
+
+def test_config_yaml_enforces_v420_defaults() -> None:
+    raw = (REPO_ROOT / "config.yaml").read_text(encoding="utf-8")
+    config = yaml.safe_load(raw)
+
+    assert config["prompt_caching"]["cache_ttl"] == "auto"
+    assert config["memory"]["nudge_interval"] == 0
+    assert config["skills"]["creation_nudge_interval"] == 0
+
+    approvals = config["approvals"]
+    assert approvals["mode"] == "manual"
+    assert approvals["timeout"] == 300
+    assert approvals["single_query_mode"] == "deny"
+    assert approvals["unattended_mode"] == "deny"
+    assert approvals["cron_mode"] == "deny"
+
+    privacy_block = raw.split("privacy:", maxsplit=1)[1].split("memory:", maxsplit=1)[0]
+    assert "gateway-only" in privacy_block.casefold()
+    assert "redact_secrets" in privacy_block

@@ -29,7 +29,7 @@ compression:
   protect_first_n: 8
 
 prompt_caching:
-  cache_ttl: 5m
+  cache_ttl: "auto"
 
 # Auxiliary tasks (vision, compression, web_extract, etc.) inherit the user's
 # global Hermes provider configuration. No profile-local auxiliary overrides.
@@ -48,6 +48,8 @@ display:
   background_process_notifications: all
 
 privacy:
+  # Gateway-only (WhatsApp/Signal/Telegram); CLI redaction uses
+  # security.redact_secrets and Violin Guard.
   redact_pii: true
 
 memory:
@@ -57,13 +59,15 @@ memory:
   user_profile_enabled: false
   memory_char_limit: 2200
   user_char_limit: 1375
-  nudge_interval: 15
+  nudge_interval: 0
   flush_min_turns: 8
 
 skills:
   write_approval: true
   guard_agent_created: true
-  creation_nudge_interval: 20
+  creation_nudge_interval: 0
+  # Hermes v0.21.5/v2026.9.24 has no bundled-skill allowlist, so unwanted
+  # bundled skills are excluded via disabled below.
   disabled:
     - airtable
     - architecture-diagram
@@ -131,6 +135,10 @@ skills:
 
 approvals:
   mode: manual
+  timeout: 300
+  single_query_mode: deny
+  unattended_mode: deny
+  cron_mode: deny
   deny:
     - "*rm -rf /*"
     - "*mkfs*"
