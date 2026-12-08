@@ -41,12 +41,36 @@ def test_page_lists_every_shipped_playbook_and_nothing_else() -> None:
     assert on_page == on_disk, f"page={sorted(on_page ^ on_disk)} differs from disk"
 
 
+_TOOL_COUNT_WORDS = {
+    13: "Thirteen",
+    14: "Fourteen",
+    15: "Fifteen",
+    16: "Sixteen",
+    17: "Seventeen",
+    18: "Eighteen",
+    19: "Nineteen",
+    20: "Twenty",
+}
+
+
 def test_page_lists_every_registered_tool() -> None:
-    on_page = set(re.findall(r"<code>(violin_[a-z_]+)</code>", page("tools")))
+    tools_html = page("tools")
+    on_page = set(re.findall(r"<code>(violin_[a-z_]+)</code>", tools_html))
 
     assert on_page == set(REGISTERED_TOOLS), (
         f"page differs: {sorted(on_page ^ set(REGISTERED_TOOLS))}"
     )
+
+    expected_word = _TOOL_COUNT_WORDS.get(len(REGISTERED_TOOLS), str(len(REGISTERED_TOOLS)))
+    expected_phrase = f"{expected_word} registered Hermes tools"
+    for attr in ('name="description"', 'property="og:description"'):
+        match = re.search(rf'<meta\b[^>]*{re.escape(attr)}[^>]*content="([^"]+)"', tools_html, re.S)
+        assert match is not None, f"tools.html missing <meta {attr}>"
+        assert expected_phrase in match.group(1), (
+            f"tools.html <meta {attr}> stale: {match.group(1)!r} (expected {expected_phrase!r})"
+        )
+    intro = tools_html.split('<p class="intro">', 1)[1].split("</p>", 1)[0]
+    assert expected_phrase in intro
 
 
 def test_page_quotes_the_real_receipt_fields() -> None:

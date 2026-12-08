@@ -281,3 +281,50 @@ def test_exec_burst_publishes_the_session_binding_rule():
     assert "violin_status.skill.session_id" in description
     field = schemas.ExecBurstArgsModel.model_fields["session_id"]
     assert "violin_status.skill.session_id" in (field.description or "")
+
+
+def _inline_local_refs(node: object, root: dict[str, object]) -> object:
+    """Inline local ``$ref`` pointers the same way Gemini's v1beta schema normalizer does."""
+    if isinstance(node, list):
+        return [_inline_local_refs(item, root) for item in node]
+    if not isinstance(node, dict):
+        return node
+    ref = node.get("$ref")
+    if isinstance(ref, str):
+        assert ref.startswith("#/"), f"unexpected non-local $ref {ref!r}"
+        target: object = root
+        for part in ref[2:].split("/"):
+            assert isinstance(target, dict) and part in target, f"unresolvable $ref {ref!r}"
+            target = target[part]
+        inlined = _inline_local_refs(target, root)
+        assert isinstance(inlined, dict)
+        siblings = {k: v for k, v in node.items() if k != "$ref"}
+        return {**inlined, **_inline_local_refs(siblings, root)} if siblings else inlined
+    return {key: _inline_local_refs(value, root) for key, value in node.items()}
+
+
+def test_exported_tool_schemas_have_no_dangling_refs_after_defs_inlining() -> None:
+    """Exported schemas must inline cleanly without OpenAPI discriminator/#/$defs leftovers."""
+    for definition in TOOL_DEFINITIONS:
+        params = definition.schema["parameters"]
+        assert params == schemas.to_tool_schema(definition.model)["parameters"]
+        inlined = _inline_local_refs(params, params)
+        assert isinstance(inlined, dict)
+        inlined.pop("$defs", None)
+        inlined.pop("definitions", None)
+        serialized = json.dumps(inlined)
+        assert "discriminator" not in inlined.get("properties", {}).get("entries", {}).get(
+            "items", {}
+        )
+        assert "#/$defs/" not in serialized, (
+            f"{definition.name} leaves dangling #/$defs/ pointers after inlining"
+        )
+        assert '"discriminator"' not in serialized, (
+            f"{definition.name} retains OpenAPI discriminator metadata"
+        )
+
+    with pytest.raises(ValidationError):
+        schemas.validate_args(
+            schemas.RecordBoardLogArgsModel,
+            {"eng_dir": "/tmp/eng", "entries": [{"entry_kind": "unknown"}]},
+        )

@@ -38,6 +38,7 @@ capabilities:
     - violin_record_ptt
     - violin_record_hypothesis
     - violin_record_board_log
+    - violin_record_dispositions
     - violin_submit_finding
     - violin_exec
     - violin_exec_status
@@ -48,6 +49,7 @@ capabilities:
     - violin_exec_burst
     - violin_target
     - violin_status
+    - violin_record_checkpoint
   provides_hooks:
     - pre_tool_call
     - post_tool_call

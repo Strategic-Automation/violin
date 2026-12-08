@@ -1,7 +1,10 @@
 """Readiness checks for Hermes plugin-catalog submission of violin_guard."""
 
 import ast
+import re
 from pathlib import Path
+
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -43,3 +46,13 @@ def test_plugin_catalog_doc_documents_submission_contract() -> None:
     content = doc_path.read_text(encoding="utf-8")
     assert "requires_hermes" in content
     assert "plugin-catalog/violin-guard.yaml" in content
+
+    match = re.search(r"```yaml\s*\n(.*?)\n```", content, re.DOTALL)
+    assert match is not None, "Missing YAML template block in docs/PLUGIN_CATALOG.md"
+    catalog_template = yaml.safe_load(match.group(1))
+    manifest = yaml.safe_load(
+        (_REPO_ROOT / "plugins" / "violin_guard" / "plugin.yaml").read_text(encoding="utf-8")
+    )
+    capabilities = catalog_template["capabilities"]
+    assert capabilities["provides_tools"] == manifest["provides_tools"]
+    assert capabilities["provides_hooks"] == manifest["provides_hooks"]
