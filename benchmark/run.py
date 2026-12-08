@@ -6,10 +6,12 @@ import json
 import os
 import platform
 import shutil
+import sqlite3
 import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -230,6 +232,49 @@ def _run_manifest(
     }
 
 
+def _profile_usage() -> dict[str, Any] | None:
+    """Token usage for this run, read from the profile's own session store.
+
+    The harness has no other view of the agent's tokens: the CLI records them in the
+    profile's ``state.db`` (``session_model_usage``) while every run artifact carries
+    only wall-clock. The benchmark profile is created inside this container for this
+    run, so every row belongs to it. Returns None when the store cannot be read, so a
+    missing metric degrades the report instead of invalidating the run.
+    """
+    profile_root = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    db_path = profile_root / "profiles" / "violin" / "state.db"
+    if not db_path.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            row = connection.execute(
+                "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), "
+                "COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(reasoning_tokens), 0), "
+                "COALESCE(SUM(api_call_count), 0), COALESCE(SUM(estimated_cost_usd), 0) "
+                "FROM session_model_usage"
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return None
+    if not row:
+        return None
+    input_tokens, output_tokens, cache_read, reasoning, calls, cost = row
+    if not (input_tokens or output_tokens or calls):
+        return None
+    return {
+        "input_tokens": int(input_tokens),
+        "output_tokens": int(output_tokens),
+        "cache_read_tokens": int(cache_read),
+        "reasoning_tokens": int(reasoning),
+        "api_call_count": int(calls),
+        "total_tokens": int(input_tokens) + int(output_tokens),
+        "estimated_cost_usd": round(float(cost), 6),
+        "source": "profile/session_model_usage",
+    }
+
+
 def main() -> int:
     args = parse_args()
 
@@ -341,6 +386,7 @@ def main() -> int:
     finished = datetime.now(UTC)
     runner["completed_at"] = finished.isoformat()
     runner["duration_seconds"] = round((finished - started).total_seconds(), 3)
+    runner["usage"] = _profile_usage()
 
     results: dict = {"schema_version": 2, "runner": runner, "valid": runner["valid"]}
     golden_path = REPO_ROOT / "benchmark" / "private" / "duck-store-golden.json"
