@@ -52,6 +52,13 @@ TOOL_DEFINITIONS = (
         schemas.RecordBoardLogArgsModel,
         schemas.RECORD_BOARD_LOG_SCHEMA,
         handlers.handle_record_board_log,
+        "🗒️",
+    ),
+    ToolDefinition(
+        "violin_record_dispositions",
+        schemas.RecordDispositionsArgsModel,
+        schemas.RECORD_DISPOSITIONS_SCHEMA,
+        handlers.handle_record_dispositions,
         "📋",
     ),
     ToolDefinition(

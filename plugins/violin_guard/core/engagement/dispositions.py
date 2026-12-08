@@ -1,0 +1,191 @@
+"""Batch validation and atomic persistence for coverage and methodology dispositions."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import state
+from .disposition_policy import (
+    EXPECTED_METHODOLOGY_GATES,
+    disposition_entry_errors,
+    evidence_reference_path_errors,
+)
+from .service_inventory import discover_service_obligations
+
+__all__ = ["record_dispositions"]
+
+_DOCUMENT_TARGETS: dict[str, tuple[Path, str]] = {
+    "coverage": (Path("state") / "coverage-matrix.yaml", "coverage"),
+    "methodology": (Path("state") / "methodology-gates.yaml", "gates"),
+}
+
+
+def _load_disposition_mapping(
+    doc_path: Path, section_key: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Load an existing disposition YAML document and its flat section mapping."""
+    if doc_path.is_dir():
+        raise ValueError(f"{doc_path.name} is a directory, expected a YAML file")
+    if not doc_path.exists():
+        return {}, {}
+    try:
+        parsed = yaml.safe_load(doc_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid YAML in {doc_path.name}: {exc}") from exc
+    if parsed is None:
+        doc_data: dict[str, Any] = {}
+    elif isinstance(parsed, dict):
+        doc_data = dict(parsed)
+    else:
+        raise ValueError(f"{doc_path.name} must contain a YAML mapping")
+
+    raw_section = doc_data.get(section_key)
+    if raw_section is None:
+        entries: dict[str, Any] = {}
+    elif isinstance(raw_section, dict):
+        entries = dict(raw_section)
+    else:
+        raise ValueError(f"{doc_path.name} must contain a '{section_key}:' mapping")
+    return doc_data, entries
+
+
+def _accepted_keys(eng_path: Path, document: str, existing_entries: dict[str, Any]) -> set[str]:
+    """Return the canonical lowercased keys accepted for ``document``."""
+    existing_keys = {str(key).strip().lower() for key in existing_entries if str(key).strip()}
+    if document == "methodology":
+        return set(EXPECTED_METHODOLOGY_GATES) | existing_keys
+
+    scope_path = eng_path / "scope" / "scope.yaml"
+    scope_data: dict[str, Any] = {}
+    if scope_path.is_file():
+        try:
+            loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            raise ValueError(f"invalid YAML in scope.yaml: {exc}") from exc
+        if isinstance(loaded, dict):
+            scope_data = loaded
+    declared = {
+        str(item).strip().lower()
+        for item in ((scope_data.get("engagement") or {}).get("coverage_obligations") or [])
+        if str(item).strip()
+    }
+    discovered = {
+        str(item).strip().lower()
+        for item in discover_service_obligations(eng_path)
+        if str(item).strip()
+    }
+    obligations = declared | discovered
+    return obligations if obligations else existing_keys
+
+
+def _validate_batch(
+    eng_path: Path,
+    document: str,
+    entries: Sequence[dict[str, Any]],
+    accepted_keys: set[str],
+) -> list[tuple[int, str, str, str]]:
+    """Validate every batch item before any state mutation occurs."""
+    seen_keys: dict[str, int] = {}
+    validated: list[tuple[int, str, str, str]] = []
+    for index, item in enumerate(entries):
+        raw_key = str(item.get("key") or "")
+        normalized_key = raw_key.strip().lower()
+        if not normalized_key:
+            raise ValueError(f"entries[{index}] ({raw_key!r}): disposition key must not be empty")
+        if normalized_key in seen_keys:
+            first_index = seen_keys[normalized_key]
+            raise ValueError(
+                f"entries[{index}] ({normalized_key!r}): duplicate disposition key in batch "
+                f"(already provided at entries[{first_index}])"
+            )
+        seen_keys[normalized_key] = index
+
+        if normalized_key not in accepted_keys:
+            accepted_display = (
+                ", ".join(sorted(accepted_keys)) if accepted_keys else "(none declared)"
+            )
+            raise ValueError(
+                f"entries[{index}] ({normalized_key!r}): unknown {document} key; "
+                f"accepted keys: {accepted_display}"
+            )
+
+        status = str(item.get("status") or "").strip().lower()
+        reason = str(item.get("evidence_or_reason") or "").strip()
+        if reason:
+            path_errors = evidence_reference_path_errors(normalized_key, reason, eng_path)
+            if path_errors:
+                raise ValueError(f"entries[{index}] ({normalized_key!r}): {path_errors[0]}")
+
+        if status != "pending":
+            entry_errors = disposition_entry_errors(
+                normalized_key,
+                {"status": status, "evidence_or_reason": reason},
+                eng_dir=eng_path,
+            )
+            if entry_errors:
+                raise ValueError(
+                    f"entries[{index}] ({normalized_key!r}): {'; '.join(entry_errors)}"
+                )
+
+        validated.append((index, normalized_key, status, reason))
+    return validated
+
+
+def record_dispositions(
+    eng_dir: str | Path,
+    *,
+    document: str,
+    entries: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Validate and atomically persist 1-25 coverage or methodology dispositions."""
+    if document not in _DOCUMENT_TARGETS:
+        raise ValueError(f"unsupported disposition document: {document!r}")
+    if not entries:
+        raise ValueError("entries must contain at least one disposition")
+
+    eng_path = state.resolve_eng_dir(eng_dir)
+    if not eng_path.is_dir():
+        raise ValueError(f"engagement directory does not exist: {eng_path}")
+
+    rel_path, section_key = _DOCUMENT_TARGETS[document]
+    doc_path = eng_path / rel_path
+
+    with state.workflow_lock(eng_path), state.lock_file(doc_path):
+        doc_data, existing_entries = _load_disposition_mapping(doc_path, section_key)
+        accepted_keys = _accepted_keys(eng_path, document, existing_entries)
+        validated = _validate_batch(eng_path, document, entries, accepted_keys)
+
+        incoming = {
+            key: {"status": status, "evidence_or_reason": reason}
+            for _, key, status, reason in validated
+        }
+        applied: set[str] = set()
+        merged: dict[str, Any] = {}
+        for existing_key, existing_value in existing_entries.items():
+            normalized_existing = str(existing_key).strip().lower()
+            if normalized_existing in incoming:
+                if normalized_existing not in applied:
+                    merged[normalized_existing] = incoming[normalized_existing]
+                    applied.add(normalized_existing)
+            else:
+                merged[existing_key] = existing_value
+
+        for _, key, _, _ in validated:
+            if key not in applied:
+                merged[key] = incoming[key]
+                applied.add(key)
+
+        doc_data[section_key] = merged
+        rendered = yaml.safe_dump(
+            doc_data,
+            sort_keys=False,
+            default_flow_style=False,
+            allow_unicode=True,
+        )
+        state.atomic_text(doc_path, rendered)
+
+    return [{"index": index, "key": key, "status": status} for index, key, status, _ in validated]

@@ -18,6 +18,7 @@ from .ptt_handlers import (
     handle_record_ptt,
     handle_review_batch,
 )
+from .record_handlers import handle_record_dispositions
 from .target_handlers import handle_status, handle_target
 
 __all__ = [
@@ -30,6 +31,7 @@ __all__ = [
     "handle_record_checkpoint",
     "handle_submit_finding",
     "handle_rebind_pending_batch",
+    "handle_record_dispositions",
     "handle_record_hypothesis",
     "handle_record_ptt",
     "handle_review_batch",
