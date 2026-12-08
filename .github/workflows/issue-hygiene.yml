@@ -33,12 +33,12 @@ jobs:
 
             const problems = [];
 
-            if (/^(?:p[0-2](?:-\\d+)?\\s*:|\\[(?:bug|feature|task)\\])/i.test(title)) {
-              problems.push("Use a clean descriptive title; priority/order/type prefixes belong in GitHub metadata.");
+            if (/^(?:p[0-2](?:-\d+)?\s*:|\[(?:bug|feature|task)\]|(?:feat|fix|chore|docs|ci|refactor|test|perf|build|style|revert)(?:\([^)]+\))?!?:)/i.test(title)) {
+              problems.push("Use a clean descriptive title; priority/order/type/conventional-commit prefixes belong in GitHub metadata or PR titles.");
             }
 
             if (/^## Backlog metadata/im.test(body) ||
-                /^-?\\s*\\*\\*(?:Priority|Backlog order|Status):\\*\\*/im.test(body)) {
+                /^-?\s*\*\*(?:Priority|Backlog order|Status):\*\*/im.test(body)) {
               problems.push("Do not duplicate priority, order, or status in the issue body.");
             }
 
