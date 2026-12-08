@@ -12,6 +12,22 @@ _EVIDENCE_PATH_TOKEN_RE = re.compile(
     r"[^\s'\"()\[\]<>,;]*evidence[/\\][^\s'\"()\[\]<>,;]*",
     re.IGNORECASE,
 )
+_VALID_RESULT_DISPOSITIONS = frozenset({"positive", "negative", "inconclusive", "failed"})
+_VALID_CORROBORATIONS = frozenset(
+    {"second-technique", "manual-probe", "protocol-validation", "not-required"}
+)
+_NEGATIVE_CONFIDENCE_FIELDS = frozenset(
+    {
+        "target_reached",
+        "checks_loaded",
+        "meaningful_observations",
+        "corroboration",
+        "broad_automated_scan",
+        "warnings_present",
+        "parser_ok",
+        "timed_out_or_cancelled",
+    }
+)
 EXPECTED_METHODOLOGY_GATES = frozenset(
     {
         "information-gathering",
@@ -83,6 +99,124 @@ def evidence_reference_path_errors(name: str, reason: str, eng_dir: Path) -> tup
     return ()
 
 
+def _coerce_bool_flag(conf: dict[str, Any], key: str, default: bool) -> bool | None:
+    """Return a strict boolean flag value or None when a non-boolean value was supplied."""
+    if key not in conf:
+        return default
+    value = conf[key]
+    return value if isinstance(value, bool) else None
+
+
+def evaluate_negative_confidence(
+    name: str,
+    *,
+    result_disposition: str | None = None,
+    negative_confidence: Any = None,
+    require_corroboration: bool = False,
+) -> tuple[str, ...]:
+    """Validate negative/zero-finding confidence gates fail-closed.
+
+    Simple dispositions without ``result_disposition``/``negative_confidence`` and
+    ``positive`` results return no errors. ``inconclusive`` and ``failed`` results
+    always fail closed so an incomplete probe cannot close a coverage obligation
+    as clean.
+    """
+    normalized_name = str(name).strip().lower() or "entry"
+    disp: str | None = None
+    if result_disposition is not None:
+        candidate = str(result_disposition).strip().lower()
+        if candidate:
+            if candidate not in _VALID_RESULT_DISPOSITIONS:
+                return (
+                    f"{normalized_name} (invalid result_disposition {result_disposition!r}; "
+                    "expected positive, negative, inconclusive, or failed)",
+                )
+            disp = candidate
+
+    conf: dict[str, Any] | None = None
+    if negative_confidence is not None:
+        if hasattr(negative_confidence, "model_dump"):
+            conf = negative_confidence.model_dump()
+        elif isinstance(negative_confidence, dict):
+            conf = dict(negative_confidence)
+        else:
+            return (f"{normalized_name} (negative_confidence must be a mapping)",)
+
+    errors: list[str] = []
+    if disp in {"inconclusive", "failed"}:
+        errors.append(
+            f"{normalized_name} (result_disposition is {disp!r}; cannot close coverage as clean — "
+            "fix reachability, auth, or template loading, or run a complementary probe before closing)"
+        )
+
+    if disp == "negative" or conf is not None:
+        if conf is None:
+            errors.append(
+                f"{normalized_name} (negative result_disposition requires negative_confidence "
+                "confirming target_reached, checks_loaded, and meaningful_observations; "
+                "supply negative_confidence or mark inconclusive)"
+            )
+            return tuple(errors)
+
+        unknown_fields = sorted(set(conf) - _NEGATIVE_CONFIDENCE_FIELDS)
+        if unknown_fields:
+            errors.append(
+                f"{normalized_name} (unknown negative_confidence field(s): "
+                f"{', '.join(unknown_fields)})"
+            )
+
+        if _coerce_bool_flag(conf, "target_reached", False) is not True:
+            errors.append(
+                f"{normalized_name} (target_reached is false; unreachable target, DNS/routing, "
+                "or auth failure — fix reachability/auth and rerun before closing)"
+            )
+        if _coerce_bool_flag(conf, "checks_loaded", False) is not True:
+            errors.append(
+                f"{normalized_name} (checks_loaded is false; scanner templates/rules/checks "
+                "did not load — verify checks/templates and rerun)"
+            )
+        if _coerce_bool_flag(conf, "meaningful_observations", False) is not True:
+            errors.append(
+                f"{normalized_name} (meaningful_observations is false; empty output with no "
+                "probe evidence — inspect saved bytes or run a targeted probe)"
+            )
+        if _coerce_bool_flag(conf, "timed_out_or_cancelled", False) is not False:
+            errors.append(
+                f"{normalized_name} (timed_out_or_cancelled is true; probe timed out or was "
+                "cancelled — narrow scope or retry with background/timeout)"
+            )
+        if _coerce_bool_flag(conf, "parser_ok", True) is not True:
+            errors.append(
+                f"{normalized_name} (parser_ok is false; malformed or unparsed scanner output "
+                "— fix parser/output format before closing)"
+            )
+        if _coerce_bool_flag(conf, "warnings_present", False) is not False:
+            errors.append(
+                f"{normalized_name} (warnings_present is true; warnings/errors appeared in "
+                "scanner output — resolve warnings or corroborate manually)"
+            )
+
+        broad_scan = _coerce_bool_flag(conf, "broad_automated_scan", False)
+        if broad_scan is None:
+            errors.append(f"{normalized_name} (broad_automated_scan must be a boolean)")
+        raw_corroboration = conf.get("corroboration")
+        corroboration = (
+            "not-required" if raw_corroboration is None else str(raw_corroboration).strip().lower()
+        )
+        if corroboration not in _VALID_CORROBORATIONS:
+            errors.append(
+                f"{normalized_name} (invalid corroboration {raw_corroboration!r}; expected one of "
+                f"{', '.join(sorted(_VALID_CORROBORATIONS))})"
+            )
+        elif ((broad_scan is True) or require_corroboration) and corroboration == "not-required":
+            errors.append(
+                f"{normalized_name} (broad zero-finding automated scan requires independent "
+                "corroboration: second-technique, manual-probe, or protocol-validation)"
+            )
+
+    return tuple(errors)
+
+
 def disposition_entry_errors(
     name: str, entry: Any, *, eng_dir: Path | None = None
 ) -> tuple[str, ...]:
@@ -111,7 +245,11 @@ def disposition_entry_errors(
         return (f"{normalized_name} (blocked without guard reference)",)
     if status == "tested" and not _CANONICAL_EVIDENCE_REFERENCE.search(reason):
         return (f"{normalized_name} (tested without evidence/FIND/hypothesis reference)",)
-    return ()
+    return evaluate_negative_confidence(
+        normalized_name,
+        result_disposition=entry.get("result_disposition"),
+        negative_confidence=entry.get("negative_confidence"),
+    )
 
 
 def evaluate_dispositions(

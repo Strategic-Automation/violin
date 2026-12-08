@@ -83,15 +83,34 @@ def _accepted_keys(eng_path: Path, document: str, existing_entries: dict[str, An
     return obligations if obligations else existing_keys
 
 
+def _normalize_entry_payload(item: dict[str, Any], status: str, reason: str) -> dict[str, Any]:
+    """Build the stored YAML mapping for a single disposition entry."""
+    payload: dict[str, Any] = {"status": status, "evidence_or_reason": reason}
+    raw_disposition = item.get("result_disposition")
+    if raw_disposition is not None:
+        cleaned_disp = str(raw_disposition).strip().lower()
+        if cleaned_disp:
+            payload["result_disposition"] = cleaned_disp
+    raw_confidence = item.get("negative_confidence")
+    if raw_confidence is not None:
+        if hasattr(raw_confidence, "model_dump"):
+            payload["negative_confidence"] = raw_confidence.model_dump()
+        elif isinstance(raw_confidence, dict):
+            payload["negative_confidence"] = dict(raw_confidence)
+        else:
+            payload["negative_confidence"] = raw_confidence
+    return payload
+
+
 def _validate_batch(
     eng_path: Path,
     document: str,
     entries: Sequence[dict[str, Any]],
     accepted_keys: set[str],
-) -> list[tuple[int, str, str, str]]:
+) -> list[tuple[int, str, dict[str, Any]]]:
     """Validate every batch item before any state mutation occurs."""
     seen_keys: dict[str, int] = {}
-    validated: list[tuple[int, str, str, str]] = []
+    validated: list[tuple[int, str, dict[str, Any]]] = []
     for index, item in enumerate(entries):
         if not isinstance(item, dict):
             raise ValueError(f"entries[{index}]: expected an object")
@@ -123,10 +142,11 @@ def _validate_batch(
             if path_errors:
                 raise ValueError(f"entries[{index}] ({normalized_key!r}): {path_errors[0]}")
 
+        entry_payload = _normalize_entry_payload(item, status, reason)
         if status != "pending":
             entry_errors = disposition_entry_errors(
                 normalized_key,
-                {"status": status, "evidence_or_reason": reason},
+                entry_payload,
                 eng_dir=eng_path,
             )
             if entry_errors:
@@ -134,7 +154,7 @@ def _validate_batch(
                     f"entries[{index}] ({normalized_key!r}): {'; '.join(entry_errors)}"
                 )
 
-        validated.append((index, normalized_key, status, reason))
+        validated.append((index, normalized_key, entry_payload))
     return validated
 
 
@@ -162,10 +182,7 @@ def record_dispositions(
         accepted_keys = _accepted_keys(eng_path, document, existing_entries)
         validated = _validate_batch(eng_path, document, entries, accepted_keys)
 
-        incoming = {
-            key: {"status": status, "evidence_or_reason": reason}
-            for _, key, status, reason in validated
-        }
+        incoming = {key: payload for _, key, payload in validated}
         applied: set[str] = set()
         merged: dict[str, Any] = {}
         for existing_key, existing_value in existing_entries.items():
@@ -177,7 +194,7 @@ def record_dispositions(
             else:
                 merged[existing_key] = existing_value
 
-        for _, key, _, _ in validated:
+        for _, key, _ in validated:
             if key not in applied:
                 merged[key] = incoming[key]
                 applied.add(key)
@@ -191,4 +208,7 @@ def record_dispositions(
         )
         state.atomic_text(doc_path, rendered)
 
-    return [{"index": index, "key": key, "status": status} for index, key, status, _ in validated]
+    return [
+        {"index": index, "key": key, "status": payload["status"]}
+        for index, key, payload in validated
+    ]

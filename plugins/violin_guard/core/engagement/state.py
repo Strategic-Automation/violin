@@ -168,6 +168,7 @@ def record_semantic_review(
     evidence_paths: list[str],
     next_action: str,
     next_technique: str,
+    result_disposition: str | None = None,
 ) -> dict[str, Any]:
     """Track evidence-backed progress and advisory anti-stuck state.
 
@@ -211,17 +212,20 @@ def record_semantic_review(
         # repetition.
         productive = novel or pivoted
         count = 0 if productive else int(entry.get("count") or 0) + 1
-        entry.update(
-            {
-                "count": count,
-                "outcome": outcome,
-                "evidence_paths": clean_evidence_paths,
-                "next_action": next_action,
-                "next_technique": next_technique,
-                "pivoted": pivoted,
-                "updated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            }
-        )
+        entry_update: dict[str, Any] = {
+            "count": count,
+            "outcome": outcome,
+            "evidence_paths": clean_evidence_paths,
+            "next_action": next_action,
+            "next_technique": next_technique,
+            "pivoted": pivoted,
+            "updated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        }
+        if result_disposition is not None:
+            cleaned_disposition = str(result_disposition).strip().lower()
+            if cleaned_disposition:
+                entry_update["result_disposition"] = cleaned_disposition
+        entry.update(entry_update)
         entries[key] = entry
         if novel:
             # Counts are the current no-progress streak, not lifetime history.
