@@ -124,10 +124,15 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             ptt_task_id=active_task.id if active_task else "",
             argv=_internal_argv,
             background=background,
+            startup_window_seconds=args.get("startup_window_seconds", 0.0),
+            ready_port=args.get("ready_port"),
+            ready_host=args.get("ready_host", "127.0.0.1"),
+            ready_timeout_seconds=args.get("ready_timeout_seconds", 5.0),
         )
         execution_status = res.pop("status", None)
         if (
             not res.get("executed")
+            or execution_status == "failed"
             or res.get("accounting_pending")
             or res.get("finalization_error")
         ):
@@ -136,6 +141,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
                 execution_status=execution_status,
                 error=res.get("accounting_error")
                 or res.get("finalization_error")
+                or res.get("readiness_error")
                 or res.get("stderr_preview")
                 or "process failed to start",
                 **res,
@@ -164,10 +170,11 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
 @_serialize_errors
 def handle_exec_status(args: dict, **kwargs):
     res = execution.status(args.get("eng_dir"), args.get("execution_id"))
+    execution_status = res.pop("status", None)
     extra: dict[str, Any] = {}
     if res.get("evidence_warning"):
         extra["warnings"] = [str(res["evidence_warning"])]
-    return _json("ok", **extra, **res)
+    return _json("ok", execution_status=execution_status, **extra, **res)
 
 
 def _reconcile_burst_evidence_diagnostics(
@@ -231,7 +238,9 @@ def _reconcile_burst_evidence_diagnostics(
 
 @_serialize_errors
 def handle_exec_cancel(args: dict, **kwargs):
-    return _json("ok", **execution.cancel(args.get("eng_dir"), args.get("execution_id")))
+    res = execution.cancel(args.get("eng_dir"), args.get("execution_id"))
+    execution_status = res.pop("status", None)
+    return _json("ok", execution_status=execution_status, **res)
 
 
 @_serialize_errors

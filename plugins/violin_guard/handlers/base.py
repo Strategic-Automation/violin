@@ -19,6 +19,7 @@ from ..core.skills.skill_receipts import (
     skill_content_digest,
 )
 from ..core.skills.skill_view import HermesSkillViewAdapter, finish_skill_view, reserve_skill_view
+from ..engine.execution_support import ACTIVE_BACKGROUND_STATES
 from ..gates import command as cmd_module
 from ..gates.command import CheckCommandArgs
 
@@ -38,7 +39,7 @@ def _running_background_command(eng_dir: str, command: str) -> bool:
             isinstance(record, dict)
             and record.get("background")
             and record.get("command") == command
-            and record.get("status") in {"running", "starting"}
+            and record.get("status") in ACTIVE_BACKGROUND_STATES
         ):
             return True
     return False

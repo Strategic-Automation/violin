@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import socket
 import subprocess
 import time
 import uuid
@@ -22,9 +23,12 @@ from .execution_lifecycle import (
     _start_background_monitor,
 )
 from .execution_support import (
+    DEFAULT_READY_TIMEOUT,
+    DEFAULT_STARTUP_WINDOW,
     DEFAULT_TIMEOUT,
     MAX_OUTPUT_BYTES,
     SCHEMA_VERSION,
+    TCP_PROBE_TIMEOUT,
     _attach_unproduced_diagnostics,
     _command_argv,
     _evidence_snapshot,
@@ -32,14 +36,119 @@ from .execution_support import (
     _label,
     _preview,
     _process_create_time,
+    _ready_host,
+    _ready_port,
+    _ready_timeout,
     _resolve_cwd,
     _resolve_engagement,
+    _startup_window,
     _terminate_pid,
     _terminate_process,
     _timeout,
     _utc_now,
     _validate_evidence_outputs,
 )
+
+
+def _probe_local_tcp(host: str, port: int, *, timeout: float = TCP_PROBE_TIMEOUT) -> bool:
+    """Attempt a bounded local TCP connection to verify service readiness."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _reap_process(proc: subprocess.Popen) -> int:
+    """Wait briefly for an already-terminated process, escalating if needed."""
+    try:
+        return proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        _terminate_pid(proc.pid)
+        return proc.wait(timeout=5)
+
+
+def _await_background_readiness(
+    proc: subprocess.Popen,
+    *,
+    manifest_path: Path,
+    stdout_path: Path,
+    stderr_path: Path,
+    stdout_file: Any,
+    stderr_file: Any,
+    overall_deadline: float,
+    startup_window_seconds: float,
+    ready_port: int | None,
+    ready_host: str,
+    ready_timeout_seconds: float,
+) -> tuple[str, int, str]:
+    """Poll early exit and optional local TCP readiness within a bounded window."""
+    start = time.monotonic()
+    startup_deadline = start + startup_window_seconds
+    readiness_window = max(
+        startup_window_seconds,
+        ready_timeout_seconds if ready_port is not None else 0.0,
+    )
+    readiness_deadline = min(start + readiness_window, overall_deadline)
+    last_manifest_read = -1.0
+
+    while True:
+        early_exit = proc.poll()
+        if early_exit is not None:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                early_exit = proc.wait(timeout=1)
+            if ready_port is not None or early_exit != 0:
+                detail = (
+                    f"background process exited early (exit_code={early_exit}) "
+                    f"before {ready_host}:{ready_port} became ready"
+                    if ready_port is not None
+                    else f"background process exited during startup window (exit_code={early_exit})"
+                )
+                return "failed", early_exit, detail
+            return "completed", early_exit, ""
+
+        now = time.monotonic()
+        if now - last_manifest_read >= 0.2:
+            last_manifest_read = now
+            current = state.read_json(manifest_path)
+            if current.get("cancel_requested"):
+                _terminate_pid(proc.pid)
+                return "cancelled", _reap_process(proc), ""
+            stdout_file.flush()
+            stderr_file.flush()
+            if stdout_path.stat().st_size + stderr_path.stat().st_size > MAX_OUTPUT_BYTES:
+                _terminate_pid(proc.pid)
+                return "output_limited", _reap_process(proc), ""
+
+        if now >= overall_deadline:
+            _terminate_pid(proc.pid)
+            return "timed_out", _reap_process(proc), ""
+
+        if ready_port is not None:
+            port_ready = _probe_local_tcp(ready_host, ready_port, timeout=TCP_PROBE_TIMEOUT)
+            if proc.poll() is not None:
+                continue
+            now = time.monotonic()
+            if port_ready and now >= startup_deadline:
+                return "ready", 0, ""
+        elif now >= startup_deadline:
+            return "running", 0, ""
+
+        if now >= readiness_deadline:
+            _terminate_pid(proc.pid)
+            exit_code = _reap_process(proc)
+            if ready_port is not None:
+                return (
+                    "failed",
+                    exit_code,
+                    (
+                        f"TCP readiness timed out after {readiness_window:.1f}s "
+                        f"waiting for {ready_host}:{ready_port}"
+                    ),
+                )
+            return "running", 0, ""
+
+        time.sleep(0.05)
 
 
 def _execute(
@@ -54,6 +163,10 @@ def _execute(
     ptt_task_id: str = "",
     argv: list[str] | None = None,
     background: bool = False,
+    startup_window_seconds: Any = DEFAULT_STARTUP_WINDOW,
+    ready_port: Any = None,
+    ready_host: Any = "127.0.0.1",
+    ready_timeout_seconds: Any = DEFAULT_READY_TIMEOUT,
     sync_reservation: str | None = None,
     resolved_engagement: Path,
     declared_outputs: list[str],
@@ -69,6 +182,11 @@ def _execute(
     engagement = resolved_engagement
     workdir = _resolve_cwd(engagement, cwd)
     timeout = _timeout(timeout_seconds)
+    startup_window = _startup_window(startup_window_seconds)
+    port = _ready_port(ready_port)
+    host = _ready_host(ready_host)
+    ready_timeout = _ready_timeout(ready_timeout_seconds)
+    await_readiness = background and (startup_window > 0 or port is not None)
     resolution = resolve_backend(backend, engagement, container=docker_container)
     execution_id = str(uuid.uuid4())
     started_at = _utc_now()
@@ -108,6 +226,12 @@ def _execute(
         "declared_evidence_outputs": list(declared_outputs),
         "declared_outputs_before": _evidence_snapshot(engagement, declared_outputs),
     }
+    if background and startup_window > 0:
+        record["startup_window_seconds"] = startup_window
+    if background and port is not None:
+        record["ready_host"] = host
+        record["ready_port"] = port
+        record["ready_timeout_seconds"] = ready_timeout
     if command != requested_command:
         # The probe was rewritten to capture its status line. Keep the command the
         # caller asked for so the receipt explains the flag that was injected.
@@ -120,6 +244,7 @@ def _execute(
     cancelled = False
     proc: subprocess.Popen | None = None
     failure_status = ""
+    readiness_error = ""
     accounting: tuple[int, bool, int, bool] | None = None
     accounting_error = ""
 
@@ -148,7 +273,7 @@ def _execute(
                 raise RuntimeError("could not record process creation time")
             deadline_at = datetime.now(UTC) + timedelta(seconds=timeout)
             record.update(
-                status="running",
+                status="starting" if await_readiness else "running",
                 pid=proc.pid,
                 pid_create_time=created,
                 deadline_at=deadline_at.isoformat().replace("+00:00", "Z"),
@@ -168,51 +293,100 @@ def _execute(
                 sync_reservation,
             )
 
+            deadline = time.monotonic() + timeout
             if background:
-                return _start_background_monitor(
+                if not await_readiness:
+                    return _start_background_monitor(
+                        proc,
+                        record=record,
+                        engagement=engagement,
+                        manifest_path=manifest_path,
+                        stdout_path=stdout_path,
+                        stderr_path=stderr_path,
+                        timeout=timeout,
+                        execution_id=execution_id,
+                        accounting=accounting,
+                        output_locks=output_locks,
+                    )
+                readiness_status, exit_code, readiness_error = _await_background_readiness(
                     proc,
-                    record=record,
-                    engagement=engagement,
                     manifest_path=manifest_path,
                     stdout_path=stdout_path,
                     stderr_path=stderr_path,
-                    timeout=timeout,
-                    execution_id=execution_id,
-                    accounting=accounting,
-                    output_locks=output_locks,
+                    stdout_file=stdout_file,
+                    stderr_file=stderr_file,
+                    overall_deadline=deadline,
+                    startup_window_seconds=startup_window,
+                    ready_port=port,
+                    ready_host=host,
+                    ready_timeout_seconds=ready_timeout,
                 )
-
-            deadline = time.monotonic() + timeout
-            last_manifest_read = -1.0
-            while proc.poll() is None:
-                now = time.monotonic()
-                if now - last_manifest_read >= 1.0:
-                    # Cancel manifests and size checks are polled on a 1s cadence;
-                    # the process itself runs under a hard deadline so a 1s
-                    # granularity does not delay termination materially.
-                    last_manifest_read = now
-                    current = state.read_json(manifest_path)
-                    if current.get("cancel_requested"):
-                        cancelled = True
-                        _terminate_pid(proc.pid)
-                        break
-                    if now >= deadline:
-                        timed_out = True
-                        _terminate_pid(proc.pid)
-                        break
+                if readiness_status in {"ready", "running"}:
                     stdout_file.flush()
                     stderr_file.flush()
-                    if stdout_path.stat().st_size + stderr_path.stat().st_size > MAX_OUTPUT_BYTES:
-                        output_limited = True
-                        _terminate_pid(proc.pid)
-                        break
-                time.sleep(0.05)
+                    with state.lock_file(manifest_path):
+                        current = state.read_json(manifest_path)
+                        if current.get("cancel_requested"):
+                            cancelled = True
+                            _terminate_pid(proc.pid)
+                            exit_code = _reap_process(proc)
+                        else:
+                            record["status"] = readiness_status
+                            if readiness_status == "ready":
+                                record["ready_host"] = host
+                                record["ready_port"] = port
+                                record["ready_at"] = _utc_now()
+                            state.atomic_json(manifest_path, record)
+                            return _start_background_monitor(
+                                proc,
+                                record=record,
+                                engagement=engagement,
+                                manifest_path=manifest_path,
+                                stdout_path=stdout_path,
+                                stderr_path=stderr_path,
+                                timeout=timeout,
+                                execution_id=execution_id,
+                                accounting=accounting,
+                                output_locks=output_locks,
+                                stdout_preview=_preview(stdout_path),
+                                stderr_preview=_preview(stderr_path),
+                            )
+                else:
+                    timed_out = readiness_status == "timed_out"
+                    cancelled = readiness_status == "cancelled"
+                    output_limited = readiness_status == "output_limited"
+                    if readiness_status in {"failed", "completed"}:
+                        failure_status = readiness_status
+            else:
+                last_manifest_read = -1.0
+                while proc.poll() is None:
+                    now = time.monotonic()
+                    if now - last_manifest_read >= 1.0:
+                        # Cancel manifests and size checks are polled on a 1s cadence;
+                        # the process itself runs under a hard deadline so a 1s
+                        # granularity does not delay termination materially.
+                        last_manifest_read = now
+                        current = state.read_json(manifest_path)
+                        if current.get("cancel_requested"):
+                            cancelled = True
+                            _terminate_pid(proc.pid)
+                            break
+                        if now >= deadline:
+                            timed_out = True
+                            _terminate_pid(proc.pid)
+                            break
+                        stdout_file.flush()
+                        stderr_file.flush()
+                        if (
+                            stdout_path.stat().st_size + stderr_path.stat().st_size
+                            > MAX_OUTPUT_BYTES
+                        ):
+                            output_limited = True
+                            _terminate_pid(proc.pid)
+                            break
+                    time.sleep(0.05)
 
-            try:
-                exit_code = proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                _terminate_pid(proc.pid)
-                exit_code = proc.wait(timeout=5)
+                exit_code = _reap_process(proc)
     except Exception as exc:
         exit_code = -1
         failure_status = "failed_to_start" if proc is None else "failed_to_track"
@@ -247,6 +421,7 @@ def _execute(
             cancelled=cancelled,
             output_limited=output_limited,
             accounting_error=accounting_error,
+            readiness_error=readiness_error,
         )
     except Exception as exc:
         receipt = {**record, "status": "failed_to_finalize", "finalization_error": str(exc)}
@@ -290,6 +465,10 @@ def execute(
     argv: list[str] | None = None,
     evidence_outputs: list[str] | None = None,
     background: bool = False,
+    startup_window_seconds: Any = DEFAULT_STARTUP_WINDOW,
+    ready_port: Any = None,
+    ready_host: Any = "127.0.0.1",
+    ready_timeout_seconds: Any = DEFAULT_READY_TIMEOUT,
     sync_reservation: str | None = None,
 ) -> dict[str, Any]:
     """Execute with exclusive ownership of each declared output until finalization."""
@@ -308,6 +487,10 @@ def execute(
             ptt_task_id=ptt_task_id,
             argv=argv,
             background=background,
+            startup_window_seconds=startup_window_seconds,
+            ready_port=ready_port,
+            ready_host=ready_host,
+            ready_timeout_seconds=ready_timeout_seconds,
             sync_reservation=sync_reservation,
             resolved_engagement=engagement,
             declared_outputs=declared_outputs,
