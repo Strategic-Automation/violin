@@ -52,6 +52,8 @@ def _get_session_engagement(session_id: object) -> str:
 
 _EXECUTE_CODE_RECEIPTS: dict[str, tuple[str, str]] = {}
 _EXECUTE_CODE_RECEIPTS_LOCK = threading.Lock()
+_EXECUTE_CODE_AUDIT_FAILURES: dict[str, str] = {}
+_MAX_EXECUTE_CODE_AUDIT_FAILURES = 256
 _TARGET_TOOLS = {
     "violin_exec",
     "violin_exec_burst",
@@ -189,6 +191,61 @@ def _pre_tool_call_hook(
     return None if message is None else {"action": "block", "message": message}
 
 
+def _record_execute_code_failure_locked(tool_call_id: str, message: str) -> None:
+    """Record an execute_code audit failure while holding _EXECUTE_CODE_RECEIPTS_LOCK."""
+    key = tool_call_id or "<missing>"
+    if len(_EXECUTE_CODE_AUDIT_FAILURES) >= _MAX_EXECUTE_CODE_AUDIT_FAILURES:
+        oldest = next(iter(_EXECUTE_CODE_AUDIT_FAILURES), None)
+        if oldest is not None:
+            _EXECUTE_CODE_AUDIT_FAILURES.pop(oldest, None)
+    _EXECUTE_CODE_AUDIT_FAILURES[key] = message
+
+
+def _record_execute_code_failure(tool_call_id: str, message: str) -> None:
+    """Record an execute_code audit failure for transform_tool_result quarantine."""
+    with _EXECUTE_CODE_RECEIPTS_LOCK:
+        _record_execute_code_failure_locked(tool_call_id, message)
+
+
+def _pop_execute_code_failure(tool_call_id: str) -> str | None:
+    """Consume and return a recorded execute_code audit failure for tool_call_id."""
+    key = tool_call_id or "<missing>"
+    with _EXECUTE_CODE_RECEIPTS_LOCK:
+        return _EXECUTE_CODE_AUDIT_FAILURES.pop(key, None)
+
+
+def _finalize_execute_code(
+    args: dict[str, Any],
+    result: Any,
+    duration_ms: int,
+    kwargs: dict[str, Any],
+) -> None:
+    """Finalize an execute_code intent receipt and record audit failures fail-closed."""
+    tool_call_id = str(kwargs.get("tool_call_id") or "").strip()
+    if not tool_call_id:
+        msg = "execute_code completion is missing Hermes tool_call_id"
+        _record_execute_code_failure("", msg)
+        raise ValueError(msg)
+    session_id = str(kwargs.get("session_id") or "")
+    with _EXECUTE_CODE_RECEIPTS_LOCK:
+        pending = _EXECUTE_CODE_RECEIPTS.pop(tool_call_id, None)
+        if pending is None:
+            msg = "execute_code intent receipt is missing for tool_call_id"
+            _record_execute_code_failure_locked(tool_call_id, msg)
+            raise ValueError(msg)
+        receipt_session, receipt = pending
+    try:
+        if session_id and receipt_session and session_id != receipt_session:
+            raise ValueError("execute_code completion session does not match its intent receipt")
+        code_execution_audit.record_completion(
+            args.get("code"), result, duration_ms, receipt_path=receipt
+        )
+    except Exception as exc:
+        code_execution_audit.abandon_execution(receipt, f"completion failed: {exc}")
+        _record_execute_code_failure(tool_call_id, str(exc))
+        raise
+
+
 def _post_tool_call_hook(
     tool_name: str | None = None,
     args: Any = None,
@@ -198,33 +255,7 @@ def _post_tool_call_hook(
 ) -> None:
     """Write the auditable execute-code source receipt after dispatch."""
     if tool_name == "execute_code" and isinstance(args, dict):
-        tool_call_id = str(kwargs.get("tool_call_id") or "").strip()
-        if not tool_call_id:
-            raise ValueError("execute_code completion is missing Hermes tool_call_id")
-        session_id = str(kwargs.get("session_id") or "")
-        with _EXECUTE_CODE_RECEIPTS_LOCK:
-            pending = _EXECUTE_CODE_RECEIPTS.pop(tool_call_id, None)
-            if pending is None:
-                raise ValueError("execute_code intent receipt is missing for tool_call_id")
-            receipt_session, receipt = pending
-        try:
-            if session_id and receipt_session and session_id != receipt_session:
-                raise ValueError(
-                    "execute_code completion session does not match its intent receipt"
-                )
-            code_execution_audit.record_completion(
-                args.get("code"), result, duration_ms, receipt_path=receipt
-            )
-        except Exception as exc:
-            code_execution_audit.abandon_execution(receipt, f"completion failed: {exc}")
-            raise
-    if tool_name in BROWSER_SCOPED_TOOLS:
-        browser_args = args if isinstance(args, dict) else {}
-        session_id = str(kwargs.get("session_id") or "")
-        browser_eng_dir = str(browser_args.get("eng_dir") or _get_session_engagement(session_id))
-        quarantine = check_browser_post_result(tool_name, result, browser_eng_dir)
-        if quarantine:
-            raise ValueError(quarantine)
+        _finalize_execute_code(args, result, duration_ms, kwargs)
     if tool_name in {"web_search", "web_extract"}:
         session_id = str(kwargs.get("session_id") or "")
         eng_dir = _get_session_engagement(session_id)
@@ -263,6 +294,59 @@ def _post_tool_call_hook(
             )
     except Exception:
         return
+
+
+def _transform_tool_result_hook(
+    tool_name: str | None = None,
+    args: Any = None,
+    result: Any = None,
+    duration_ms: int = 0,
+    **kwargs: Any,
+) -> str | None:
+    """Quarantine out-of-scope browser output or audit-failed execute_code results."""
+    if tool_name in BROWSER_SCOPED_TOOLS:
+        browser_args = args if isinstance(args, dict) else {}
+        session_id = str(kwargs.get("session_id") or "")
+        browser_eng_dir = str(browser_args.get("eng_dir") or _get_session_engagement(session_id))
+        quarantine = check_browser_post_result(tool_name, result, browser_eng_dir)
+        if quarantine:
+            return json.dumps(
+                {
+                    "status": "quarantined",
+                    "tool": tool_name,
+                    "error": quarantine,
+                },
+                ensure_ascii=False,
+            )
+    if tool_name == "execute_code":
+        tool_call_id = str(kwargs.get("tool_call_id") or "").strip()
+        recorded_failure = _pop_execute_code_failure(tool_call_id)
+        if recorded_failure:
+            return json.dumps(
+                {
+                    "status": "quarantined",
+                    "tool": "execute_code",
+                    "error": f"execute_code audit failed: {recorded_failure}",
+                },
+                ensure_ascii=False,
+            )
+        if isinstance(args, dict) and tool_call_id:
+            with _EXECUTE_CODE_RECEIPTS_LOCK:
+                still_pending = tool_call_id in _EXECUTE_CODE_RECEIPTS
+            if still_pending:
+                try:
+                    _finalize_execute_code(args, result, duration_ms, kwargs)
+                except Exception as exc:
+                    _pop_execute_code_failure(tool_call_id)
+                    return json.dumps(
+                        {
+                            "status": "quarantined",
+                            "tool": "execute_code",
+                            "error": f"execute_code audit failed: {exc}",
+                        },
+                        ensure_ascii=False,
+                    )
+    return None
 
 
 def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
@@ -305,4 +389,5 @@ __all__ = [
     "_post_tool_call_hook",
     "_pre_llm_call_hook",
     "_pre_tool_call_hook",
+    "_transform_tool_result_hook",
 ]

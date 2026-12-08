@@ -11,10 +11,11 @@ Browser scope is enforced by the Violin Guard runtime hooks in
   ``browser_dialog`` / ``browser_vault`` / ``browser_evaluate`` args, form
   actions, WebSocket endpoints) **before** the browser engine is allowed to
   touch the network.
-* ``_post_tool_call_hook`` -> :func:`check_browser_post_result` inspects the
-  returned tool output (``url`` / ``final_url`` / ``redirect_chain`` /
+* ``_transform_tool_result_hook`` -> :func:`check_browser_post_result` inspects
+  the returned tool output (``url`` / ``final_url`` / ``redirect_chain`` /
   ``subresources`` / ``websocket_urls`` / ``form_action`` / history) and
-  quarantines any transition that left the engagement scope.
+  replaces any out-of-scope transition with a fail-closed quarantine message
+  before it enters model context.
 
 Both hooks are *fail-closed*: a missing, invalid, or unparsable engagement
 ``scope.yaml`` blocks every browser tool call rather than silently allowing it.

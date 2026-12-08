@@ -39,6 +39,7 @@ provides_tools:
 provides_hooks:
   - pre_tool_call
   - post_tool_call
+  - transform_tool_result
   - pre_llm_call
   - on_session_reset
   - on_session_finalize

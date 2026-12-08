@@ -66,13 +66,48 @@ def test_pre_and_post_tool_hooks_enforce_browser_scope(tmp_path: Path):
     )
     assert pre_allowed is None
 
-    with pytest.raises(ValueError, match="quarantined"):
+    # post_tool_call is observer-only (#374); transform_tool_result quarantines fail-closed.
+    assert (
         hooks._post_tool_call_hook(
             "browser_exec",
             {"eng_dir": str(eng)},
             result={"final_url": "https://evil.outside.test/redirected"},
             session_id="sess-browser-1",
         )
+        is None
+    )
+    transformed = hooks._transform_tool_result_hook(
+        "browser_exec",
+        {"eng_dir": str(eng)},
+        result={"final_url": "https://evil.outside.test/redirected"},
+        session_id="sess-browser-1",
+    )
+    assert transformed is not None
+    assert "quarantined" in transformed
+    assert "evil.outside.test" in transformed
+
+
+def test_transform_tool_result_quarantines_execute_code_audit_failure(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="intent receipt is missing"):
+        hooks._post_tool_call_hook(
+            tool_name="execute_code",
+            args={"code": "# no intent"},
+            result='{"result":"secret-leak"}',
+            duration_ms=1,
+            session_id="sess-audit-1",
+            tool_call_id="call-missing-1",
+        )
+    sanitized = hooks._transform_tool_result_hook(
+        tool_name="execute_code",
+        args={"code": "# no intent"},
+        result='{"result":"secret-leak"}',
+        duration_ms=1,
+        session_id="sess-audit-1",
+        tool_call_id="call-missing-1",
+    )
+    assert sanitized is not None
+    assert "quarantined" in sanitized
+    assert "secret-leak" not in sanitized
 
 
 def test_browser_exec_and_cdp_require_turn_binding(tmp_path: Path) -> None:
