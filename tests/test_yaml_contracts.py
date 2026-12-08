@@ -69,3 +69,11 @@ def test_config_yaml_disables_browser_toolset_and_removes_unsafe_evaluate() -> N
     assert "browser" not in config
     assert "browser" in config["agent"]["disabled_toolsets"]
     assert "browser" not in config["platform_toolsets"]["cli"]
+
+
+def test_config_yaml_removes_retired_and_unknown_hermes_keys() -> None:
+    config = yaml.safe_load((REPO_ROOT / "config.yaml").read_text(encoding="utf-8"))
+    assert "session_reset" not in config
+    assert "verbose" not in config["agent"]
+    assert "flush_min_turns" not in config["memory"]
+    assert int(config["_config_version"]) >= 46
