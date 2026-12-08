@@ -65,6 +65,20 @@ class ExecArgsModel(BaseModel):
             "Run as a tracked background process; use status/cancel for lifecycle management"
         ),
     )
+    reduce_output: bool = Field(
+        False,
+        description=(
+            "Opt-in deterministic post-execution reduction of produced evidence_outputs "
+            "into bounded navigation summaries (advisory only; raw evidence and receipts "
+            "remain authoritative for findings)."
+        ),
+    )
+    reducer_max_items: int = Field(
+        50,
+        ge=1,
+        le=200,
+        description="Maximum items returned per reduced output when reduce_output is true.",
+    )
 
 
 class ExecBurstArgsModel(BaseModel):
