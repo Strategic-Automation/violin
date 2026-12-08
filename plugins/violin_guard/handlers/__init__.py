@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .board_log_handlers import handle_record_board_log
 from .continuity_handlers import handle_record_checkpoint
 from .exec_handlers import (
     handle_exec,
@@ -25,6 +26,7 @@ __all__ = [
     "handle_exec_cancel",
     "handle_exec_status",
     "handle_heartbeat_done",
+    "handle_record_board_log",
     "handle_record_checkpoint",
     "handle_submit_finding",
     "handle_rebind_pending_batch",

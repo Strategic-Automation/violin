@@ -5,6 +5,18 @@ from __future__ import annotations
 from ..core.engagement import state
 from .schema_base import to_tool_schema as to_tool_schema
 from .schema_base import validate_args as validate_args
+from .schema_board_logs import (
+    DecoyTrailEntryModel as DecoyTrailEntryModel,
+)
+from .schema_board_logs import (
+    ObservationLogEntryModel as ObservationLogEntryModel,
+)
+from .schema_board_logs import (
+    RecordBoardLogArgsModel,
+)
+from .schema_board_logs import (
+    ResearchLogEntryModel as ResearchLogEntryModel,
+)
 from .schema_continuity import (
     RECORD_CHECKPOINT_SCHEMA as RECORD_CHECKPOINT_SCHEMA,
 )
@@ -43,6 +55,7 @@ from .schema_tasks import (
 
 RECORD_PTT_SCHEMA = to_tool_schema(RecordPttArgsModel)
 RECORD_HYPOTHESIS_SCHEMA = to_tool_schema(RecordHypothesisArgsModel)
+RECORD_BOARD_LOG_SCHEMA = to_tool_schema(RecordBoardLogArgsModel, name="violin_record_board_log")
 SUBMIT_FINDING_SCHEMA = to_tool_schema(SubmitFindingArgsModel)
 EXEC_SCHEMA = to_tool_schema(ExecArgsModel)
 REVIEW_BATCH_SCHEMA = to_tool_schema(ReviewBatchArgsModel)

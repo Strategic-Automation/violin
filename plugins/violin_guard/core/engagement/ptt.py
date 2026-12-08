@@ -12,7 +12,10 @@ from pathlib import Path
 from ...core.engagement.markdown_structure import (
     MarkdownBlock,
     iter_markdown_blocks,
+    pipe_cells,
+    pipe_positions,
     read_markdown,
+    update_pipe_row,
 )
 from ...core.engagement.phases import Phase, normalize_phase
 from ...core.engagement.state import atomic_text
@@ -109,14 +112,7 @@ def _phase_tables(
     return tuple(phase_tables)
 
 
-def _pipe_cells(line: str) -> list[str]:
-    separators = _pipe_positions(line)
-    if len(separators) < 2:
-        return []
-    return [
-        line[start + 1 : end].strip()
-        for start, end in zip(separators, separators[1:], strict=False)
-    ]
+_pipe_cells = pipe_cells
 
 
 def _is_task_table(lines: list[str], start: int, end: int) -> bool:
@@ -250,30 +246,14 @@ def update_tasks(path: Path, updates: dict[str, tuple[str, str]]) -> dict[str, P
     return result
 
 
-def _pipe_positions(line: str) -> list[int]:
-    positions: list[int] = []
-    backslashes = 0
-    for index, character in enumerate(line):
-        if character == "|" and backslashes % 2 == 0:
-            positions.append(index)
-        if character == "\\":
-            backslashes += 1
-        else:
-            backslashes = 0
-    return positions
+_pipe_positions = pipe_positions
 
 
 def _replace_pipe_cell(line: str, cell_index: int, value: str) -> str:
-    separators = _pipe_positions(line)
+    separators = pipe_positions(line)
     if len(separators) < 5 or cell_index >= len(separators) - 1:
         raise ValueError("PTT row must contain an ID, status, task, and notes column")
-    cell_start = separators[cell_index] + 1
-    cell_end = separators[cell_index + 1]
-    while cell_start < cell_end and line[cell_start].isspace():
-        cell_start += 1
-    while cell_end > cell_start and line[cell_end - 1].isspace():
-        cell_end -= 1
-    return line[:cell_start] + value + line[cell_end:]
+    return update_pipe_row(line, {cell_index: value}, min_columns=4)
 
 
 def _replace_task_row(line: str, status: str, note: str) -> str:
