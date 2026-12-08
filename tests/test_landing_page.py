@@ -199,12 +199,30 @@ def test_docs_sidebar_navigation_and_sitemap_parity() -> None:
         for links in doc_navs:
             assert links == expected_nav, f"{name}: nav drift {links} != {expected_nav}"
 
+    vite_config = (PAGE.parent / "vite.config.js").read_text(encoding="utf-8")
+    vite_entries = re.findall(r'"([a-z0-9_-]+)"', vite_config.split("Object.fromEntries", 1)[1])
+    expected_sitemap = {"" if entry == "index" else f"{entry}.html" for entry in vite_entries}
+    assert expected_sitemap, "could not parse Vite HTML entry points"
     sitemap = (PAGE.parent / "sitemap.xml").read_text(encoding="utf-8")
     locs = set(
         re.findall(r"<loc>https://strategic-automation\.github\.io/violin/([^<]*)</loc>", sitemap)
     )
-    assert locs == {"", *expected_nav}
+    assert locs == expected_sitemap
 
     guard_html = page("guard")
     assert "yes-box" not in guard_html
     assert "no-box" not in guard_html
+
+    playbook_count = len(list(ROOT.glob("skills/*/playbooks/*.md")))
+    skill_dirs = sorted(path.name for path in (ROOT / "skills").iterdir() if path.is_dir())
+    assert f"{playbook_count} routed playbooks across {len(skill_dirs)} skills" in guard_html
+
+    llms_txt = (PAGE.parent / "llms.txt").read_text(encoding="utf-8")
+    assert f"{playbook_count} routed playbooks across {len(skill_dirs)} skills" in llms_txt
+    assert "4.0.x" not in llms_txt
+
+    security_md = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    for skill_name in skill_dirs:
+        assert f"skills/{skill_name}/" in security_md, (
+            f"SECURITY.md scope omits skills/{skill_name}/"
+        )
