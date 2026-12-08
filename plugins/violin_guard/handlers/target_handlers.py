@@ -16,6 +16,7 @@ from ..core.engagement.phases import (
 )
 from ..core.skills.skill_policy import resolve_skill_route
 from ..core.skills.skill_receipts import binding_readiness
+from ..core.skills.tool_registry import select_tools
 from ..engine import runtime_backend
 from ..gates import command
 from .base import _bound_route_context, _eng_path, _json, _serialize_errors
@@ -234,20 +235,30 @@ def handle_status(args, **kwargs):
         for item in (pending or {}).get("commands") or []
     ]
     heartbeat_pending = state.has_heartbeat_pending(eng_dir)
+    tool_goal = str(args.get("tool_goal") or "").strip()
+    tool_category = str(args.get("tool_category") or "").strip()
+    tool_selection_payload = (
+        {
+            "goal": tool_goal,
+            "category": tool_category,
+            "tools": select_tools(goal=tool_goal, category=tool_category, max_results=5),
+        }
+        if (tool_goal or tool_category)
+        else None
+    )
 
-    return _json(
-        "blocked" if blockers else "ok",
-        engagement=str(eng_dir),
-        current_task=active.id if active else None,
-        current_task_title=active.title if active else None,
-        current_phase=current_phase,
-        command_phase_rule=(
+    payload: dict[str, object] = {
+        "engagement": str(eng_dir),
+        "current_task": active.id if active else None,
+        "current_task_title": active.title if active else None,
+        "current_phase": current_phase,
+        "command_phase_rule": (
             "Every target command must declare the active task phase; POST_EXPLOITATION uses an "
             "EXPLOITATION PTT task"
         ),
-        phase_requirements=phase_requirements,
-        blockers=blockers,
-        pending_batch={
+        "phase_requirements": phase_requirements,
+        "blockers": blockers,
+        "pending_batch": {
             "batch_id": (pending or {}).get("batch_id"),
             "task_id": (pending or {}).get("ptt_task_id"),
             "ptt_reviewed": bool((pending or {}).get("ptt_reviewed")),
@@ -255,15 +266,19 @@ def handle_status(args, **kwargs):
         }
         if pending
         else None,
-        sync_credit_remaining=credit,
-        sync_credit_limit=credit_limit,
-        heartbeat_pending=heartbeat_pending,
-        heartbeat_reason=state.get_heartbeat_reason(eng_dir),
-        command_count=counts["commands"],
-        message_count=counts["messages"],
-        skill=_build_status_skill_summary(
+        "sync_credit_remaining": credit,
+        "sync_credit_limit": credit_limit,
+        "heartbeat_pending": heartbeat_pending,
+        "heartbeat_reason": state.get_heartbeat_reason(eng_dir),
+        "command_count": counts["commands"],
+        "message_count": counts["messages"],
+        "skill": _build_status_skill_summary(
             session_id, binding, binding_reason, route, legacy_marker
         ),
-        callback_route=_load_status_callback_route(eng_dir),
-        runtime=runtime_backend.runtime_readiness(eng_dir),
-    )
+        "callback_route": _load_status_callback_route(eng_dir),
+        "runtime": runtime_backend.runtime_readiness(eng_dir),
+    }
+    if tool_selection_payload is not None:
+        payload["tool_selection"] = tool_selection_payload
+
+    return _json("blocked" if blockers else "ok", **payload)
