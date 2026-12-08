@@ -14,7 +14,10 @@ from pathlib import Path
 
 import yaml
 
-from ...core.engagement.disposition_policy import EXPECTED_METHODOLOGY_GATES
+from ...core.engagement.disposition_policy import (
+    EXPECTED_METHODOLOGY_GATES,
+    collect_coverage_obligations,
+)
 from ...core.engagement.state import (
     atomic_text,
     ensure_dir,
@@ -234,17 +237,13 @@ def _seed_coverage_matrix(eng_dir: Path, scope_data: dict) -> None:
     keys, ``pending`` status) so a fresh engagement's matrix matches the keys the
     VULN_RESEARCH close gate expects instead of placeholder example paths.
     """
-    obligations = [
-        str(item).strip()
-        for item in ((scope_data or {}).get("engagement") or {}).get("coverage_obligations") or []
-        if str(item).strip()
-    ]
+    obligations = collect_coverage_obligations(scope_data)
     if not obligations:
-        # No declared vocabulary yet: leave the empty template for the operator.
+        # No declared vocabulary or supplied credentials yet: leave the empty template.
         return
     coverage = {
         "coverage": {
-            obligation.lower(): {"status": "pending", "evidence_or_reason": ""}
+            obligation: {"status": "pending", "evidence_or_reason": ""}
             for obligation in obligations
         }
     }

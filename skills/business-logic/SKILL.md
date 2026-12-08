@@ -17,7 +17,7 @@ On-demand skill for application-specific rules and state transitions that techni
 
 ## When to Use
 
-- An application has multi-step workflows, pricing, quotas, inventory, coupons, referrals, approvals, or state transitions.
+- An application has multi-step workflows, pricing, quotas, inventory, coupons, referrals, rewards, loyalty points, gift cards, account credit, approvals, or state transitions.
 - A candidate depends on violating an intended business rule rather than exploiting a parser or authorization check alone.
 - Do not use for mass assignment, IDOR, or API inventory when those are the root cause; route to `api-testing` or `identity-auth` first.
 
@@ -25,7 +25,7 @@ On-demand skill for application-specific rules and state transitions that techni
 
 | Class | Playbook |
 |---|---|
-| Workflow bypass, pricing, coupon, quota, referral, or race-condition flaw | `playbooks/workflow-state-abuse.md` |
+| Workflow bypass, pricing, coupon, quota, referral, reward, loyalty, gift-card, points, account-credit, or race-condition flaw | `playbooks/workflow-state-abuse.md` |
 
 ## Common Pitfalls
 

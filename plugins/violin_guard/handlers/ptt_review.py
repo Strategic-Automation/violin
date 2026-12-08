@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import handoffs, ptt, state
+from ..core.engagement import handoffs, hypotheses, ptt, state
 from ..core.engagement.disposition_policy import evaluate_negative_confidence
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence.history import history_contains
@@ -179,6 +179,46 @@ def _execute_batch_review(
                 recovery_action=recovery_action,
                 next_action=recovery_action,
             )
+    if context["status"] == "[x]":
+        hypothesis_id = str(args.get("hypothesis_id") or "").strip()
+        bound_hyp = (
+            hypotheses.find_by_id(engagement / "hypotheses.md", hypothesis_id)
+            if hypothesis_id
+            else None
+        )
+        bound_fields = bound_hyp.to_dict() if bound_hyp is not None else {}
+        combined_fields = {
+            **bound_fields,
+            **{
+                key: args.get(key)
+                for key in ("note", "outcome", "technique", "evidence_paths")
+                if args.get(key)
+            },
+        }
+        is_negative_close = (
+            (
+                result_disposition is not None
+                and str(result_disposition).strip().lower() == "negative"
+            )
+            or (bound_hyp is not None and bound_hyp.canonical_status() == "Rejected")
+            or str(args.get("outcome") or "").strip().lower()
+            in {"rejected", "negative", "not_vulnerable"}
+        )
+        if is_negative_close:
+            xss_errors = hypotheses.stored_xss_rejection_errors(combined_fields)
+            if xss_errors:
+                xss_recovery = (
+                    "Keep task '[~]' and perform a rendered-sink confirmation check (load the "
+                    "rendered HTML/view/DOM as a viewing principal) before closing stored-XSS "
+                    "testing."
+                )
+                return _json(
+                    "blocked",
+                    released=False,
+                    error="; ".join(xss_errors),
+                    recovery_action=xss_recovery,
+                    next_action=xss_recovery,
+                )
     _validate_phase_exit(engagement, context["task_id"], context["status"])
     if not context["already_recorded"]:
         review_note = f"{context['note']} {context['marker']}"

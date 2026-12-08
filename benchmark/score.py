@@ -21,10 +21,8 @@ from benchmark.proof import match_finding  # noqa: E402
 from benchmark.score_report import generate_markdown_summary, print_result  # noqa: E402
 from plugins.violin_guard.core.engagement.disposition_policy import (  # noqa: E402
     EXPECTED_METHODOLOGY_GATES,
+    collect_coverage_obligations,
     evaluate_dispositions,
-)
-from plugins.violin_guard.core.engagement.service_inventory import (  # noqa: E402
-    discover_service_obligations,
 )
 from plugins.violin_guard.core.evidence.findings import load_findings  # noqa: E402
 
@@ -306,17 +304,10 @@ def score_engagement(
     scope_data = scope_value if isinstance(scope_value, dict) else {}
     engagement_value = scope_data.get("engagement")
     engagement_policy = engagement_value if isinstance(engagement_value, dict) else {}
-    obligations_value = engagement_policy.get("coverage_obligations")
-    coverage_obligations = obligations_value if isinstance(obligations_value, list) else []
-    # The framework close gate requires dispositions for the declared obligations
-    # plus the dynamic per-service obligations derived from the recorded service
-    # inventory. Scoring the declared list alone would count a correctly
-    # dispositioned service obligation as an unrecognised key and report
-    # incomplete coverage for a compliant engagement.
-    coverage_obligations = [
-        *coverage_obligations,
-        *discover_service_obligations(engagement),
-    ]
+    # The framework close gate requires dispositions for the declared obligations,
+    # scope-supplied credentials, and dynamic obligations derived from the recorded
+    # service/surface inventory. Scoring must evaluate the exact same obligation set.
+    coverage_obligations = collect_coverage_obligations(scope_data, engagement=engagement)
     coverage = _disposition_metric(
         engagement / "state" / "coverage-matrix.yaml",
         "coverage",

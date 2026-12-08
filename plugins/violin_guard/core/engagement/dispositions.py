@@ -12,10 +12,10 @@ from ..schema_base import MAX_RECORD_BATCH_SIZE
 from . import state
 from .disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
+    collect_coverage_obligations,
     disposition_entry_errors,
     evidence_reference_path_errors,
 )
-from .service_inventory import discover_service_obligations
 
 __all__ = ["record_dispositions"]
 
@@ -69,17 +69,7 @@ def _accepted_keys(eng_path: Path, document: str, existing_entries: dict[str, An
             raise ValueError(f"invalid YAML in scope.yaml: {exc}") from exc
         if isinstance(loaded, dict):
             scope_data = loaded
-    declared = {
-        str(item).strip().lower()
-        for item in ((scope_data.get("engagement") or {}).get("coverage_obligations") or [])
-        if str(item).strip()
-    }
-    discovered = {
-        str(item).strip().lower()
-        for item in discover_service_obligations(eng_path)
-        if str(item).strip()
-    }
-    obligations = declared | discovered
+    obligations = set(collect_coverage_obligations(scope_data, engagement=eng_path))
     return obligations if obligations else existing_keys
 
 
