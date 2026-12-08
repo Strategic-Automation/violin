@@ -23,6 +23,7 @@ from ..core.evidence.receipt_integrity import (
 )
 from .execution_support import (
     MAX_OUTPUT_BYTES,
+    _attach_unproduced_diagnostics,
     _deadline_expired,
     _EvidenceOutputLocks,
     _find_execution_manifest,
@@ -73,7 +74,7 @@ def _finalize_execution(
     with state.lock_file(manifest_path):
         record = state.read_json(manifest_path)
         if record.get("history_recorded"):
-            return record
+            return _attach_unproduced_diagnostics(record)
         if record.get("receipt_kind") == "execution" or any(
             field in record for field in (SIGNATURE_FIELD, PUBLIC_SIGNATURE_FIELD, DIGESTS_FIELD)
         ):
@@ -128,7 +129,7 @@ def _finalize_execution(
     with state.lock_file(manifest_path):
         record = state.read_json(manifest_path)
         if record.get("history_recorded"):
-            return record
+            return _attach_unproduced_diagnostics(record)
         terminal = record.get("terminal")
         if not isinstance(terminal, dict):
             raise RuntimeError("execution terminal intent disappeared during finalization")
@@ -315,7 +316,7 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
             with contextlib.suppress(ValueError):
                 age = datetime.now(UTC) - datetime.fromisoformat(intent_at.replace("Z", "+00:00"))
                 if age < timedelta(seconds=5):
-                    return record
+                    return _attach_unproduced_diagnostics(record)
         _reconcile_execution_accounting(engagement, record)
         return _finalize_execution(
             engagement=engagement,
@@ -336,16 +337,18 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
             if refreshed.get("status") != "running":
                 if refreshed.get("status") == "finalizing":
                     terminal = refreshed.get("terminal") or {}
-                    return _finalize_execution(
-                        engagement=engagement,
-                        manifest_path=manifest_path,
-                        exit_code=_safe_exit_code(terminal),
-                        status_name=str(terminal.get("status") or "lost"),
-                        timed_out=bool(terminal.get("timed_out")),
-                        cancelled=bool(terminal.get("cancelled")),
-                        output_limited=bool(terminal.get("output_limited")),
+                    return _attach_unproduced_diagnostics(
+                        _finalize_execution(
+                            engagement=engagement,
+                            manifest_path=manifest_path,
+                            exit_code=_safe_exit_code(terminal),
+                            status_name=str(terminal.get("status") or "lost"),
+                            timed_out=bool(terminal.get("timed_out")),
+                            cancelled=bool(terminal.get("cancelled")),
+                            output_limited=bool(terminal.get("output_limited")),
+                        )
                     )
-                return refreshed
+                return _attach_unproduced_diagnostics(refreshed)
             _reconcile_execution_accounting(engagement, record)
             record = _finalize_execution(
                 engagement=engagement,
@@ -363,7 +366,7 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
                 status_name="timed_out",
                 timed_out=True,
             )
-    return record
+    return _attach_unproduced_diagnostics(record)
 
 
 def _reconcile_execution_accounting(engagement: Path, record: dict[str, Any]) -> None:

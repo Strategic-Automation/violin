@@ -25,6 +25,7 @@ from .execution_support import (
     DEFAULT_TIMEOUT,
     MAX_OUTPUT_BYTES,
     SCHEMA_VERSION,
+    _attach_unproduced_diagnostics,
     _command_argv,
     _evidence_snapshot,
     _EvidenceOutputLocks,
@@ -103,7 +104,8 @@ def _execute(
             "stdout": rel_stdout,
             "stderr": rel_stderr,
         },
-        "declared_evidence_outputs": declared_outputs,
+        "requested_evidence_outputs": list(declared_outputs),
+        "declared_evidence_outputs": list(declared_outputs),
         "declared_outputs_before": _evidence_snapshot(engagement, declared_outputs),
     }
     if command != requested_command:
@@ -260,16 +262,18 @@ def _execute(
         )
     )
 
-    return {
-        **receipt,
-        "executed": proc is not None,
-        "stdout_preview": _preview(stdout_path),
-        "stderr_preview": _preview(stderr_path),
-        "sync_required": remaining <= 0,
-        "sync_credit_remaining": remaining,
-        "sync_reservation_consumed": consumed,
-        "sync_reservation_released": False,
-    }
+    return _attach_unproduced_diagnostics(
+        {
+            **receipt,
+            "executed": proc is not None,
+            "stdout_preview": _preview(stdout_path),
+            "stderr_preview": _preview(stderr_path),
+            "sync_required": remaining <= 0,
+            "sync_credit_remaining": remaining,
+            "sync_reservation_consumed": consumed,
+            "sync_reservation_released": False,
+        }
+    )
 
 
 def execute(

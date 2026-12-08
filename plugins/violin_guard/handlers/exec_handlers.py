@@ -5,9 +5,12 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 from ..core.engagement import ptt, state
+from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES
 from ..engine import execution
+from ..engine.execution_support import _unproduced_evidence_warning, _validate_evidence_outputs
 from .base import (
     _check_command_internal,
     _eng_path,
@@ -140,8 +143,16 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             if active_task
             else ""
         )
+        extra: dict[str, Any] = {}
+        if res.get("evidence_warning"):
+            extra["warnings"] = [str(res["evidence_warning"])]
         return _json(
-            "ok", execution_status=execution_status, next_action=hint, hints=result.hints, **res
+            "ok",
+            execution_status=execution_status,
+            next_action=hint,
+            hints=result.hints,
+            **extra,
+            **res,
         )
     except Exception as exc:
         return _json("execution_failed", error=str(exc), executed=False)
@@ -149,7 +160,70 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
 
 @_serialize_errors
 def handle_exec_status(args: dict, **kwargs):
-    return _json("ok", **execution.status(args.get("eng_dir"), args.get("execution_id")))
+    res = execution.status(args.get("eng_dir"), args.get("execution_id"))
+    extra: dict[str, Any] = {}
+    if res.get("evidence_warning"):
+        extra["warnings"] = [str(res["evidence_warning"])]
+    return _json("ok", **extra, **res)
+
+
+def _reconcile_burst_evidence_diagnostics(
+    eng_dir: str,
+    burst_evidence_outputs: list[str],
+    results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Suppress per-command false warnings for batch-produced files and emit burst diagnostics."""
+    completed_entries = [
+        entry
+        for entry in results
+        if entry.get("executed") is not False
+        and entry.get("execution_status") in REVIEWABLE_RECEIPT_STATUSES
+    ]
+    if not completed_entries:
+        return {}
+
+    requested: list[str] = []
+    for entry in completed_entries:
+        entry_requested = entry.get("requested_evidence_outputs")
+        if isinstance(entry_requested, list) and entry_requested:
+            requested = [str(item) for item in entry_requested]
+            break
+    if not requested and burst_evidence_outputs:
+        try:
+            requested = _validate_evidence_outputs(_eng_path(eng_dir), burst_evidence_outputs)
+        except ValueError:
+            requested = [str(item) for item in burst_evidence_outputs]
+
+    produced_in_burst = {
+        str(path)
+        for entry in completed_entries
+        for path in (entry.get("declared_evidence_outputs") or [])
+    }
+
+    for entry in results:
+        if "unproduced_evidence_outputs" not in entry and "evidence_warning" not in entry:
+            continue
+        remaining_unproduced = [
+            str(path)
+            for path in (entry.get("unproduced_evidence_outputs") or [])
+            if str(path) not in produced_in_burst
+        ]
+        if remaining_unproduced:
+            entry["unproduced_evidence_outputs"] = remaining_unproduced
+            entry["evidence_warning"] = _unproduced_evidence_warning(remaining_unproduced)
+        else:
+            entry.pop("unproduced_evidence_outputs", None)
+            entry.pop("evidence_warning", None)
+
+    burst_unproduced = [path for path in requested if path not in produced_in_burst]
+    if not burst_unproduced:
+        return {}
+    warning = _unproduced_evidence_warning(burst_unproduced)
+    return {
+        "unproduced_evidence_outputs": burst_unproduced,
+        "evidence_warning": warning,
+        "warnings": [warning],
+    }
 
 
 @_serialize_errors
@@ -283,6 +357,9 @@ def handle_exec_burst(args: dict, **kwargs):
             )
             if remaining <= 0:
                 pending = state.get_pending_sync(eng_dir)
+                evidence_diag = _reconcile_burst_evidence_diagnostics(
+                    eng_dir, burst_evidence_outputs, results
+                )
                 return _json(
                     "batch_stopped",
                     executed=executed,
@@ -293,6 +370,7 @@ def handle_exec_burst(args: dict, **kwargs):
                     stopped_after_index=idx - 1,
                     skipped=len(preflight) - len(results),
                     reason="Hermes foreground budget exhausted; use tracked background execution for long commands",
+                    **evidence_diag,
                 )
             if not item["local"]:
                 unstarted_count -= 1
@@ -336,6 +414,9 @@ def handle_exec_burst(args: dict, **kwargs):
             except Exception as exc:  # noqa: BLE001
                 if not continue_on_error or not item["local"]:
                     pending = state.get_pending_sync(eng_dir)
+                    evidence_diag = _reconcile_burst_evidence_diagnostics(
+                        eng_dir, burst_evidence_outputs, results
+                    )
                     return _json(
                         "execution_failed",
                         executed=executed,
@@ -347,6 +428,7 @@ def handle_exec_burst(args: dict, **kwargs):
                         pending_batch_id=(pending or {}).get("batch_id"),
                         stopped_after_index=idx,
                         skipped=len(preflight) - idx,
+                        **evidence_diag,
                     )
                 results.append({"index": idx, "command": cmd, "error": str(exc)})
     finally:
@@ -356,12 +438,14 @@ def handle_exec_burst(args: dict, **kwargs):
             )
 
     pending = state.get_pending_sync(eng_dir)
+    evidence_diag = _reconcile_burst_evidence_diagnostics(eng_dir, burst_evidence_outputs, results)
     return _json(
         "batch_stopped" if stopped_after_index is not None else "batch_complete",
         executed=executed,
         results=results,
         review_required=bool(pending) or any(item.get("review_required") for item in results),
         pending_batch_id=(pending or {}).get("batch_id"),
+        **evidence_diag,
         **(
             {
                 "stopped_after_index": stopped_after_index,
