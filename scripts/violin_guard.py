@@ -20,6 +20,7 @@ with cli_imports():
     from plugins.violin_guard import handlers
     from plugins.violin_guard.core.engagement import bootstrap, state
     from plugins.violin_guard.core.evidence import findings
+    from plugins.violin_guard.core.skills import tool_registry
     from plugins.violin_guard.engine import release
     from plugins.violin_guard.gates import command
 
@@ -172,6 +173,33 @@ def cmd_target(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_select_tool(args: argparse.Namespace) -> int:
+    try:
+        tools = tool_registry.select_tools(
+            goal=args.goal,
+            category=args.category,
+            require_noninteractive=args.noninteractive,
+            require_structured_output=args.structured,
+            max_results=args.max_results,
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print(
+        json.dumps(
+            {
+                "goal": args.goal,
+                "category": args.category,
+                "require_noninteractive": args.noninteractive,
+                "require_structured_output": args.structured,
+                "tools": tools,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="violin_guard.py")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -275,6 +303,31 @@ def main() -> int:
     p.add_argument("--role", default="")
     p.add_argument("--field", default="ip", choices=["ip", "url", "host"])
     p.set_defaults(func=cmd_target)
+
+    # select-tool
+    p = sub.add_parser(
+        "select-tool",
+        help="Return a bounded, on-demand tool selection slice from tool-registry.yaml",
+    )
+    p.add_argument("--goal", default="", help="Goal or capability query")
+    p.add_argument("--category", default="", help="Filter by registry category")
+    p.add_argument(
+        "--noninteractive",
+        action="store_true",
+        help="Only return non-interactive CLI tools safe for violin_exec",
+    )
+    p.add_argument(
+        "--structured",
+        action="store_true",
+        help="Only return tools supporting structured output formats",
+    )
+    p.add_argument(
+        "--max-results",
+        type=int,
+        default=5,
+        help="Maximum tools in the returned slice (default: 5, capped at 10)",
+    )
+    p.set_defaults(func=cmd_select_tool)
 
     args = parser.parse_args()
     return args.func(args)

@@ -28,6 +28,7 @@ import yaml
 from ..core import schemas
 from ..core.results import GuardResult
 from ..core.skills.skill_catalog import catalog_snapshot, validate_catalog
+from ..core.skills.tool_registry import validate_tool_registry
 
 __all__ = [
     "GuardResult",
@@ -262,6 +263,22 @@ def _check_skill_snapshot(root: Path, result: ReleaseCheckResult) -> None:
             result.add_error(f"skills.snapshot.json is invalid: {exc}")
 
 
+def _check_tool_registry(root: Path, result: ReleaseCheckResult) -> None:
+    """Validate tool-registry.yaml schema, integrity, and sync against tool-catalog.md."""
+    repo_root = root.parent.parent
+    registry_path = repo_root / "skills" / "pentest" / "references" / "tool-registry.yaml"
+    catalog_path = repo_root / "skills" / "pentest" / "references" / "tool-catalog.md"
+    errors = validate_tool_registry(
+        registry_path=registry_path,
+        catalog_path=catalog_path,
+        check_catalog_coverage=True,
+    )
+    if errors:
+        result.errors.extend(errors)
+    else:
+        result.add_info("tool-registry.yaml is valid and synchronized with tool-catalog.md")
+
+
 def _check_heavy_linter_and_tests(root: Path, result: ReleaseCheckResult) -> None:
     """Execute ruff and pytest heavy release gates unless opted out via env."""
     if os.environ.get("VIOLIN_CHECK_RELEASE_SKIP_HEAVY") == "1":
@@ -371,6 +388,7 @@ def check_release() -> ReleaseCheckResult:
     provides_tools, provides_hooks = _check_manifest_and_changelog(root, result)
     _check_isolated_import_and_tools(root, provides_tools, result, provides_hooks=provides_hooks)
     _check_skill_snapshot(root, result)
+    _check_tool_registry(root, result)
     _check_heavy_linter_and_tests(root, result)
 
     tests_dir = root.parent.parent / "tests"

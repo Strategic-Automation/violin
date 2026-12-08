@@ -157,10 +157,24 @@ class TargetArgsModel(BaseModel):
 
 
 class StatusArgsModel(BaseModel):
-    """Read-only status for the required engagement directory (pass ``eng_dir``), current task and phase, command requirements, pending commands, blockers, exact next actions, skill-load and heartbeat state, and phase-aware sync credit."""
+    """Read-only status for the required engagement directory (pass ``eng_dir``), current task and phase, command requirements, pending commands, blockers, exact next actions, skill-load and heartbeat state, and phase-aware sync credit. Optionally pass ``tool_goal`` or ``tool_category`` for an on-demand bounded tool selection slice."""
 
     model_config = ConfigDict(extra="forbid")
 
     eng_dir: str = Field(
         ..., description="Required engagement directory, e.g. violin_status(eng_dir='$ENG_DIR')"
+    )
+    tool_goal: str = Field(
+        "",
+        description=(
+            "Optional goal query for on-demand bounded tool selection "
+            "(e.g. 'tls cipher audit' or 'http directory fuzzing')"
+        ),
+    )
+    tool_category: str = Field(
+        "",
+        description=(
+            "Optional category filter for on-demand bounded tool selection "
+            "(e.g. 'recon', 'web-discovery', 'network-services')"
+        ),
     )
