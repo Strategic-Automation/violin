@@ -17,7 +17,6 @@ distribution_owned:
 - CONTRIBUTING.md
 - SECURITY.md
 - config.yaml
-- pyproject.toml
 - skills/
 - scripts/
 - plugins/

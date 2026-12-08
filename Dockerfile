@@ -95,14 +95,11 @@ COPY benchmark/run.py benchmark/engagement.py /violin/benchmark/
 COPY benchmark/photoview/__init__.py benchmark/photoview/run.py benchmark/photoview/usage.py /violin/benchmark/photoview/
 COPY benchmark/targets/duck-store/scope.yaml benchmark/targets/duck-store/engage.md /violin/benchmark/targets/duck-store/
 
-# The image has no tests/ tree (whitelist above), so pytest must not be
-# advertised as the workspace verify command. Hermes' project detection
-# reads [tool.pytest.ini_options] from pyproject.toml and injects
-# "Verify: pytest" into the agent's system prompt — a suite that cannot
-# exist here, which agents chased at closeout instead of finalizing
-# findings. Strip the (dev-only) pytest block from the baked copy.
-RUN sed -i '/^\[tool\.pytest\.ini_options\]/,$d' /violin/pyproject.toml \
-    && ! grep -q 'tool\.pytest' /violin/pyproject.toml
+# The image has no tests/ tree (whitelist above), and pytest options live in
+# repo-root pytest.ini (never copied here), so Hermes will not inject
+# "Verify: pytest" into assessment sessions. Fail the build if tool.pytest ever
+# re-enters the distributed pyproject.toml.
+RUN ! grep -q 'tool\.pytest' /violin/pyproject.toml
 
 # Install the violin profile into Hermes per official distribution.yaml spec
 # The plugin dependency admission cycle (disable then enable) drops
