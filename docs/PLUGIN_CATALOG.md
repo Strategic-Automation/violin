@@ -50,6 +50,7 @@ capabilities:
     - violin_target
     - violin_status
     - violin_record_checkpoint
+    - violin_manage_deferred
   provides_hooks:
     - pre_tool_call
     - post_tool_call

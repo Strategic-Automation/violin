@@ -81,19 +81,20 @@ class DispositionEntryInputModel(BaseModel):
             "or discovered service inventory) or WSTG methodology gate key."
         ),
     )
-    status: Literal["tested", "not_applicable", "blocked", "pending"] = Field(
+    status: Literal["tested", "not_applicable", "blocked", "pending", "deferred"] = Field(
         ...,
         description=(
-            "Disposition status: 'tested', 'not_applicable', 'blocked', or 'pending'. "
-            "Pending cells may be recorded incrementally but still block VULN_RESEARCH close."
+            "Disposition status: 'tested', 'not_applicable', 'blocked', 'deferred', or 'pending'. "
+            "Pending cells may be recorded incrementally but still block VULN_RESEARCH close. "
+            "'deferred' requires a valid DEF-NNN record created via violin_manage_deferred."
         ),
     )
     evidence_or_reason: str = Field(
         "",
         description=(
             "Required for non-pending entries: 'tested' must cite evidence/, FIND-NNN, or H-NNN; "
-            "'not_applicable' must cite an evidence/ file; 'blocked' must name the guard. "
-            "Optional when status='pending'."
+            "'not_applicable' must cite an evidence/ file; 'blocked' must name the guard; "
+            "'deferred' must cite a valid DEF-NNN deferral ID. Optional when status='pending'."
         ),
     )
     result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(

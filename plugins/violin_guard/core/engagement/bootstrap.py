@@ -123,6 +123,16 @@ def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
         ("hypotheses_file", "hypotheses.md"),
         ("phase_summary_file", "state/phase-summary.md"),
         ("open_items", []),
+        (
+            "deferred",
+            {
+                "waiting_count": 0,
+                "reactivated_count": 0,
+                "blocked_count": 0,
+                "resolved_count": 0,
+                "items": [],
+            },
+        ),
     ):
         data.setdefault(key, default)
     return json.dumps(data, indent=2) + "\n"

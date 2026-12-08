@@ -134,6 +134,13 @@ TOOL_DEFINITIONS = (
         handlers.handle_record_checkpoint,
         "💾",
     ),
+    ToolDefinition(
+        "violin_manage_deferred",
+        schemas.ManageDeferredArgsModel,
+        schemas.MANAGE_DEFERRED_SCHEMA,
+        handlers.handle_manage_deferred,
+        "⏳",
+    ),
 )
 
 REGISTERED_TOOLS = [definition.name for definition in TOOL_DEFINITIONS]

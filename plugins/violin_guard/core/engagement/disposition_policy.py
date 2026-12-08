@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 _CANONICAL_EVIDENCE_REFERENCE = re.compile(r"evidence/|FIND-\d+|H-\d+", re.IGNORECASE)
+_DEFERRED_REFERENCE = re.compile(r"\bDEF-(\d{3,})\b", re.IGNORECASE)
 _EVIDENCE_PATH_TOKEN_RE = re.compile(
     r"[^\s'\"()\[\]<>,;]*evidence[/\\][^\s'\"()\[\]<>,;]*",
     re.IGNORECASE,
@@ -237,8 +238,42 @@ def disposition_entry_errors(
             f"{normalized_name} (status is pending; complete with evidence before closing; "
             "status in {tested, not_applicable, blocked} + reason)",
         )
-    if status not in {"tested", "not_applicable", "blocked"} or not reason:
-        return (f"{normalized_name} (status in {{tested, not_applicable, blocked}} + reason)",)
+    if status not in {"tested", "not_applicable", "blocked", "deferred"} or not reason:
+        return (
+            f"{normalized_name} (status in {{tested, not_applicable, blocked, deferred}} + reason)",
+        )
+    if status == "deferred":
+        def_match = _DEFERRED_REFERENCE.search(reason)
+        if not def_match:
+            return (f"{normalized_name} (deferred without DEF-NNN reference)",)
+        if eng_dir is not None:
+            from .deferred import get_deferred
+
+            def_id = f"DEF-{int(def_match.group(1)):03d}"
+            try:
+                record = get_deferred(eng_dir, def_id)
+            except ValueError as exc:
+                return (f"{normalized_name} ({exc})",)
+            if record is None:
+                return (f"{normalized_name} (deferred references unknown record {def_id})",)
+            rec_status = str(record.get("status") or "")
+            if rec_status == "reactivated":
+                queued = record.get("queued_task_id") or "queued task"
+                return (
+                    f"{normalized_name} (deferred record {def_id} was reactivated into {queued}; "
+                    "execute and update disposition to tested, not_applicable, or blocked)",
+                )
+            if rec_status == "resolved":
+                return (
+                    f"{normalized_name} (deferred record {def_id} is already resolved; "
+                    "update disposition to tested, not_applicable, or blocked)",
+                )
+            if rec_status == "blocked":
+                return (
+                    f"{normalized_name} (deferred record {def_id} is blocked by scope/ROE; "
+                    "update disposition to blocked with guard/ROE reference)",
+                )
+        return ()
     if status == "not_applicable" and "evidence/" not in reason:
         return (f"{normalized_name} (not_applicable without evidence file)",)
     if status == "blocked" and "guard" not in reason.lower():

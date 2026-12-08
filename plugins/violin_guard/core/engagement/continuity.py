@@ -13,7 +13,7 @@ import yaml
 
 from ...core.evidence.redaction import redact_single_line, redact_text
 from ..schema_base import MAX_RECORD_BATCH_SIZE
-from . import ptt
+from . import deferred, ptt
 from .phases import normalize_phase
 from .state import atomic_text, lock_file, require_existing_eng_dir, resolve_eng_dir, workflow_lock
 
@@ -218,6 +218,30 @@ def _render_phase_summary_body(checkpoint: dict[str, Any]) -> str:
     else:
         lines.append("- (none)")
 
+    deferred_summary = checkpoint.get("deferred") or {}
+    if isinstance(deferred_summary, dict) and deferred_summary:
+        lines.extend(
+            [
+                "",
+                "## Deferred Testing",
+                "",
+                (
+                    f"- **Counts:** waiting={int(deferred_summary.get('waiting_count') or 0)}, "
+                    f"reactivated={int(deferred_summary.get('reactivated_count') or 0)}, "
+                    f"blocked={int(deferred_summary.get('blocked_count') or 0)}, "
+                    f"resolved={int(deferred_summary.get('resolved_count') or 0)}"
+                ),
+            ]
+        )
+        for item in deferred_summary.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            queued = f" -> {item['queued_task_id']}" if item.get("queued_task_id") else ""
+            lines.append(
+                f"- {item.get('id')} [{item.get('status')}] "
+                f"({item.get('capability')}: {item.get('target')}){queued}"
+            )
+
     lines.extend(
         [
             "",
@@ -330,6 +354,7 @@ def record_checkpoint(
             "next_action": clean_next_action,
             "open_items": clean_open_items,
             "completed_highlights": clean_highlights,
+            "deferred": deferred.deferred_status_summary(resolved_dir),
         }
 
         summary_body = _render_phase_summary_body(checkpoint)

@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import handoffs, hypotheses, ptt, state
+from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
+from ..core.engagement.disposition_policy import _extract_evidence_tokens
 from ..core.engagement.phases import requires_hypothesis
 from ..core.skills.skill_policy import compute_routing_advisory, routable_context
 from ..core.skills.skill_receipts import bind_task
@@ -215,6 +216,34 @@ def _prepare_record_ptt_delivery(
     )
 
 
+def _extract_handoff_evidence_paths(eng_dir: str | Path, handoff_evidence: str) -> list[str]:
+    """Extract engagement-relative evidence/ paths from handoff evidence or linked hypothesis."""
+    tokens = _extract_evidence_tokens(handoff_evidence)
+    if tokens:
+        return tokens
+    hyp = hypotheses.find_by_id(_eng_path(str(eng_dir)) / "hypotheses.md", handoff_evidence.strip())
+    if hyp is not None and hyp.runtime_evidence.strip():
+        return [item.strip() for item in hyp.runtime_evidence.split(",") if item.strip()]
+    return []
+
+
+def _attach_deferred_surfacing(
+    payload: dict[str, Any],
+    eng_dir: str | Path,
+    eval_result: dict[str, Any] | None = None,
+) -> None:
+    """Attach newly reactivated/blocked or pending-reactivated deferral notices to payload."""
+    reactivated = list((eval_result or {}).get("reactivated") or [])
+    blocked = list((eval_result or {}).get("blocked") or [])
+    summary = deferred.deferred_status_summary(eng_dir)
+    if reactivated or blocked or summary["reactivated_count"] > 0:
+        payload["deferred_reactivations"] = {
+            "newly_reactivated": reactivated,
+            "newly_blocked": blocked,
+            "summary": summary,
+        }
+
+
 def _apply_ptt_task_transition(
     eng_dir: str,
     doc: list[ptt.PttTask],
@@ -349,16 +378,28 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
                 candidate_source=cand_source,
                 activate_child=(status == "[~]"),
             )
-            return _json(
-                "ok",
-                task_id=str(task),
-                phase=phase.value,
-                task_started=handoff_result["status"] == "active",
-                task_created=True,
-                task_status="[~]" if handoff_result["status"] == "active" else "[ ]",
-                binding=binding,
-                handoff=handoff_result,
-            )
+            deferred_eval: dict[str, Any] | None = None
+            if handoff_trigger.strip().lower() == "initial-access-obtained":
+                ev_paths = _extract_handoff_evidence_paths(eng_dir, handoff_evidence)
+                if ev_paths:
+                    deferred_eval = deferred.evaluate_reactivations_locked(
+                        _eng_path(eng_dir),
+                        capability="initial_access",
+                        evidence=ev_paths,
+                    )
+            resp_payload: dict[str, Any] = {
+                "schema_version": 2,
+                "status": "ok",
+                "task_id": str(task),
+                "phase": phase.value,
+                "task_started": handoff_result["status"] == "active",
+                "task_created": True,
+                "task_status": "[~]" if handoff_result["status"] == "active" else "[ ]",
+                "binding": binding,
+                "handoff": handoff_result,
+            }
+            _attach_deferred_surfacing(resp_payload, eng_dir, deferred_eval)
+            return json.dumps(resp_payload)
 
         response = _apply_ptt_task_transition(
             eng_dir,
@@ -377,9 +418,11 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             completion = handoffs.complete_task_handoff_locked(
                 eng_dir, str(task), task_status=status
             )
+            payload = json.loads(response)
             if completion is not None:
-                payload = json.loads(response)
                 payload["handoff"] = completion
+            _attach_deferred_surfacing(payload, eng_dir)
+            if completion is not None or "deferred_reactivations" in payload:
                 return json.dumps(payload)
         return response
 
