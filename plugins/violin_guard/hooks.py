@@ -57,6 +57,10 @@ _TARGET_TOOLS = {
     "violin_exec_burst",
 }
 _BROWSER_TARGET_TOOLS = {
+    "browser_exec",
+    "browser_cdp",
+    "browser_dialog",
+    "browser_vault",
     "browser_navigate",
     "browser_click",
     "browser_type",

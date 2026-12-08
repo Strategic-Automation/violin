@@ -71,18 +71,67 @@ def _assert_blocked(error: str | None, *needles: str) -> None:
 
 def test_browser_scoped_tools_cover_the_navigation_surface() -> None:
     required = {
+        "browser_exec",
+        "browser_cdp",
+        "browser_dialog",
+        "browser_vault",
         "browser_navigate",
         "browser_click",
         "browser_type",
         "browser_select",
         "browser_scroll",
-        "browser_exec",
         "browser_evaluate",
         "browser_snapshot",
         "browser_get_images",
     }
     assert required <= BROWSER_SCOPED_TOOLS
     assert {"http", "https", "ws", "wss"} == set(ALLOWED_BROWSER_SCHEMES)
+
+
+def test_current_hermes_browser_tools_are_gated_pre_call(eng: Path) -> None:
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_cdp",
+            {"method": "Page.navigate", "params": {"url": EVIL + "/steal"}},
+            str(eng),
+        ),
+        "out of scope",
+    )
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_cdp",
+            {"method": "Target.createTarget", "params": {}},
+            str(eng),
+        ),
+        "requires an explicit in-scope url",
+    )
+    _assert_allowed(
+        check_browser_pre_call(
+            "browser_cdp",
+            {"method": "Page.navigate", "params": {"url": IN_SCOPE + "/ok"}},
+            str(eng),
+        )
+    )
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_vault",
+            {"host": "attacker.example"},
+            str(eng),
+        ),
+        "out of scope",
+    )
+    _assert_allowed(
+        check_browser_pre_call(
+            "browser_vault",
+            {"host": "allowed.example"},
+            str(eng),
+        )
+    )
+    _assert_blocked(
+        check_browser_pre_call("browser_dialog", {"action": "accept"}, ""),
+        "unavailable",
+    )
+    _assert_allowed(check_browser_pre_call("browser_dialog", {"action": "accept"}, str(eng)))
 
 
 # --------------------------------------------------------------------------- #

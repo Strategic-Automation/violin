@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from plugins.violin_guard import hooks
-from plugins.violin_guard.core.engagement import bootstrap, hypotheses
+from plugins.violin_guard.core.engagement import bootstrap, hypotheses, ptt
+from tests.guard.receipt_fixture import bind_active_task
 
 
 def _confirm_scope(eng: Path) -> None:
@@ -47,6 +48,8 @@ def test_pre_and_post_tool_hooks_enforce_browser_scope(tmp_path: Path):
     bootstrap.init_engagement(eng, host="app.example.test")
     _confirm_scope(eng)
     hooks._record_session_engagement("sess-browser-1", str(eng))
+    ptt.update_task(eng / "state" / "ptt.md", "PT-010", "[~]", "active browser check")
+    bind_active_task(eng, "sess-browser-1")
 
     pre_blocked = hooks._pre_tool_call_hook(
         "browser_exec",
@@ -70,3 +73,28 @@ def test_pre_and_post_tool_hooks_enforce_browser_scope(tmp_path: Path):
             result={"final_url": "https://evil.outside.test/redirected"},
             session_id="sess-browser-1",
         )
+
+
+def test_browser_exec_and_cdp_require_turn_binding(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    bootstrap.init_engagement(eng, host="app.example.test")
+    _confirm_scope(eng)
+    for tool_name, tool_args in (
+        ("browser_exec", {"code": 'goto_url("https://app.example.test/")', "eng_dir": str(eng)}),
+        (
+            "browser_cdp",
+            {
+                "method": "Page.navigate",
+                "params": {"url": "https://app.example.test/"},
+                "eng_dir": str(eng),
+            },
+        ),
+    ):
+        blocked = hooks._pre_tool_call_hook(
+            tool_name,
+            tool_args,
+            session_id="sess-unbound-1",
+        )
+        assert blocked is not None
+        assert blocked["action"] == "block"
+        assert "PTT" in blocked["message"] or "skill" in blocked["message"].lower()

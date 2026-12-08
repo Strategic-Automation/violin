@@ -25,9 +25,12 @@ request interception can additionally install the injected route guard so the
 ### Scoped tool surface
 
 `BROWSER_SCOPED_TOOLS` names every browser tool the gate inspects, including
-`browser_navigate`, `browser_click`, `browser_type`, `browser_select`,
-`browser_scroll`, `browser_exec`, `browser_evaluate`, `browser_snapshot`,
-`browser_get_images`, and their tab/history siblings.
+current Hermes browser tools (`browser_exec`, `browser_cdp`, `browser_dialog`,
+`browser_vault`) alongside legacy `browser_navigate`, `browser_click`,
+`browser_type`, `browser_select`, `browser_scroll`, `browser_evaluate`,
+`browser_snapshot`, `browser_get_images`, and their tab/history siblings.
+In `config.yaml`, the `browser` toolset is disabled by default until end-to-end
+CDP/renderer interception is wired in the runtime image.
 
 ### What is validated
 

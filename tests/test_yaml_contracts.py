@@ -62,3 +62,10 @@ def test_config_yaml_enforces_v420_defaults() -> None:
     privacy_block = raw.split("privacy:", maxsplit=1)[1].split("memory:", maxsplit=1)[0]
     assert "gateway-only" in privacy_block.casefold()
     assert "redact_secrets" in privacy_block
+
+
+def test_config_yaml_disables_browser_toolset_and_removes_unsafe_evaluate() -> None:
+    config = yaml.safe_load((REPO_ROOT / "config.yaml").read_text(encoding="utf-8"))
+    assert "browser" not in config
+    assert "browser" in config["agent"]["disabled_toolsets"]
+    assert "browser" not in config["platform_toolsets"]["cli"]
