@@ -1,9 +1,19 @@
 name: violin_guard
 version: 4.1.0
+manifest_version: 2
+api_version: 1
+requires_hermes: '>=0.21.5'
 description: Typed scope guards and an execute-and-record boundary with bounded synchronization
   windows.
+license: MIT
+homepage: https://github.com/Strategic-Automation/violin
+tags:
+  - security
+  - pentest
+  - guard
+  - audit
 kind: standalone
-pip_dependencies:
+python_dependencies:
   - bashlex>=0.18,<1
   - cryptography>=45,<51
   - filelock>=4.3.0,<5
@@ -14,25 +24,21 @@ pip_dependencies:
   - pyyaml>=6.0,<7
   - markdown-it-py>=3.0,<5
 provides_tools:
-- violin_record_ptt
-- violin_record_hypothesis
-- violin_submit_finding
-- violin_exec
-- violin_exec_status
-- violin_exec_cancel
-- violin_review_batch
-- violin_rebind_pending_batch
-- violin_heartbeat_done
-- violin_exec_burst
-- violin_target
-- violin_status
-hooks:
-- pre_tool_call
-- post_tool_call
-- pre_llm_call
-- on_session_reset
-- on_session_finalize
-toolsets:
-  violin_guard:
-    description: Violin engagement guard tools
-app_style: sh
+  - violin_record_ptt
+  - violin_record_hypothesis
+  - violin_submit_finding
+  - violin_exec
+  - violin_exec_status
+  - violin_exec_cancel
+  - violin_review_batch
+  - violin_rebind_pending_batch
+  - violin_heartbeat_done
+  - violin_exec_burst
+  - violin_target
+  - violin_status
+provides_hooks:
+  - pre_tool_call
+  - post_tool_call
+  - pre_llm_call
+  - on_session_reset
+  - on_session_finalize
