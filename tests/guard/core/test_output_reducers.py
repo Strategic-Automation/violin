@@ -158,6 +158,37 @@ def test_nmap_xml_rejects_xxe_and_entity_declarations(tmp_path: Path, payload: s
     assert xml_path.read_bytes() == before
 
 
+def test_nmap_xml_accepts_the_doctype_nmap_itself_emits(tmp_path: Path) -> None:
+    """Real `nmap -oX` output always carries `<!DOCTYPE nmaprun>`.
+
+    Rejecting every DOCTYPE made the reducer unusable on exactly the evidence it
+    exists to summarise, and the fixture above never carried one, so the failure
+    only ever surfaced inside a live engagement.
+    """
+    xml_path = tmp_path / "real-nmap.xml"
+    body = SAMPLE_NMAP_XML.split("\n", 1)[1]
+    xml_path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE nmaprun>\n' + body,
+        encoding="utf-8",
+    )
+
+    res = reduce_evidence(tool="nmap", fmt="xml", path=xml_path)
+    assert res["status"] == "ok", res["reducer_error"]
+    assert res["counts"]["ports_total"] == 4
+    assert res["items"][0]["service"] == "ssh"
+
+
+def test_nmap_xml_still_rejects_a_doctype_internal_subset(tmp_path: Path) -> None:
+    xml_path = tmp_path / "subset.xml"
+    xml_path.write_text(
+        '<!DOCTYPE nmaprun [<!ELEMENT nmaprun ANY>]><nmaprun scanner="nmap"/>',
+        encoding="utf-8",
+    )
+    res = reduce_evidence(tool="nmap", fmt="xml", path=xml_path)
+    assert res["status"] == "reducer_failed"
+    assert "DOCTYPE" in res["reducer_error"]
+
+
 def test_nuclei_jsonl_normal_empty_malformed_and_truncated(tmp_path: Path) -> None:
     jsonl_path = tmp_path / "nuclei.jsonl"
     records = [

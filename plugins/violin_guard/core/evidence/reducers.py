@@ -18,7 +18,29 @@ from ..commands.bash_ast import parse_bash_segments
 
 ADVISORY = "Navigation summary only; cite raw evidence and receipt for findings."
 
-_FORBIDDEN_XML_DECL_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_FORBIDDEN_XML_ENTITY_RE = re.compile(r"<!\s*ENTITY\b", re.IGNORECASE)
+_XML_DOCTYPE_RE = re.compile(r"<!\s*DOCTYPE\b([^>]*)", re.IGNORECASE | re.DOTALL)
+
+
+def _reject_unsafe_xml_declarations(raw_text: str) -> None:
+    """Reject the entity-expansion vectors, not the bare declaration Nmap itself writes.
+
+    Nmap emits ``<!DOCTYPE nmaprun>`` in its own ``-oX`` output, so refusing every
+    DOCTYPE made the reducer unusable on real nmap evidence — the case it exists for.
+    Refusing a bare declaration buys nothing: ``ElementTree`` never resolves external
+    entities. What has to stay refused is an ``<!ENTITY>`` declaration (the expansion
+    vector), a ``SYSTEM``/``PUBLIC`` external identifier, and an internal subset
+    (``[ ... ]``) that could define one.
+    """
+    if _FORBIDDEN_XML_ENTITY_RE.search(raw_text):
+        raise ValueError("XML rejected: forbidden ENTITY declaration")
+    for match in _XML_DOCTYPE_RE.finditer(raw_text):
+        header = match.group(1)
+        if "[" in header or re.search(r"\b(?:SYSTEM|PUBLIC)\b", header, re.IGNORECASE):
+            raise ValueError(
+                "XML rejected: forbidden DOCTYPE internal subset or external identifier"
+            )
+
 
 _TOOL_EXTENSION_SPECS: dict[tuple[str, str], tuple[str, str]] = {
     ("nmap", ".xml"): ("nmap", "xml"),
@@ -94,9 +116,8 @@ def infer_reducer_spec(command: str, evidence_outputs: list[str]) -> tuple[str, 
 
 
 def _parse_nmap_xml(raw_text: str) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
-    """Parse Nmap XML fail-closed against DTD/ENTITY declarations."""
-    if _FORBIDDEN_XML_DECL_RE.search(raw_text):
-        raise ValueError("XML rejected: forbidden DOCTYPE or ENTITY declaration")
+    """Parse Nmap XML fail-closed against entity-expansion declarations."""
+    _reject_unsafe_xml_declarations(raw_text)
     if not raw_text.strip():
         raise ValueError("empty Nmap XML file")
 

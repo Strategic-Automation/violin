@@ -170,9 +170,11 @@ def evaluate_negative_confidence(
     if disp == "negative" or conf is not None:
         if conf is None:
             errors.append(
-                f"{normalized_name} (negative result_disposition requires negative_confidence "
-                "confirming target_reached, checks_loaded, and meaningful_observations; "
-                "supply negative_confidence or mark inconclusive)"
+                f"{normalized_name} (result_disposition 'negative' requires negative_confidence "
+                "confirming target_reached, checks_loaded, and meaningful_observations; supply that "
+                "checklist when this batch's negative result is the whole basis for closing. If the "
+                "batch also produced positive results, dispose it 'positive' — or 'inconclusive' — "
+                "and record the negative sub-result in the review note instead)"
             )
             return tuple(errors)
 
