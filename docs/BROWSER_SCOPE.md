@@ -15,7 +15,7 @@ Enforcement lives in the Violin Guard runtime hooks in
 | Hook | Entry point | What it does |
 | --- | --- | --- |
 | `_pre_tool_call_hook` | `check_browser_pre_call(tool_name, args, eng_dir)` | Validates the **requested** destination before any network access. |
-| `_post_tool_call_hook` | `check_browser_post_result(tool_name, result, eng_dir)` | Inspects the returned tool output and **quarantines** out-of-scope transitions. |
+| `_transform_tool_result_hook` | `check_browser_post_result(tool_name, result, eng_dir)` | Inspects the returned tool output and replaces out-of-scope transitions with a fail-closed quarantine payload before model context sees it. |
 | (renderer) | `build_scope_policy(eng_dir)` | Emits a CDP / `Page.addScriptToEvaluateOnNewDocument`-compatible route guard that reuses the same allowlist. |
 
 The hooks are the always-on backstop. A browser engine that performs its own

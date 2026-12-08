@@ -17,6 +17,7 @@ from .hooks import (
     _post_tool_call_hook,
     _pre_llm_call_hook,
     _pre_tool_call_hook,
+    _transform_tool_result_hook,
 )
 
 
@@ -154,6 +155,7 @@ def register(ctx: Any) -> None:
 
     ctx.register_hook("pre_tool_call", _pre_tool_call_hook)
     ctx.register_hook("post_tool_call", _post_tool_call_hook)
+    ctx.register_hook("transform_tool_result", _transform_tool_result_hook)
     ctx.register_hook("pre_llm_call", _pre_llm_call_hook)
     ctx.register_hook("on_session_reset", _on_session_reset_hook)
     ctx.register_hook("on_session_finalize", _on_session_finalize_hook)
