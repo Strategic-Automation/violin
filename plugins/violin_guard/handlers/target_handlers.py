@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from ..core.commands.targets import resolve_target
+from ..core.commands.targets import _callback_hosts, diagnose_callback_route, resolve_target
 from ..core.engagement import bootstrap, ptt, state
 from ..core.engagement.phases import (
     Phase,
@@ -50,6 +50,14 @@ def handle_target(args, **kwargs):
     )
     if value is None:
         return _json("error", error="no targets in scope")
+    callback_host = str(args.get("callback_host") or "").strip()
+    if callback_host or _callback_hosts(scope_data):
+        diagnostics = diagnose_callback_route(
+            scope_data,
+            target_host=value,
+            proposed_callback=callback_host or None,
+        )
+        return _json("ok", value=value, callback_diagnostics=diagnostics)
     return _json("ok", value=value)
 
 
@@ -164,6 +172,22 @@ def _build_status_skill_summary(
     }
 
 
+def _load_status_callback_route(eng_dir: Path) -> dict:
+    """Safely compute read-only callback-route diagnostics for violin_status."""
+    scope_path = eng_dir / "scope" / "scope.yaml"
+    if not scope_path.exists():
+        return diagnose_callback_route({})
+    try:
+        loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 — status remains readable when scope YAML is malformed
+        summary = diagnose_callback_route({})
+        summary["warnings"].append(f"failed to parse scope.yaml for callback diagnostics: {exc}")
+        return summary
+    if not isinstance(loaded, dict):
+        return diagnose_callback_route({})
+    return diagnose_callback_route(loaded)
+
+
 @_serialize_errors
 def handle_status(args, **kwargs):
     if not str(args.get("eng_dir") or "").strip():
@@ -240,5 +264,6 @@ def handle_status(args, **kwargs):
         skill=_build_status_skill_summary(
             session_id, binding, binding_reason, route, legacy_marker
         ),
+        callback_route=_load_status_callback_route(eng_dir),
         runtime=runtime_backend.runtime_readiness(eng_dir),
     )
