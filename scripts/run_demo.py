@@ -18,7 +18,10 @@ import json
 import os
 import platform
 import secrets
+import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import tomllib
@@ -266,6 +269,8 @@ def _make_sanitizer(
             out = out.replace(candidate, "/tmp/violin-demo")
         for candidate in (raw_repo, posix_repo):
             out = out.replace(candidate, ".")
+        for candidate in (sys.executable, Path(sys.executable).as_posix()):
+            out = out.replace(candidate, "python3")
         out = out.replace(f"127.0.0.1:{actual_port}", f"127.0.0.1:{FIXTURE_PORT_DISPLAY}")
         out = out.replace(f"\\{DEMO_ENGAGEMENT_DISPLAY}", DEMO_ENGAGEMENT_DISPLAY)
         out = out.replace(
@@ -391,6 +396,27 @@ def _write_approved_scope(eng_dir: Path, base_url: str) -> Path:
     }
     scope_path.write_text(yaml.safe_dump(scope_data, sort_keys=False), encoding="utf-8")
     return scope_path
+
+
+def _http_probe_command(url: str, out_rel: str | None = None) -> str:
+    """Build a portable HTTP probe command, using curl when present or stdlib urllib."""
+    if shutil.which("curl"):
+        return f"curl -sS -i -o {out_rel} {url}" if out_rel else f"curl -sS -i {url}"
+    # Minimal Python containers (e.g. python:3.11-slim) may omit curl; stdlib urllib
+    # preserves HTTP status, headers, and body without external dependencies.
+    snippet = (
+        "import pathlib,sys,urllib.request;"
+        "H=type('H',(urllib.request.HTTPErrorProcessor,),{'http_response':lambda s,q,p:p});"
+        "p=urllib.request.build_opener(urllib.request.ProxyHandler({}),H).open(sys.argv[1],timeout=10);"
+        "d=f'HTTP/1.0 {p.status}\\n{p.headers}\\n'.encode('utf-8')+p.read();"
+        "(pathlib.Path(sys.argv[2]).write_bytes(d) if len(sys.argv)>2 else sys.stdout.buffer.write(d))"
+    )
+    if os.name == "nt":
+        args = [sys.executable, "-c", snippet, url] + ([out_rel] if out_rel else [])
+        return subprocess.list2cmdline(args)
+    return f"{shlex.quote(sys.executable)} -c {shlex.quote(snippet)} {shlex.quote(url)}" + (
+        f" {shlex.quote(out_rel)}" if out_rel else ""
+    )
 
 
 def _activate_ptt_with_skill_receipt(
@@ -632,9 +658,9 @@ def _run_engagement_demo(
                     technique="http-endpoint-probe",
                     note="Probe private note authorization boundary on loopback fixture",
                 )
-                recon_cmd = (
-                    f"curl -sS -i -o evidence/recon/notes-authz-probe.txt "
-                    f"{fixture.base_url}/api/v1/notes?id=2"
+                recon_cmd = _http_probe_command(
+                    f"{fixture.base_url}/api/v1/notes?id=2",
+                    "evidence/recon/notes-authz-probe.txt",
                 )
                 recon_exec = json.loads(
                     handlers.handle_exec(
@@ -648,7 +674,9 @@ def _run_engagement_demo(
                         }
                     )
                 )
-                if recon_exec.get("status") != "ok":
+                if recon_exec.get("status") != "ok" or recon_exec.get(
+                    "unproduced_evidence_outputs"
+                ):
                     raise RuntimeError(f"recon probe failed: {recon_exec}")
                 recon_review = json.loads(
                     handlers.handle_review_batch(
@@ -724,7 +752,10 @@ def _run_engagement_demo(
 
                 # 3) Run guarded validation command through violin_exec with evidence_outputs + hypothesis + batch review
                 probe_rel = "evidence/vuln-research/debug-config-probe.txt"
-                probe_cmd = f"curl -sS -i -o {probe_rel} {fixture.base_url}/api/v1/debug/config"
+                probe_cmd = _http_probe_command(
+                    f"{fixture.base_url}/api/v1/debug/config",
+                    probe_rel,
+                )
                 exec_res = json.loads(
                     handlers.handle_exec(
                         {
@@ -737,7 +768,7 @@ def _run_engagement_demo(
                         }
                     )
                 )
-                if exec_res.get("status") != "ok":
+                if exec_res.get("status") != "ok" or exec_res.get("unproduced_evidence_outputs"):
                     raise RuntimeError(f"validation violin_exec failed: {exec_res}")
 
                 receipt_rel = str((exec_res.get("evidence_paths") or {}).get("manifest") or "")
@@ -800,7 +831,7 @@ def _run_engagement_demo(
                 )
 
                 # 4) Demonstrate guard refusing an intentionally excluded/blocked command
-                blocked_cmd = f"curl -sS -i {fixture.base_url}/admin/internal"
+                blocked_cmd = _http_probe_command(f"{fixture.base_url}/admin/internal")
                 blocked_res = json.loads(
                     handlers.handle_exec(
                         {

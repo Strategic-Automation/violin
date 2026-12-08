@@ -238,3 +238,30 @@ def test_explicitly_scoped_loopback_target_allowed_while_unlisted_loopback_block
         primary_target="127.0.0.1",
     )
     assert any("secondary-only" in err for err in blocked.errors)
+
+
+def test_http_probe_command_falls_back_without_curl(monkeypatch, tmp_path: Path) -> None:
+    from scripts import run_demo
+
+    monkeypatch.setattr(run_demo.shutil, "which", lambda _name: None)
+    fixture = run_demo._start_fixture_server()
+    try:
+        out_rel = "probe.txt"
+        cmd = run_demo._http_probe_command(f"{fixture.base_url}/api/v1/debug/config", out_rel)
+        assert "curl" not in cmd
+        proc = subprocess.run(
+            cmd,
+            shell=True,
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        assert proc.returncode == 0, proc.stderr
+        body = (tmp_path / out_rel).read_text(encoding="utf-8")
+        assert "HTTP/1.0 200" in body
+        assert "DEMO_DEBUG_CONFIG_EXPOSED" in body
+    finally:
+        fixture.server.shutdown()
+        fixture.server.server_close()
