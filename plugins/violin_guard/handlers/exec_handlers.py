@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from pathlib import Path
@@ -25,15 +26,17 @@ _MAX_COMMAND_FILE_BYTES = 64 * 1024
 def _foreground_deadline() -> float | None:
     """Leave time for termination and receipts before Hermes abandons dispatch."""
     raw_timeout = str(os.environ.get("HERMES_CONCURRENT_TOOL_TIMEOUT_S") or "").strip()
-    if raw_timeout.lower() in {"none", "off", "disabled", "0", "-1"}:
-        return None
     timeout_s = 420.0
     if raw_timeout:
         try:
             parsed = float(raw_timeout)
         except ValueError:
             parsed = 420.0
-        timeout_s = parsed if parsed > 0 else 420.0
+        if not math.isfinite(parsed):
+            parsed = 420.0
+        if parsed <= 0:
+            return None
+        timeout_s = parsed
     return time.monotonic() + timeout_s - 30
 
 

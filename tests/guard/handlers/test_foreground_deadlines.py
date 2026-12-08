@@ -86,7 +86,9 @@ def test_native_deadline_configuration_controls_budget(monkeypatch, native_deadl
     assert exec_handlers._foreground_deadline() == 390
     monkeypatch.setenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", "1000")
     assert exec_handlers._foreground_deadline() == 970
-    monkeypatch.setenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", "0")
-    assert exec_handlers._foreground_deadline() is None
-    monkeypatch.setenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", "not-a-number")
-    assert exec_handlers._foreground_deadline() == 390
+    for unbounded in ("0", "-5"):
+        monkeypatch.setenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", unbounded)
+        assert exec_handlers._foreground_deadline() is None
+    for fallback in ("none", "off", "not-a-number"):
+        monkeypatch.setenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", fallback)
+        assert exec_handlers._foreground_deadline() == 390
