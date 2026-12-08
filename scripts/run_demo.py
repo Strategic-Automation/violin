@@ -613,7 +613,11 @@ def _run_engagement_demo(
 
     try:
         with tempfile.TemporaryDirectory(prefix="violin-demo-") as tmp_root:
-            eng_dir = Path(tmp_root) / "demo-engagement"
+            # Resolve once, up front: the receipt verifier returns canonical absolute
+            # paths, so an unresolved temporary root (Windows 8.3 short names such as
+            # C:\Users\RUNNER~1\..., or any '..' segment) makes every later
+            # relative_to() comparison raise "is not in the subpath of".
+            eng_dir = (Path(tmp_root) / "demo-engagement").resolve()
             sanitizer = _make_sanitizer(
                 eng_dir=eng_dir,
                 repo_root=repo_root,
@@ -870,9 +874,14 @@ def _run_engagement_demo(
                 # 5) Inspect and verify the HMAC-SHA256 signed execution receipt
                 receipt_path = eng_dir / receipt_rel
                 receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
-                verified_state = receipt_integrity.verify_runtime_receipt(receipt_data, eng_dir)
+                # Compare against the same canonical root the verifier resolves against:
+                # it returns `raw.resolve()` paths, so a caller-supplied engagement dir in
+                # any other spelling (Windows 8.3 short names, junctions) would raise
+                # "is not in the subpath of" here.
+                eng_root = eng_dir.resolve()
+                verified_state = receipt_integrity.verify_runtime_receipt(receipt_data, eng_root)
                 authenticated_rels = [
-                    path.relative_to(eng_dir).as_posix() for path in verified_state.authenticated
+                    path.relative_to(eng_root).as_posix() for path in verified_state.authenticated
                 ]
                 if probe_rel not in authenticated_rels or verified_state.stale:
                     raise RuntimeError(f"receipt verification failed: {verified_state}")
