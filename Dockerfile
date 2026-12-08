@@ -66,16 +66,14 @@ ENV PATH="/root/.local/bin:/root/.cargo/bin:/opt/hermes/bin:${PATH}"
 ENV HOME="/root"
 ARG HERMES_TAG=v2026.9.24
 ARG HERMES_COMMIT=f97608f178d1ffeca59860195ab7da295f7c8e5f
+COPY plugins/violin_guard/plugin.yaml /tmp/violin_guard_plugin.yaml
 RUN git clone --depth 1 --branch "$HERMES_TAG" https://github.com/NousResearch/hermes-agent.git /opt/hermes-agent \
     && test "$(git -C /opt/hermes-agent rev-parse HEAD)" = "$HERMES_COMMIT" \
     && uv venv /opt/hermes --python 3.13 \
-    && uv pip install --python /opt/hermes/bin/python \
-        --editable /opt/hermes-agent \
-        duckduckgo-search \
-        filelock \
-        bashlex \
-        netaddr \
-        yarl
+    && uv pip install --python /opt/hermes/bin/python --editable /opt/hermes-agent \
+    && /opt/hermes/bin/python -c "import yaml; data = yaml.safe_load(open('/tmp/violin_guard_plugin.yaml', encoding='utf-8')); print('\n'.join(data['python_dependencies']))" > /tmp/violin_guard_reqs.txt \
+    && uv pip install --python /opt/hermes/bin/python -r /tmp/violin_guard_reqs.txt "duckduckgo-search>=6.0.0" \
+    && rm -f /tmp/violin_guard_plugin.yaml /tmp/violin_guard_reqs.txt
 
 
 
