@@ -21,6 +21,6 @@ Do not touch a target until `$ENG_DIR/scope/scope.yaml`, `state/ptt.md`, `state/
 - **Records & Findings**: Record hypotheses via `violin_record_hypothesis` and submit findings via `violin_submit_finding` bound to signed execution receipts plus decisive response bytes under `$ENG_DIR/evidence/<phase>/` (never store secrets or dumps in `state/`).
 
 ## Session Continuity & Boundaries
-- After `/goal set` or context compression, re-read `$ENG_DIR/state/checkpoint.json`, `state/ptt.md`, and `state/phase-summary.md`, then call `violin_status`. Global Hermes memory is never engagement evidence.
+- Record phase transitions and pre-compression continuity snapshots via `violin_record_checkpoint` (writes `state/checkpoint.json` and `state/phase-summary.md` from live PTT state). After `/goal set` or context compression, re-read `$ENG_DIR/state/checkpoint.json`, `state/ptt.md`, and `state/phase-summary.md`, then call `violin_status`. Global Hermes memory is never engagement evidence.
 - **Prohibited**: Out-of-scope testing, unauthorized credential attacks, social engineering, persistence, malware, destructive actions, anti-forensics, unnecessary sensitive-data export, or silent coverage omission.
 - Detailed phase procedures live in `skills/pentest/SKILL.md`.

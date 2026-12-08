@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, TypeVar
-
-from pydantic import BaseModel
-
 from ..core.engagement import state
+from .schema_base import to_tool_schema as to_tool_schema
+from .schema_base import validate_args as validate_args
+from .schema_continuity import (
+    RECORD_CHECKPOINT_SCHEMA as RECORD_CHECKPOINT_SCHEMA,
+)
+from .schema_continuity import (
+    RecordCheckpointArgsModel as RecordCheckpointArgsModel,
+)
 from .schema_execution import (
     ExecArgsModel,
     ExecBurstArgsModel,
@@ -34,36 +38,6 @@ from .schema_tasks import (
     RecordPttArgsModel,
     ReviewBatchArgsModel,
 )
-
-T = TypeVar("T", bound=BaseModel)
-
-
-def validate_args(model_cls: type[T], raw_args: dict[str, Any] | None, *, strict: bool = True) -> T:
-    """Validate raw payload dictionary using Pydantic model."""
-    return model_cls.model_validate(raw_args or {}, strict=strict)
-
-
-def to_tool_schema(
-    model_cls: type[BaseModel],
-    description: str | None = None,
-    name: str | None = None,
-) -> dict[str, Any]:
-    """Dynamically export tool schema directly from Pydantic model_json_schema()."""
-    schema = model_cls.model_json_schema()
-    model_description = schema.pop("description", "")
-    doc = description or model_description or (model_cls.__doc__ or "")
-    schema.pop("title", None)
-
-    if "properties" in schema:
-        for prop in schema["properties"].values():
-            if isinstance(prop, dict):
-                prop.pop("title", None)
-
-    res: dict[str, Any] = {"description": doc, "parameters": schema}
-    if name:
-        res["name"] = name
-    return res
-
 
 # Dynamic Tool Schemas (Derived directly from Pydantic models via native model_json_schema)
 

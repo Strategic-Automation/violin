@@ -113,6 +113,13 @@ TOOL_DEFINITIONS = (
         handlers.handle_status,
         "📊",
     ),
+    ToolDefinition(
+        "violin_record_checkpoint",
+        schemas.RecordCheckpointArgsModel,
+        schemas.RECORD_CHECKPOINT_SCHEMA,
+        handlers.handle_record_checkpoint,
+        "💾",
+    ),
 )
 
 REGISTERED_TOOLS = [definition.name for definition in TOOL_DEFINITIONS]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .continuity_handlers import handle_record_checkpoint
 from .exec_handlers import (
     handle_exec,
     handle_exec_burst,
@@ -24,6 +25,7 @@ __all__ = [
     "handle_exec_cancel",
     "handle_exec_status",
     "handle_heartbeat_done",
+    "handle_record_checkpoint",
     "handle_submit_finding",
     "handle_rebind_pending_batch",
     "handle_record_hypothesis",
