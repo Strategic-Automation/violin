@@ -40,7 +40,3 @@ ignore = ["E501"]
 quote-style = "double"
 indent-style = "space"
 line-ending = "lf"
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-norecursedirs = ["engagements", ".hermes", ".agents"]
