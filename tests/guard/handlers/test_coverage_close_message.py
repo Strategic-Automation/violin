@@ -2,8 +2,11 @@
 
 A gate message is prompt text: every failed close attempt costs tokens in the
 agent's context. Listing every undispositioned obligation verbatim produced a
-single multi-hundred-word line, so the message enumerates a bounded sample and
-summarises the remainder.
+single multi-hundred-word line, so the detailed sample is bounded and the
+remainder summarised. The remaining *keys* are still enumerated in full: an
+agent that can only see three of six required keys has to guess the rest and
+burns a failed close attempt per guess, which costs far more context than the
+key names do.
 """
 
 from __future__ import annotations
@@ -57,15 +60,28 @@ def test_coverage_close_error_bounds_enumerated_obligations(tmp_path: Path) -> N
     assert re.search(r"\+\d+ more", message), message
 
 
+def test_coverage_close_error_enumerates_every_missing_key(tmp_path: Path) -> None:
+    """Every missing key is named up front, so one close attempt can satisfy the gate."""
+    engagement = _engagement(tmp_path)
+    with pytest.raises(ValueError) as failure:
+        _validate_phase_exit(engagement, "PT-030", "[x]")
+
+    message = str(failure.value)
+    assert f"all {len(OBLIGATIONS)} missing keys:" in message, message
+    for obligation in OBLIGATIONS:
+        assert obligation.lower() in message, obligation
+
+
 def test_coverage_close_error_stays_within_token_budget(tmp_path: Path) -> None:
     engagement = _engagement(tmp_path)
     with pytest.raises(ValueError) as failure:
         _validate_phase_exit(engagement, "PT-030", "[x]")
 
     message = str(failure.value)
-    assert len(message) <= 900, len(message)
-    for obligation in OBLIGATIONS[3:]:
-        assert obligation not in message, obligation
+    assert len(message) <= 1200, len(message)
+    # The detail sample stays bounded; only the key list is exhaustive.
+    assert message.count("(no coverage-matrix cell)") <= 3, message
+    assert re.search(r"\+\d+ more", message), message
 
 
 def test_coverage_close_error_keeps_the_exact_key_rule(tmp_path: Path) -> None:

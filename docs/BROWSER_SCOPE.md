@@ -15,7 +15,7 @@ Enforcement lives in the Violin Guard runtime hooks in
 | Hook | Entry point | What it does |
 | --- | --- | --- |
 | `_pre_tool_call_hook` | `check_browser_pre_call(tool_name, args, eng_dir)` | Validates the **requested** destination before any network access. |
-| `_post_tool_call_hook` | `check_browser_post_result(tool_name, result, eng_dir)` | Inspects the returned tool output and **quarantines** out-of-scope transitions. |
+| `_transform_tool_result_hook` | `check_browser_post_result(tool_name, result, eng_dir)` | Inspects the returned tool output and replaces out-of-scope transitions with a fail-closed quarantine payload before model context sees it. |
 | (renderer) | `build_scope_policy(eng_dir)` | Emits a CDP / `Page.addScriptToEvaluateOnNewDocument`-compatible route guard that reuses the same allowlist. |
 
 The hooks are the always-on backstop. A browser engine that performs its own
@@ -24,10 +24,24 @@ request interception can additionally install the injected route guard so the
 
 ### Scoped tool surface
 
-`BROWSER_SCOPED_TOOLS` names every browser tool the gate inspects, including
-`browser_navigate`, `browser_click`, `browser_type`, `browser_select`,
-`browser_scroll`, `browser_exec`, `browser_evaluate`, `browser_snapshot`,
-`browser_get_images`, and their tab/history siblings.
+`BROWSER_SCOPED_TOOLS` names every browser tool the gate inspects, covering:
+
+* **Current Hermes browser tools:** `browser_exec`, `browser_cdp`,
+  `browser_dialog`, `browser_vault`.
+* **Pinned (`f97608f178`) Hermes browser tools:** `browser_navigate`,
+  `browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`,
+  `browser_back`, `browser_press`, `browser_get_images`, `browser_vision`,
+  `browser_console`, `browser_vault_list`, `browser_vault_unlock`,
+  `browser_vault_fill`, `browser_vault_save_login`, `browser_vault_enter_code`.
+* **Legacy / compatibility aliases:** `browser_select`, `browser_evaluate`,
+  `browser_evaluate_js`, `browser_get_text`, `browser_get_html`,
+  `browser_get_console`, `browser_get_network`, `browser_screenshot`,
+  `browser_hover`, `browser_drag`, `browser_press_key`, `browser_wait_for`,
+  `browser_go_back`, `browser_go_forward`, `browser_tab`, `browser_new_tab`,
+  `browser_close_tab`, `browser_forward`.
+
+In `config.yaml`, the `browser` toolset is disabled by default until end-to-end
+CDP/renderer interception is wired in the runtime image.
 
 ### What is validated
 

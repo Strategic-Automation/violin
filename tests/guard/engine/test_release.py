@@ -63,7 +63,7 @@ def test_all_release_version_surfaces_match_exact_semver() -> None:
         str(plugin["version"]),
         changelog.group(1) if changelog else "",
     }
-    assert versions == {"4.1.0"}
+    assert versions == {"4.2.0"}
     assert any(
         str(dependency).lower().startswith("pyyaml")
         for dependency in project["project"]["dependencies"]
@@ -78,3 +78,16 @@ def test_release_main_exits_nonzero_only_for_errors(monkeypatch) -> None:
     failure = ReleaseCheckResult(errors=["broken"])
     monkeypatch.setattr(release, "check_release", lambda: failure)
     assert release.main() == 1
+
+
+def test_release_check_detects_provides_hooks_drift() -> None:
+    plugin_root = ROOT / "plugins" / "violin_guard"
+    manifest = yaml.safe_load((plugin_root / "plugin.yaml").read_text(encoding="utf-8"))
+    result = ReleaseCheckResult()
+    release._check_isolated_import_and_tools(
+        plugin_root,
+        list(manifest["provides_tools"]),
+        result,
+        provides_hooks=["pre_tool_call"],
+    )
+    assert any("provides_hooks mismatch" in err for err in result.errors)

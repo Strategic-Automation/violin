@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -12,6 +12,8 @@ from ..core.skills.skill_policy import (
     _normalize,
     _vulnerability_class_suggestion,
 )
+from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank
+from .schema_records import NegativeConfidenceModel
 
 
 class RecordPttArgsModel(BaseModel):
@@ -38,8 +40,44 @@ class RecordPttArgsModel(BaseModel):
     hypothesis_id: str = Field(
         "", description="Required for every VULN_RESEARCH PTT start, update, or close"
     )
+    result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
+        default=None,
+        description=(
+            "Optional outcome classification ('positive', 'negative', 'inconclusive', or 'failed') "
+            "for the reviewed batch. 'inconclusive' and 'failed' block '[x]' closeout; 'negative' "
+            "requires passing negative_confidence gates before closing with '[x]'."
+        ),
+    )
+    negative_confidence: NegativeConfidenceModel | None = Field(
+        default=None,
+        description=(
+            "Optional negative-result confidence checklist evaluated before closing a PTT task "
+            "with '[x]'."
+        ),
+    )
     title: str = Field("", description="Required when explicitly creating a new PTT task")
     phase: str = Field("", description="Phase for an explicitly created PTT task")
+    parent_task_id: str = Field(
+        "",
+        description=(
+            "Optional parent PTT task ID when opening a scenario handoff; pauses the parent "
+            "and opens or queues this child task while preserving one active '[~]' task."
+        ),
+    )
+    handoff_trigger: str = Field(
+        "",
+        description=(
+            "Optional scenario handoff trigger from skills/pentest/references/handoff-graph.yaml "
+            "(required whenever parent_task_id is provided)."
+        ),
+    )
+    handoff_evidence: str = Field(
+        "",
+        description=(
+            "Optional non-empty evidence path or hypothesis ID justifying the scenario handoff "
+            "(required whenever parent_task_id is provided)."
+        ),
+    )
 
     @field_validator("note", mode="after")
     @classmethod
@@ -49,15 +87,26 @@ class RecordPttArgsModel(BaseModel):
         return value
 
 
-class RecordHypothesisArgsModel(BaseModel):
-    """Record or update a hypothesis row in the engagement state."""
+class HypothesisBatchItemModel(BaseModel):
+    """Single hypothesis entry for single-record or batch recording.
+
+    Safe retry: pass an explicit ``id`` (such as ``H-001``) or inspect
+    ``hypotheses.md`` before retrying an unacknowledged call so retries remain
+    idempotent instead of allocating duplicate records.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    eng_dir: str
     service: str = ""
     port: str = ""
-    id: str = ""
+    id: str = Field(
+        "",
+        description=(
+            "Hypothesis identifier (e.g. 'H-001' or '001'). Optional on initial creation "
+            "(auto-allocates sequential IDs); pass an explicit 'id' when updating or retrying "
+            "an unacknowledged call after inspecting hypotheses.md to avoid duplicate records."
+        ),
+    )
     title: str = ""
     status: str = Field(
         "",
@@ -192,7 +241,7 @@ class RecordHypothesisArgsModel(BaseModel):
         return canonical
 
     @model_validator(mode="after")
-    def _merge_evidence_paths(self) -> RecordHypothesisArgsModel:
+    def _merge_evidence_paths(self) -> HypothesisBatchItemModel:
         """Fold finding-shaped evidence_paths into runtime_evidence."""
         if self.evidence_paths:
             merged = [p.strip() for p in self.runtime_evidence.split(",") if p.strip()]
@@ -200,6 +249,58 @@ class RecordHypothesisArgsModel(BaseModel):
                 if path not in merged:
                     merged.append(path)
             self.runtime_evidence = ", ".join(merged)
+        return self
+
+
+_SINGLE_RECORD_FIELDS = frozenset(HypothesisBatchItemModel.model_fields)
+
+
+class RecordHypothesisArgsModel(HypothesisBatchItemModel):
+    """Record or update one hypothesis row, or an atomic batch of up to 25 hypotheses.
+
+    Provide either top-level single-record hypothesis fields OR ``hypotheses`` (never
+    both, never empty). Safe retry: if a response is lost or a call is retried after
+    an error, inspect ``hypotheses.md`` first or pass an explicit ``id`` (e.g. ``H-001``)
+    so retries update idempotently instead of creating duplicate entries.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    eng_dir: str = Field(..., min_length=1, description="Engagement directory path")
+    hypotheses: list[HypothesisBatchItemModel] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_RECORD_BATCH_SIZE,
+        description=(
+            "Optional batch of 1-25 hypothesis entries to validate and persist atomically. "
+            "Must not be combined with top-level single-record hypothesis fields. "
+            "Pass explicit 'id' values or inspect hypotheses.md before retrying a batch."
+        ),
+    )
+
+    @field_validator("eng_dir", mode="after")
+    @classmethod
+    def _validate_eng_dir(cls, value: str) -> str:
+        return require_non_blank(value, "eng_dir")
+
+    @model_validator(mode="after")
+    def _validate_single_or_batch(self) -> RecordHypothesisArgsModel:
+        """Enforce mutually exclusive single-record vs. batch mode."""
+        single_fields = sorted(self.model_fields_set & _SINGLE_RECORD_FIELDS)
+        has_batch = self.hypotheses is not None
+        if has_batch and single_fields:
+            raise ValueError(
+                "provide either single-record hypothesis fields or 'hypotheses' batch, not both "
+                f"(conflicting top-level fields: {', '.join(single_fields)})"
+            )
+        if not has_batch and not single_fields:
+            raise ValueError(
+                "provide either single-record hypothesis fields or a non-empty 'hypotheses' batch"
+            )
+        if has_batch:
+            for index, item in enumerate(self.hypotheses or ()):
+                if not item.model_fields_set:
+                    raise ValueError(f"hypotheses[{index}] must set at least one hypothesis field")
         return self
 
 
@@ -213,6 +314,14 @@ class ReviewBatchArgsModel(BaseModel):
     next_action: str = ""
     next_technique: str = ""
     eng_dir: str
+    phase: str = Field(
+        "",
+        description=(
+            "Accepted for argument parity with `violin_exec`/`violin_record_ptt`, which require "
+            "it. The reviewed batch's phase always comes from the active PTT task, so this value "
+            "is never used to re-bind the phase."
+        ),
+    )
     id: str = Field(..., description="Active PTT task id")
     status: str = Field(
         "[~]",
@@ -230,4 +339,19 @@ class ReviewBatchArgsModel(BaseModel):
     )
     hypothesis_id: str = Field(
         "", description="Required for every VULN_RESEARCH PTT start, update, or close"
+    )
+    result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
+        default=None,
+        description=(
+            "Optional outcome classification ('positive', 'negative', 'inconclusive', or 'failed') "
+            "for the reviewed batch. 'inconclusive' and 'failed' block '[x]' closeout; 'negative' "
+            "requires passing negative_confidence gates before closing with '[x]'."
+        ),
+    )
+    negative_confidence: NegativeConfidenceModel | None = Field(
+        default=None,
+        description=(
+            "Optional negative-result confidence checklist evaluated before closing a PTT task "
+            "with '[x]'."
+        ),
     )

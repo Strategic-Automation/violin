@@ -26,8 +26,10 @@ from pathlib import Path
 import yaml
 
 from ..core import schemas
+from ..core.engagement.handoffs import validate_handoff_graph
 from ..core.results import GuardResult
 from ..core.skills.skill_catalog import catalog_snapshot, validate_catalog
+from ..core.skills.tool_registry import validate_tool_registry
 
 __all__ = [
     "GuardResult",
@@ -78,16 +80,33 @@ def resolve_reference(source: Path, reference: str) -> Path:
     raise ValueError(f"source is not inside skills/pentest: {source}")
 
 
-def _check_manifest_and_changelog(root: Path, result: ReleaseCheckResult) -> list[str]:
+def _check_manifest_and_changelog(
+    root: Path, result: ReleaseCheckResult
+) -> tuple[list[str], list[str]]:
     """Require exact SemVer equality across every published version surface."""
     plugin_yaml = root / "plugin.yaml"
     provides_tools: list[str] = []
+    provides_hooks: list[str] = []
     versions: dict[str, str] = {}
     if plugin_yaml.exists():
         data = yaml.safe_load(plugin_yaml.read_text(encoding="utf-8"))
         version = str(data.get("version", "0.0.0"))
         versions["plugin manifest"] = version
         provides_tools = list(data.get("provides_tools", []) or [])
+        if "provides_hooks" not in data:
+            result.add_error("plugin.yaml must declare provides_hooks (Hermes Manifest v2)")
+        else:
+            provides_hooks = list(data.get("provides_hooks", []) or [])
+        if "hooks" in data:
+            result.add_error("plugin.yaml must use provides_hooks instead of legacy hooks")
+        if "pip_dependencies" in data:
+            result.add_error(
+                "plugin.yaml must use python_dependencies instead of legacy pip_dependencies"
+            )
+        if not data.get("requires_hermes"):
+            result.add_error("plugin.yaml must declare requires_hermes")
+        if int(data.get("manifest_version") or 0) < 2:
+            result.add_error("plugin.yaml must declare manifest_version: 2")
         if not re.fullmatch(r"\d+\.\d+\.\d+", version):
             result.add_error(f"plugin.yaml version '{version}' is not a valid semver")
     else:
@@ -139,13 +158,16 @@ def _check_manifest_and_changelog(root: Path, result: ReleaseCheckResult) -> lis
     elif versions:
         result.add_info(f"all version surfaces match {next(iter(versions.values()))}")
 
-    return provides_tools
+    return provides_tools, provides_hooks
 
 
 def _check_isolated_import_and_tools(
-    root: Path, provides_tools: list[str], result: ReleaseCheckResult
+    root: Path,
+    provides_tools: list[str],
+    result: ReleaseCheckResult,
+    provides_hooks: list[str] | None = None,
 ) -> None:
-    """Verify isolated plugin import and manifest vs registered tools match."""
+    """Verify isolated plugin import and manifest vs registered tools/hooks match."""
     module_name = "violin_guard_release_check"
     old_module = sys.modules.get(module_name)
     mod = None
@@ -190,6 +212,35 @@ def _check_isolated_import_and_tools(
         if len(definitions) == len(registered):
             result.add_info("tool registry models and exported schemas are consistent")
 
+        if provides_hooks is not None:
+            registered_tools_via_ctx: list[str] = []
+            registered_hooks_via_ctx: list[str] = []
+
+            class _ProbeContext:
+                def register_tool(self, name: str, *args: object, **kwargs: object) -> None:
+                    registered_tools_via_ctx.append(str(name))
+
+                def register_hook(self, hook_name: str, callback: object) -> None:
+                    registered_hooks_via_ctx.append(str(hook_name))
+
+            register_fn = getattr(mod, "register", None)
+            if not callable(register_fn):
+                result.add_error("plugin exposes no callable register(ctx)")
+            else:
+                register_fn(_ProbeContext())
+                if sorted(provides_hooks) != sorted(registered_hooks_via_ctx):
+                    result.add_error(
+                        "provides_hooks mismatch: manifest="
+                        f"{sorted(provides_hooks)} registered={sorted(registered_hooks_via_ctx)}"
+                    )
+                else:
+                    result.add_info("provides_hooks matches registered hooks")
+                if sorted(provides_tools) != sorted(registered_tools_via_ctx):
+                    result.add_error(
+                        "register(ctx) tools mismatch: manifest="
+                        f"{sorted(provides_tools)} ctx={sorted(registered_tools_via_ctx)}"
+                    )
+
 
 def _check_skill_snapshot(root: Path, result: ReleaseCheckResult) -> None:
     """Verify checked-in external-skill dependency manifest against approved catalog."""
@@ -211,6 +262,34 @@ def _check_skill_snapshot(root: Path, result: ReleaseCheckResult) -> None:
                 result.add_info("external skill dependency snapshot matches catalog")
         except (OSError, json.JSONDecodeError) as exc:
             result.add_error(f"skills.snapshot.json is invalid: {exc}")
+
+
+def _check_tool_registry(root: Path, result: ReleaseCheckResult) -> None:
+    """Validate tool-registry.yaml schema, integrity, and sync against tool-catalog.md."""
+    repo_root = root.parent.parent
+    registry_path = repo_root / "skills" / "pentest" / "references" / "tool-registry.yaml"
+    catalog_path = repo_root / "skills" / "pentest" / "references" / "tool-catalog.md"
+    errors = validate_tool_registry(
+        registry_path=registry_path,
+        catalog_path=catalog_path,
+        check_catalog_coverage=True,
+    )
+    if errors:
+        result.errors.extend(errors)
+    else:
+        result.add_info("tool-registry.yaml is valid and synchronized with tool-catalog.md")
+
+
+def _check_handoff_graph(root: Path, result: ReleaseCheckResult) -> None:
+    """Validate handoff-graph.yaml schema, shipped skills, phases, and skill_policy routes."""
+    repo_root = root.parent.parent
+    graph_path = repo_root / "skills" / "pentest" / "references" / "handoff-graph.yaml"
+    skills_root = repo_root / "skills"
+    errors = validate_handoff_graph(graph_path=graph_path, skills_root=skills_root)
+    if errors:
+        result.errors.extend(errors)
+    else:
+        result.add_info("handoff-graph.yaml is valid and synchronized with skill_policy")
 
 
 def _check_heavy_linter_and_tests(root: Path, result: ReleaseCheckResult) -> None:
@@ -319,9 +398,11 @@ def check_release() -> ReleaseCheckResult:
     result = ReleaseCheckResult()
     root = _plugin_root()
 
-    provides_tools = _check_manifest_and_changelog(root, result)
-    _check_isolated_import_and_tools(root, provides_tools, result)
+    provides_tools, provides_hooks = _check_manifest_and_changelog(root, result)
+    _check_isolated_import_and_tools(root, provides_tools, result, provides_hooks=provides_hooks)
     _check_skill_snapshot(root, result)
+    _check_tool_registry(root, result)
+    _check_handoff_graph(root, result)
     _check_heavy_linter_and_tests(root, result)
 
     tests_dir = root.parent.parent / "tests"

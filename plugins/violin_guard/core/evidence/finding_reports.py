@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-from ...core.engagement import state
+from ...core.engagement import depth_profiles, state
 
 _SEVERITY_ORDER = ("Critical", "High", "Medium", "Low", "Info")
 
@@ -24,10 +24,22 @@ def generate_findings_yaml(
     output = engagement / "evidence" / "reporting" / "findings.yaml"
     if output.exists() and not force:
         raise ValueError("findings.yaml exists; pass force=True to regenerate")
+    expansion = depth_profiles.expand_coverage_obligations(engagement)
+    depth_changes = depth_profiles.read_depth_changes(engagement)
+    payload: dict[str, Any] = {
+        "engagement": engagement.name,
+        "assessment_depth": expansion.assessment_depth,
+        "obligation_provenance": expansion.provenance_summary(),
+        "findings": records,
+    }
+    if depth_changes:
+        payload["depth_changes"] = depth_changes
+    if expansion.limitations:
+        payload["limitations"] = list(expansion.limitations)
     state.ensure_dir(output.parent)
     output.write_text(
         yaml.safe_dump(
-            {"engagement": engagement.name, "findings": records},
+            payload,
             sort_keys=False,
             allow_unicode=True,
         ),
@@ -78,6 +90,62 @@ def _evidence_lines(record: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _provenance_and_limitations_lines(engagement: Path) -> tuple[str, list[str]]:
+    """Build report metadata, provenance summary, and quick-depth limitations lines."""
+    expansion = depth_profiles.expand_coverage_obligations(engagement)
+    summary = expansion.provenance_summary()
+    by_prov = summary["by_provenance"]
+    depth_changes = depth_profiles.read_depth_changes(engagement)
+
+    lines: list[str] = []
+    if expansion.assessment_depth == "quick":
+        lines.extend(
+            [
+                "## Limitations",
+                "",
+                f"> **Quick Assessment Depth:** {depth_profiles.QUICK_DEPTH_LIMITATION_NOTICE}",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "## Coverage & Obligation Provenance",
+            "",
+            f"- **Assessment Depth:** `{expansion.assessment_depth}`",
+            f"- **Independent Negative Corroboration Required:** `{summary['require_corroboration']}`",
+            f"- **Coverage Obligations Total:** {summary['total_coverage_obligations']} "
+            f"(blocked by scope/ROE guard: {summary['blocked_coverage_obligations']})",
+            f"- **Methodology Gates Total:** {summary['total_methodology_gates']}",
+            "",
+            "| Provenance Source | Obligation Count |",
+            "|-------------------|------------------|",
+            f"| `client_scope` | {by_prov['client_scope']} |",
+            f"| `discovered_surface` | {by_prov['discovered_surface']} |",
+            f"| `baseline_methodology` | {by_prov['baseline_methodology']} |",
+            f"| `depth_profile` | {by_prov['depth_profile']} |",
+            "",
+        ]
+    )
+    if depth_changes:
+        lines.extend(
+            [
+                "### Mid-Engagement Depth Changes",
+                "",
+                "| Timestamp (UTC) | Transition | Approved By | Reason |",
+                "|-----------------|------------|-------------|--------|",
+            ]
+        )
+        for change in depth_changes:
+            lines.append(
+                f"| {change['timestamp']} | `{change['previous_depth']}` -> `{change['new_depth']}` | "
+                f"{change['approved_by']} | {change['reason']} |"
+            )
+        lines.append("")
+
+    return expansion.assessment_depth, lines
+
+
 def generate_report_md(
     engagement: Path, records: list[dict[str, Any]], *, target: str, force: bool = False
 ) -> Path:
@@ -90,6 +158,7 @@ def generate_report_md(
     output = engagement / "reporting" / "report.md"
     if output.exists() and not force:
         raise ValueError("report.md exists; pass force=True to regenerate")
+    assessment_depth, provenance_lines = _provenance_and_limitations_lines(engagement)
     counts = {
         severity: sum(1 for record in records if record["severity"] == severity)
         for severity in _SEVERITY_ORDER
@@ -99,6 +168,7 @@ def generate_report_md(
         "",
         f"- **Engagement:** {engagement.name}",
         f"- **Target:** {target}",
+        f"- **Assessment Depth:** `{assessment_depth}`",
         f"- **Findings:** {len(records)}",
         "",
         "## Executive Summary",
@@ -106,6 +176,7 @@ def generate_report_md(
         "<!-- Describe engagement posture, threat context, and overall risk here. -->",
         "",
         "",
+        *provenance_lines,
         "## Severity Summary",
         "",
         "| Severity | Count |",

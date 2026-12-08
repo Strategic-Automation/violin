@@ -1,6 +1,6 @@
 # Violin
 
-> Supervised, Hermes-native penetration-testing profile: 44 routed playbooks behind a required execution guard, disk-persistent engagement state, and findings bound to signed execution receipts. MIT licensed.
+> Supervised, Hermes-native penetration-testing profile: 48 routed playbooks across 8 skills behind a required execution guard, disk-persistent engagement state, and findings bound to signed execution receipts. MIT licensed.
 
 Violin is an installable profile plus plugin for Hermes Agent. The agent plans an engagement against an approved scope, routes security playbooks by task, executes target commands only through the guard, and submits findings that must cite authenticated execution receipts. A human operator approves scope and signs off on severity and report inclusion.
 
@@ -22,12 +22,13 @@ Key facts:
 - [Tools](https://strategic-automation.github.io/violin/tools.html): registry tools the profile exposes
 - [Engineering notes](https://strategic-automation.github.io/violin/engineering.html): why prompt-level guardrails fail, AST-based command parsing, findings bound to receipts
 - [Reviewer kit](https://strategic-automation.github.io/violin/review.html): setup, proof rules, known limits and a reproducible benchmark path for independent evaluation
+- [Reproducible demo](https://strategic-automation.github.io/violin/demo.html): playable asciinema v2 walkthrough against a local loopback fixture, with [provenance manifest](https://strategic-automation.github.io/violin/demo-manifest.json) and [sample closeout report](https://strategic-automation.github.io/violin/demo-report.md)
 - [Support](https://strategic-automation.github.io/violin/support.html): licensing and support surfaces
 
 ## Source
 
 - [Repository](https://github.com/Strategic-Automation/violin): source, issues and release history
-- [Releases](https://github.com/Strategic-Automation/violin/releases): version notes, including the current 4.0.x line
+- [Releases](https://github.com/Strategic-Automation/violin/releases): version notes, including the durable 4.x release line
 - [Changelog](https://github.com/Strategic-Automation/violin/blob/master/CHANGELOG.md): full change history
 - [Discussions](https://github.com/Strategic-Automation/violin/discussions): announcements and design threads
 

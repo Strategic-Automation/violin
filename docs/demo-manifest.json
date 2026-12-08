@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "violin_version": "4.2.0",
+  "git_commit": "333efdf859da72c591af3d15cc751f00f4b2c8ad",
+  "git_tree_note": "dirty working tree at generation time",
+  "python_contract": ">=3.11,<3.12",
+  "python_runtime": "3.11.15",
+  "hermes_contract": "hermes-agent >=0.21.5",
+  "fixture": {
+    "id": "violin-demo-fixture/1.0.0",
+    "revision": "2026-12-08-r1",
+    "transport": "http://127.0.0.1:18080 (ephemeral loopback 127.0.0.1:0 during run)",
+    "external_network_required": false
+  },
+  "generated_at_utc": "2026-12-08T20:03:40.616608+00:00",
+  "reproduction_command": "uv run python scripts/run_demo.py",
+  "commands": [
+    {
+      "step": "Initialize and validate scope",
+      "command": "uv run python scripts/violin_guard.py validate-scope --scope $ENG_DIR/scope/scope.yaml",
+      "purpose": "Confirm approved loopback target, assessment_depth=standard, and exclusions."
+    },
+    {
+      "step": "Bind skill receipt and activate PTT task",
+      "command": "violin_record_ptt(id='PT-035', status='[~]', skill='misconfig', hypothesis_id='H-001')",
+      "purpose": "Two-step skill_prepared -> ok transition binding skill digest to the active task."
+    },
+    {
+      "step": "Run guarded probe and review batch",
+      "command": "violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i -o evidence/vuln-research/debug-config-probe.txt http://127.0.0.1:18080/api/v1/debug/config', evidence_outputs=['evidence/vuln-research/debug-config-probe.txt'])",
+      "purpose": "Execute probe against fixture, update hypothesis H-001, and settle batch via violin_review_batch."
+    },
+    {
+      "step": "Verify fail-closed guard refusal",
+      "command": "violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i http://127.0.0.1:18080/admin/internal')",
+      "purpose": "Confirm the guard refuses excluded path /admin/internal before process creation."
+    },
+    {
+      "step": "Verify HMAC-SHA256 execution receipt",
+      "command": "verify_runtime_receipt(receipt, eng_dir)",
+      "purpose": "Authenticate receipt_hmac_sha256 signature and evidence_sha256 file digests."
+    },
+    {
+      "step": "Close coverage and methodology dispositions",
+      "command": "violin_record_dispositions(document='coverage'|'methodology', entries=[...])",
+      "purpose": "Record coverage matrix and all 10 standard-depth WSTG methodology gates before closing VULN_RESEARCH."
+    },
+    {
+      "step": "Submit receipt-backed finding",
+      "command": "violin_submit_finding(title='Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)', severity='Medium', receipt_paths=[...], evidence_paths=['evidence/vuln-research/debug-config-probe.txt'])",
+      "purpose": "Bind FIND-001 to the authenticated execution receipt and decisive HTTP response bytes."
+    },
+    {
+      "step": "Generate closeout report",
+      "command": "uv run python scripts/violin_guard.py generate-closeout --eng-dir $ENG_DIR --target http://127.0.0.1:18080 --force",
+      "purpose": "Render findings.yaml and reporting/report.md from typed findings and coverage provenance."
+    },
+    {
+      "step": "Checkpoint and verify resumable status",
+      "command": "uv run python scripts/violin_guard.py status --eng-dir $ENG_DIR",
+      "purpose": "Record continuity checkpoint v2 and confirm zero blockers on resume."
+    }
+  ],
+  "environment_assumptions": [
+    "Python >=3.11,<3.12 with Violin dependencies installed (`uv sync`)",
+    "`curl` executable available on PATH for HTTP evidence capture",
+    "Local loopback `127.0.0.1` TCP binding permitted (ephemeral port `0`)",
+    "Ephemeral per-run HMAC-SHA256 receipt key supplied via `VIOLIN_RECEIPT_KEY`",
+    "No external network access or model API key required"
+  ],
+  "checksums_sha256": {
+    "assets/demo.cast": "320f7f46eaa5560692be6a09bb2988b8d9f082072aa6c7c10f30abaff84aba1f",
+    "demo-report.md": "a3a085567692ac033d055b26ae9b9fa4489692f912ac146ee2f4adc4e5138159"
+  },
+  "disclaimer": "Deterministic single-fixture guard and evidence pipeline demonstration. This artifact is NOT a statistical benchmark score; see docs/BENCHMARKS.md for multi-run benchmark evaluation."
+}

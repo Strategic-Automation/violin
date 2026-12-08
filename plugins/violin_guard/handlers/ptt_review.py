@@ -6,7 +6,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import ptt, state
+from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
+from ..core.engagement.depth_profiles import load_assessment_depth
+from ..core.engagement.disposition_policy import evaluate_negative_confidence
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence.history import history_contains
 from ..core.skills.skill_receipts import get_binding
@@ -155,6 +157,71 @@ def _execute_batch_review(
 ) -> str:
     """Validate and execute the core batch review transition."""
     context = _validate_review_batch(args, pending)
+    result_disposition = args.get("result_disposition")
+    negative_confidence = args.get("negative_confidence")
+    conf_errors: tuple[str, ...] = ()
+    if result_disposition is not None or negative_confidence is not None:
+        depth = load_assessment_depth(engagement)
+        conf_errors = evaluate_negative_confidence(
+            context["task_id"],
+            result_disposition=result_disposition,
+            negative_confidence=negative_confidence,
+            require_corroboration=(depth == "deep"),
+        )
+    recovery_action = ""
+    if conf_errors:
+        recovery_action = (
+            "Keep task '[~]' or mark '[!]' and resolve negative-confidence failures before "
+            "closing: " + "; ".join(conf_errors)
+        )
+        if context["status"] == "[x]":
+            return _json(
+                "blocked",
+                released=False,
+                error="negative-confidence gate blocked closing task: " + "; ".join(conf_errors),
+                recovery_action=recovery_action,
+                next_action=recovery_action,
+            )
+    if context["status"] == "[x]":
+        hypothesis_id = str(args.get("hypothesis_id") or "").strip()
+        bound_hyp = (
+            hypotheses.find_by_id(engagement / "hypotheses.md", hypothesis_id)
+            if hypothesis_id
+            else None
+        )
+        bound_fields = bound_hyp.to_dict() if bound_hyp is not None else {}
+        combined_fields = {
+            **bound_fields,
+            **{
+                key: args.get(key)
+                for key in ("note", "outcome", "technique", "evidence_paths")
+                if args.get(key)
+            },
+        }
+        is_negative_close = (
+            (
+                result_disposition is not None
+                and str(result_disposition).strip().lower() == "negative"
+            )
+            or (bound_hyp is not None and bound_hyp.canonical_status() == "Rejected")
+            or str(args.get("outcome") or "").strip().lower()
+            in {"rejected", "negative", "not_vulnerable"}
+        )
+        if is_negative_close:
+            xss_errors = hypotheses.stored_xss_rejection_errors(combined_fields)
+            if xss_errors:
+                xss_recovery = (
+                    "Keep task '[~]' and perform a rendered-sink confirmation check (load the "
+                    "rendered HTML/view/DOM as a viewing principal) before closing stored-XSS "
+                    "testing."
+                )
+                return _json(
+                    "blocked",
+                    released=False,
+                    error="; ".join(xss_errors),
+                    recovery_action=xss_recovery,
+                    next_action=xss_recovery,
+                )
     _validate_phase_exit(engagement, context["task_id"], context["status"])
     if not context["already_recorded"]:
         review_note = f"{context['note']} {context['marker']}"
@@ -171,17 +238,63 @@ def _execute_batch_review(
         evidence_paths=evidence_paths,
         next_action=str(args.get("next_action") or "review evidence"),
         next_technique=str(args.get("next_technique") or ""),
+        result_disposition=(
+            str(result_disposition).strip().lower() if result_disposition is not None else None
+        ),
     )
     state.clear_pending_sync(engagement)
-    return _json(
-        "ok",
-        batch_id=context["batch_id"],
-        task_id=context["task_id"],
-        task_status=context["status"],
-        released=True,
-        binding_task_id=None,
-        semantic_progress=semantic,
-    )
+    payload: dict[str, Any] = {
+        "batch_id": context["batch_id"],
+        "task_id": context["task_id"],
+        "task_status": context["status"],
+        "released": True,
+        "binding_task_id": None,
+        "semantic_progress": semantic,
+    }
+    if conf_errors:
+        payload["recovery_action"] = recovery_action
+        payload["confidence_warnings"] = list(conf_errors)
+    if context["status"] in {"[x]", "[-]"}:
+        completion = handoffs.complete_task_handoff_locked(
+            engagement, context["task_id"], task_status=context["status"]
+        )
+        if completion is not None:
+            payload["handoff"] = completion
+
+    newly_reactivated: list[dict[str, Any]] = []
+    newly_blocked: list[dict[str, Any]] = []
+    if evidence_paths:
+        reviewed_task = next(
+            (item for item in ptt.parse_ptt(context["ptt_path"]) if item.id == context["task_id"]),
+            None,
+        )
+        task_phase = (
+            ptt.normalize_phase(reviewed_task.phase).value
+            if reviewed_task is not None and reviewed_task.phase
+            else ""
+        )
+        outcome_norm = str(args.get("outcome") or "").strip().lower()
+        caps_to_eval: list[str] = ["required_artifact_available"]
+        if task_phase == "EXPLOITATION" and outcome_norm == "validated":
+            caps_to_eval.insert(0, "initial_access")
+        elif task_phase == "PRIVESC" and outcome_norm == "validated":
+            caps_to_eval.insert(0, "privilege_level")
+        for cap in caps_to_eval:
+            ev_res = deferred.evaluate_reactivations_locked(
+                engagement,
+                capability=cap,
+                evidence=evidence_paths,
+            )
+            newly_reactivated.extend(ev_res["reactivated"])
+            newly_blocked.extend(ev_res["blocked"])
+    deferred_summary = deferred.deferred_status_summary(engagement)
+    if newly_reactivated or newly_blocked or deferred_summary["reactivated_count"] > 0:
+        payload["deferred_reactivations"] = {
+            "newly_reactivated": newly_reactivated,
+            "newly_blocked": newly_blocked,
+            "summary": deferred_summary,
+        }
+    return _json("ok", **payload)
 
 
 @_serialize_errors

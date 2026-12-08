@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from difflib import get_close_matches
+from typing import Any
 
 from ...core.engagement.phases import Phase, normalize_phase
 from .skill_catalog import _normalize, skill_spec, validate_catalog
@@ -76,6 +77,14 @@ _VULNERABILITY_ROUTES = {
     "business-logic": "business-logic",
     "business-logic-flaw": "business-logic",
     "logic-flaw": "business-logic",
+    "reward-abuse": "business-logic",
+    "referral-abuse": "business-logic",
+    "account-credit-abuse": "business-logic",
+    "loyalty-abuse": "business-logic",
+    "gift-card-abuse": "business-logic",
+    "points-abuse": "business-logic",
+    "coupon-abuse": "business-logic",
+    "credit-abuse": "business-logic",
     "llm-prompt-injection": "llm-security",
     "prompt-injection": "llm-security",
     "json-rpc": "llm-security",
@@ -135,6 +144,20 @@ _SOURCE_ROUTES = {
     "semgrep": "semgrep",
     "codeql": "codeql",
     "sarif": "sarif-parsing",
+    "reward": "business-logic",
+    "rewards": "business-logic",
+    "referral": "business-logic",
+    "referrals": "business-logic",
+    "account-credit": "business-logic",
+    "loyalty": "business-logic",
+    "gift-card": "business-logic",
+    "gift-cards": "business-logic",
+    "points": "business-logic",
+    "coupon": "business-logic",
+    "coupons": "business-logic",
+    "voucher": "business-logic",
+    "vouchers": "business-logic",
+    "wallet": "business-logic",
 }
 _PHASE_DEFAULTS = {
     Phase.SCOPING: "pentest",
@@ -155,7 +178,7 @@ def _candidate_source_guidance() -> str:
     return ", ".join(f"{source} -> {skill}" for source, skill in sorted(_SOURCE_ROUTES.items()))
 
 
-def _route_basis(decision: RouteDecision) -> str:
+def route_basis(decision: RouteDecision) -> str:
     """Explain the highest-priority input that selected one mandatory skill."""
 
     if decision.vulnerability_class in _VULNERABILITY_ROUTES:
@@ -166,6 +189,9 @@ def _route_basis(decision: RouteDecision) -> str:
     if decision.candidate_source in _SOURCE_ROUTES:
         return f"candidate_source {decision.candidate_source!r}"
     return f"phase {decision.phase!r} default"
+
+
+_route_basis = route_basis
 
 
 _VULNERABILITY_SUGGESTION_CUTOFF = 0.8
@@ -372,3 +398,218 @@ def validate_skill_selection(
         decision.allowed if not reasons else (),
         tuple(reasons),
     )
+
+
+_TECHNIQUE_KEYWORD_ROUTES: dict[str, str] = {
+    "evil-winrm": "network-services",
+    "winrm": "network-services",
+    "nxc": "network-services",
+    "netexec": "network-services",
+    "impacket": "network-services",
+    "crackmapexec": "network-services",
+    "kerberoast": "network-services",
+    "asreproast": "network-services",
+    "bloodhound": "network-services",
+    "sharphound": "network-services",
+    "enum4linux": "network-services",
+    "smbclient": "network-services",
+    "responder": "network-services",
+    "chisel": "network-services",
+    "ligolo": "network-services",
+    "sqlmap": "web-app",
+    "dalfox": "web-app",
+    "xsstrike": "web-app",
+    "nikto": "web-app",
+    "wpscan": "web-app",
+    "wfuzz": "web-app",
+    "openapi": "api-testing",
+    "swagger": "api-testing",
+    "soap": "api-testing",
+    "rest": "api-testing",
+    "arjun": "api-testing",
+    "race-condition": "business-logic",
+    "race": "business-logic",
+    "coupon": "business-logic",
+    "quota": "business-logic",
+    "referral": "business-logic",
+    "referral-credit": "business-logic",
+    "reward": "business-logic",
+    "rewards": "business-logic",
+    "reward-credit": "business-logic",
+    "account-credit": "business-logic",
+    "store-credit": "business-logic",
+    "credit-balance": "business-logic",
+    "loyalty": "business-logic",
+    "gift-card": "business-logic",
+    "giftcard": "business-logic",
+    "points": "business-logic",
+    "voucher": "business-logic",
+    "wallet": "business-logic",
+    "promo-code": "business-logic",
+    "promocode": "business-logic",
+    "cashback": "business-logic",
+    "rebate": "business-logic",
+    "checkout": "business-logic",
+    "pricing": "business-logic",
+    "llm": "llm-security",
+    "prompt": "llm-security",
+    "rag": "llm-security",
+    "kubernetes": "misconfig",
+    "k8s": "misconfig",
+    "kubectl": "misconfig",
+    "iam": "misconfig",
+    "s3": "misconfig",
+    "docker": "misconfig",
+    "cache-poisoning": "misconfig",
+    "hydra": "identity-auth",
+    "medusa": "identity-auth",
+    "patator": "identity-auth",
+    "password-spray": "identity-auth",
+    "brute-force": "identity-auth",
+    "session": "identity-auth",
+    "cookie": "identity-auth",
+}
+
+_COMBINED_ADVISORY_ROUTES: tuple[tuple[str, str], ...] = tuple(
+    sorted(
+        {
+            **_TECHNIQUE_KEYWORD_ROUTES,
+            **_SOURCE_ROUTES,
+            **_VULNERABILITY_ROUTES,
+        }.items(),
+        key=lambda item: (-len(item[0]), item[0]),
+    )
+)
+
+_NON_INTERACTIVE_TOOL_ADVISORIES: dict[str, str] = {
+    "evil-winrm": (
+        "Interactive tool 'evil-winrm' requires an interactive TTY and is unsuitable for "
+        "non-interactive violin_exec; use 'nxc winrm' / 'netexec winrm' (e.g. -x '<cmd>') "
+        "or non-interactive Impacket scripts instead."
+    ),
+}
+
+
+def _infer_skill_from_text(value: str) -> tuple[str | None, str]:
+    """Infer a specialist skill from a normalized technique or free-text source hint."""
+    normalized = _normalize(value)
+    if not normalized:
+        return None, ""
+    bounded = f"-{normalized}-"
+    for key, skill in _COMBINED_ADVISORY_ROUTES:
+        if normalized == key or f"-{key}-" in bounded:
+            return skill, key
+    return None, ""
+
+
+def _interactive_channel_advisory(technique: str, execution_channel: str) -> str:
+    """Return non-interactive tool guidance when an interactive-only tool is requested."""
+    if execution_channel != "non-interactive":
+        return ""
+    normalized = _normalize(technique)
+    if not normalized:
+        return ""
+    bounded = f"-{normalized}-"
+    for tool_name, guidance in _NON_INTERACTIVE_TOOL_ADVISORIES.items():
+        if normalized == tool_name or f"-{tool_name}-" in bounded:
+            return guidance
+    return ""
+
+
+def compute_routing_advisory(
+    *,
+    phase: str,
+    active_skill: str,
+    vuln_class: str = "",
+    candidate_source: str = "",
+    technique: str = "",
+    execution_channel: str = "non-interactive",
+) -> dict[str, Any] | None:
+    """Compute a deterministic specialist-skill or channel pivot advisory.
+
+    Returns ``None`` when the active binding matches the resolved route and no
+    channel mismatch exists. Returns ``rebind_required=True`` when policy
+    forbids the active binding for ``(phase, vuln_class, candidate_source)``,
+    and ``rebind_required=False`` for advisory capability or channel pivots.
+    """
+    current_binding = _normalize(active_skill)
+    if not current_binding:
+        return None
+
+    routable_vuln, routable_source = routable_context(vuln_class, candidate_source)
+    decision = resolve_skill_route(
+        phase,
+        routable_vuln or None,
+        routable_source or None,
+    )
+    if decision.selected is None:
+        return None
+
+    selection_check = validate_skill_selection(
+        current_binding,
+        phase,
+        routable_vuln or None,
+        routable_source or None,
+    )
+    raw_channel = _normalize(execution_channel) or "non-interactive"
+    channel_note = _interactive_channel_advisory(technique, raw_channel)
+
+    if selection_check.mismatch_reasons:
+        recommended_skill = decision.selected
+        basis = route_basis(decision)
+        advisory = (
+            f"Current skill binding {current_binding!r} is not permitted for {basis}; "
+            f"rebind to {recommended_skill!r} via violin_record_ptt(skill={recommended_skill!r}) "
+            "using the receipt-backed skill_view flow."
+        )
+        if channel_note:
+            advisory = f"{advisory} {channel_note}"
+        return {
+            "current_binding": current_binding,
+            "recommended_skill": recommended_skill,
+            "routing_basis": basis,
+            "rebind_required": True,
+            "advisory": advisory,
+        }
+
+    pivot_skill: str | None = None
+    pivot_basis = ""
+    if decision.selected == "pentest":
+        tech_skill, tech_key = _infer_skill_from_text(technique)
+        if tech_skill and tech_skill != current_binding:
+            pivot_skill = tech_skill
+            pivot_basis = f"technique {technique.strip()!r} (matched {tech_key!r})"
+        elif not routable_source and candidate_source.strip():
+            source_skill, source_key = _infer_skill_from_text(candidate_source)
+            if source_skill and source_skill != current_binding:
+                pivot_skill = source_skill
+                pivot_basis = (
+                    f"candidate_source {candidate_source.strip()!r} (matched {source_key!r})"
+                )
+
+    if pivot_skill is not None:
+        advisory = (
+            f"Capability pivot detected from {pivot_basis}: consider switching from "
+            f"{current_binding!r} to specialist skill {pivot_skill!r} (set hypothesis "
+            "vuln_class/candidate_source if applicable, then rebind via violin_record_ptt)."
+        )
+        if channel_note:
+            advisory = f"{advisory} {channel_note}"
+        return {
+            "current_binding": current_binding,
+            "recommended_skill": pivot_skill,
+            "routing_basis": pivot_basis,
+            "rebind_required": False,
+            "advisory": advisory,
+        }
+
+    if channel_note:
+        return {
+            "current_binding": current_binding,
+            "recommended_skill": current_binding,
+            "routing_basis": f"execution_channel {raw_channel!r} with interactive tool 'evil-winrm'",
+            "rebind_required": False,
+            "advisory": channel_note,
+        }
+
+    return None

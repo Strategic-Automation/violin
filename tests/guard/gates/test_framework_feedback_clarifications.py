@@ -8,7 +8,7 @@ def test_exec_schema_posix_shell_guidance():
     assert "POSIX shell" in desc
     assert "/bin/sh" in desc
     assert "source: not found" in desc
-    assert ". file.env" in desc
+    assert ". vars.sh" in desc
 
 
 def test_exec_burst_schema_sync_credit_guidance():

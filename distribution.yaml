@@ -1,5 +1,5 @@
 name: violin
-version: 4.1.0
+version: 4.2.0
 description: A supervised agentic Hermes penetration testing profile for authorized
   Kali/Parrot-based security assessment, reconnaissance, exploit validation, and reporting
   workflows.
@@ -17,7 +17,6 @@ distribution_owned:
 - CONTRIBUTING.md
 - SECURITY.md
 - config.yaml
-- pyproject.toml
 - skills/
 - scripts/
 - plugins/

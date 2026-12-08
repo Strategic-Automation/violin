@@ -2,11 +2,36 @@
 
 from __future__ import annotations
 
-from typing import Any, TypeVar
-
-from pydantic import BaseModel
-
 from ..core.engagement import state
+from .schema_base import to_tool_schema as to_tool_schema
+from .schema_base import validate_args as validate_args
+from .schema_board_logs import (
+    DecoyTrailEntryModel as DecoyTrailEntryModel,
+)
+from .schema_board_logs import (
+    ObservationLogEntryModel as ObservationLogEntryModel,
+)
+from .schema_board_logs import (
+    RecordBoardLogArgsModel,
+)
+from .schema_board_logs import (
+    ResearchLogEntryModel as ResearchLogEntryModel,
+)
+from .schema_continuity import (
+    RECORD_CHECKPOINT_SCHEMA as RECORD_CHECKPOINT_SCHEMA,
+)
+from .schema_continuity import (
+    RecordCheckpointArgsModel as RecordCheckpointArgsModel,
+)
+from .schema_deferred import (
+    MANAGE_DEFERRED_SCHEMA as MANAGE_DEFERRED_SCHEMA,
+)
+from .schema_deferred import (
+    ActivateWhenInputModel as ActivateWhenInputModel,
+)
+from .schema_deferred import (
+    ManageDeferredArgsModel as ManageDeferredArgsModel,
+)
 from .schema_execution import (
     ExecArgsModel,
     ExecBurstArgsModel,
@@ -26,46 +51,29 @@ from .schema_findings import (
 from .schema_findings import (
     SubmitFindingArgsModel,
 )
+from .schema_records import (
+    DispositionEntryInputModel as DispositionEntryInputModel,
+)
+from .schema_records import (
+    NegativeConfidenceModel as NegativeConfidenceModel,
+)
+from .schema_records import (
+    RecordDispositionsArgsModel,
+)
+from .schema_tasks import (
+    HypothesisBatchItemModel as HypothesisBatchItemModel,
+)
 from .schema_tasks import (
     RecordHypothesisArgsModel,
     RecordPttArgsModel,
     ReviewBatchArgsModel,
 )
 
-T = TypeVar("T", bound=BaseModel)
-
-
-def validate_args(model_cls: type[T], raw_args: dict[str, Any] | None, *, strict: bool = True) -> T:
-    """Validate raw payload dictionary using Pydantic model."""
-    return model_cls.model_validate(raw_args or {}, strict=strict)
-
-
-def to_tool_schema(
-    model_cls: type[BaseModel],
-    description: str | None = None,
-    name: str | None = None,
-) -> dict[str, Any]:
-    """Dynamically export tool schema directly from Pydantic model_json_schema()."""
-    schema = model_cls.model_json_schema()
-    model_description = schema.pop("description", "")
-    doc = description or model_description or (model_cls.__doc__ or "")
-    schema.pop("title", None)
-
-    if "properties" in schema:
-        for prop in schema["properties"].values():
-            if isinstance(prop, dict):
-                prop.pop("title", None)
-
-    res: dict[str, Any] = {"description": doc, "parameters": schema}
-    if name:
-        res["name"] = name
-    return res
-
-
 # Dynamic Tool Schemas (Derived directly from Pydantic models via native model_json_schema)
 
 RECORD_PTT_SCHEMA = to_tool_schema(RecordPttArgsModel)
 RECORD_HYPOTHESIS_SCHEMA = to_tool_schema(RecordHypothesisArgsModel)
+RECORD_BOARD_LOG_SCHEMA = to_tool_schema(RecordBoardLogArgsModel, name="violin_record_board_log")
 SUBMIT_FINDING_SCHEMA = to_tool_schema(SubmitFindingArgsModel)
 EXEC_SCHEMA = to_tool_schema(ExecArgsModel)
 REVIEW_BATCH_SCHEMA = to_tool_schema(ReviewBatchArgsModel)
@@ -85,3 +93,6 @@ EXEC_STATUS_SCHEMA = to_tool_schema(ExecStatusArgsModel)
 EXEC_CANCEL_SCHEMA = to_tool_schema(ExecCancelArgsModel)
 TARGET_SCHEMA = to_tool_schema(TargetArgsModel, name="violin_target")
 STATUS_SCHEMA = to_tool_schema(StatusArgsModel, name="violin_status")
+RECORD_DISPOSITIONS_SCHEMA = to_tool_schema(
+    RecordDispositionsArgsModel, name="violin_record_dispositions"
+)

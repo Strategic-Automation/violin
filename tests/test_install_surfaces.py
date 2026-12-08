@@ -67,3 +67,32 @@ def test_readme_notes_restarting_a_running_gateway() -> None:
     assert "gateway" in readme.lower() and re.search(
         r"hermes gateway restart|restart the service", readme, re.IGNORECASE
     ), "README must document restarting an already-running multiplexed gateway"
+
+
+def test_distributed_profile_omits_pytest_hints_and_ships_runtime_contract_in_soul() -> None:
+    import yaml
+
+    distribution = yaml.safe_load((ROOT / "distribution.yaml").read_text(encoding="utf-8"))
+    owned = set(distribution.get("distribution_owned") or [])
+    assert "pyproject.toml" not in owned
+    assert "pytest.ini" not in owned
+    assert "SOUL.md" in owned
+
+    pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "[tool.pytest.ini_options]" not in pyproject_text
+    assert (ROOT / "pytest.ini").is_file()
+
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "python_dependencies" in dockerfile
+    assert "sed -i" not in dockerfile
+
+    soul = (ROOT / "SOUL.md").read_text(encoding="utf-8")
+    for token in (
+        "violin_exec",
+        "violin_record_ptt",
+        "violin_review_batch",
+        "violin_submit_finding",
+        "execute_code",
+        "state/checkpoint.json",
+    ):
+        assert token in soul, f"SOUL.md must carry runtime contract token {token!r}"

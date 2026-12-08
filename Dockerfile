@@ -66,16 +66,14 @@ ENV PATH="/root/.local/bin:/root/.cargo/bin:/opt/hermes/bin:${PATH}"
 ENV HOME="/root"
 ARG HERMES_TAG=v2026.9.24
 ARG HERMES_COMMIT=f97608f178d1ffeca59860195ab7da295f7c8e5f
+COPY plugins/violin_guard/plugin.yaml /tmp/violin_guard_plugin.yaml
 RUN git clone --depth 1 --branch "$HERMES_TAG" https://github.com/NousResearch/hermes-agent.git /opt/hermes-agent \
     && test "$(git -C /opt/hermes-agent rev-parse HEAD)" = "$HERMES_COMMIT" \
     && uv venv /opt/hermes --python 3.13 \
-    && uv pip install --python /opt/hermes/bin/python \
-        --editable /opt/hermes-agent \
-        duckduckgo-search \
-        filelock \
-        bashlex \
-        netaddr \
-        yarl
+    && uv pip install --python /opt/hermes/bin/python --editable /opt/hermes-agent \
+    && /opt/hermes/bin/python -c "import yaml; data = yaml.safe_load(open('/tmp/violin_guard_plugin.yaml', encoding='utf-8')); print('\n'.join(data['python_dependencies']))" > /tmp/violin_guard_reqs.txt \
+    && uv pip install --python /opt/hermes/bin/python -r /tmp/violin_guard_reqs.txt "duckduckgo-search>=6.0.0" \
+    && rm -f /tmp/violin_guard_plugin.yaml /tmp/violin_guard_reqs.txt
 
 
 
@@ -97,14 +95,11 @@ COPY benchmark/run.py benchmark/engagement.py /violin/benchmark/
 COPY benchmark/photoview/__init__.py benchmark/photoview/run.py benchmark/photoview/usage.py /violin/benchmark/photoview/
 COPY benchmark/targets/duck-store/scope.yaml benchmark/targets/duck-store/engage.md /violin/benchmark/targets/duck-store/
 
-# The image has no tests/ tree (whitelist above), so pytest must not be
-# advertised as the workspace verify command. Hermes' project detection
-# reads [tool.pytest.ini_options] from pyproject.toml and injects
-# "Verify: pytest" into the agent's system prompt — a suite that cannot
-# exist here, which agents chased at closeout instead of finalizing
-# findings. Strip the (dev-only) pytest block from the baked copy.
-RUN sed -i '/^\[tool\.pytest\.ini_options\]/,$d' /violin/pyproject.toml \
-    && ! grep -q 'tool\.pytest' /violin/pyproject.toml
+# The image has no tests/ tree (whitelist above), and pytest options live in
+# repo-root pytest.ini (never copied here), so Hermes will not inject
+# "Verify: pytest" into assessment sessions. Fail the build if tool.pytest ever
+# re-enters the distributed pyproject.toml.
+RUN ! grep -q 'tool\.pytest' /violin/pyproject.toml
 
 # Install the violin profile into Hermes per official distribution.yaml spec
 # The plugin dependency admission cycle (disable then enable) drops

@@ -1,11 +1,11 @@
 agent:
   max_turns: 700
   service_tier: normal
-  verbose: false
   reasoning_effort: medium
   tool_use_enforcement: true
   disabled_toolsets:
     - kanban
+    - browser
 goals:
   max_turns: 40
 
@@ -29,7 +29,7 @@ compression:
   protect_first_n: 8
 
 prompt_caching:
-  cache_ttl: 5m
+  cache_ttl: "auto"
 
 # Auxiliary tasks (vision, compression, web_extract, etc.) inherit the user's
 # global Hermes provider configuration. No profile-local auxiliary overrides.
@@ -48,6 +48,8 @@ display:
   background_process_notifications: all
 
 privacy:
+  # Gateway-only (WhatsApp/Signal/Telegram/BlueBubbles and pii_safe gateway
+  # platforms); CLI redaction uses security.redact_secrets and Violin Guard.
   redact_pii: true
 
 memory:
@@ -57,13 +59,14 @@ memory:
   user_profile_enabled: false
   memory_char_limit: 2200
   user_char_limit: 1375
-  nudge_interval: 15
-  flush_min_turns: 8
+  nudge_interval: 0
 
 skills:
   write_approval: true
   guard_agent_created: true
-  creation_nudge_interval: 20
+  creation_nudge_interval: 0
+  # Hermes v0.21.5/v2026.9.24 has no bundled-skill allowlist, so unwanted
+  # bundled skills are excluded via disabled below.
   disabled:
     - airtable
     - architecture-diagram
@@ -131,6 +134,10 @@ skills:
 
 approvals:
   mode: manual
+  timeout: 300
+  single_query_mode: deny
+  unattended_mode: deny
+  cron_mode: deny
   deny:
     - "*rm -rf /*"
     - "*mkfs*"
@@ -150,9 +157,6 @@ approvals:
 security:
   redact_secrets: true
 
-browser:
-  allow_unsafe_evaluate: true
-
 web_search:
   provider: duckduckgo
 
@@ -162,12 +166,7 @@ updates:
   backup_keep: 5
   non_interactive_local_changes: stash
 
-_config_version: 34
-
-session_reset:
-  mode: both
-  idle_minutes: 1440
-  at_hour: 4
+_config_version: 46
 
 group_sessions_per_user: true
 
@@ -175,7 +174,6 @@ platform_toolsets:
   cli:
     - terminal
     - web
-    - browser
     - file
     - code_execution
     - skills
