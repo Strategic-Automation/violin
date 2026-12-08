@@ -123,6 +123,20 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                             "  - minimal cell: 'post /api/v1/auth/login': {status: tested,",
                             "    evidence_or_reason: 'evidence/...login.txt HTTP status line'}",
                         ]
+                        # Enumerate every key the engagement still owes. A bounded
+                        # sample plus "First missing" made the agent guess the rest
+                        # one failed close at a time; the keys are cheap (a name,
+                        # not a cell) and the guard's contract is to list the
+                        # outstanding work together so it can be resolved in one
+                        # pass. Cap it so a pathological matrix cannot bloat the
+                        # message without bound.
+                        if absent_obligations:
+                            listed = [str(obligation) for obligation in absent_obligations[:12]]
+                            keys = ", ".join(listed)
+                            overflow = len(absent_obligations) - len(listed)
+                            if overflow:
+                                keys += f", +{overflow} more"
+                            hints.append(f"  - all {len(absent_obligations)} missing keys: {keys}")
                         shown = unresolved_coverage[:3]
                         remainder = len(unresolved_coverage) - len(shown)
                         message = "undispositioned coverage: " + "; ".join(shown)

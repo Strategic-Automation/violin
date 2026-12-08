@@ -314,6 +314,14 @@ class ReviewBatchArgsModel(BaseModel):
     next_action: str = ""
     next_technique: str = ""
     eng_dir: str
+    phase: str = Field(
+        "",
+        description=(
+            "Accepted for argument parity with `violin_exec`/`violin_record_ptt`, which require "
+            "it. The reviewed batch's phase always comes from the active PTT task, so this value "
+            "is never used to re-bind the phase."
+        ),
+    )
     id: str = Field(..., description="Active PTT task id")
     status: str = Field(
         "[~]",

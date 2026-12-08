@@ -60,6 +60,27 @@ def test_review_batch_keeps_the_active_task_by_default():
     assert model.status == "[~]"
 
 
+def test_review_batch_accepts_phase_for_exec_argument_parity():
+    """`phase` is mandatory on violin_exec/violin_record_ptt.
+
+    Rejecting it here as an unknown field cost a wasted call per run, because the
+    phase is genuinely not an input to this tool. It is accepted and inert — the
+    reviewed batch's phase always comes from the active PTT task — while every
+    other unknown field is still refused.
+    """
+    model = schemas.validate_args(
+        schemas.ReviewBatchArgsModel,
+        {"eng_dir": "/tmp/eng", "id": "PT-001", "note": "reviewed", "phase": "VULN_RESEARCH"},
+    )
+    assert model.phase == "VULN_RESEARCH"
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        schemas.validate_args(
+            schemas.ReviewBatchArgsModel,
+            {"eng_dir": "/tmp/eng", "id": "PT-001", "note": "reviewed", "unexpected": True},
+        )
+
+
 def test_record_hypothesis_allows_research_attempted():
     model = schemas.validate_args(
         schemas.RecordHypothesisArgsModel,

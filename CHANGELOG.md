@@ -19,6 +19,7 @@
 - Report unproduced declared `evidence_outputs` files per batch in execution diagnostics (`#268`).
 - Consolidate runtime profile instructions into `SOUL.md`, split dev pytest configuration into `pytest.ini`, and enforce `plugin.yaml` dependency floors (including `duckduckgo-search>=6.0.0`) in `Dockerfile` (`#372`, `#379`).
 - Fix `warn` helper definition in `scripts/smoke-test.sh`, issue-hygiene regex escaping and conventional prefix detection in CI, and inventory counts, sitemap, and security scope documentation parity (`#369`, `#370`, `#371`).
+- Name every missing coverage key in the `VULN_RESEARCH` close error instead of a three-entry sample, so the required `state/coverage-matrix.yaml` keys can be satisfied in one pass rather than by guessing one failed close at a time (`#383`), and accept the `phase` argument on `violin_review_batch` for parity with the execution tools instead of failing it as `extra_forbidden` (`#384`).
 
 ### Changed
 
