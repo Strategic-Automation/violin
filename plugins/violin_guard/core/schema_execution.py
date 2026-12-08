@@ -157,7 +157,7 @@ class TargetArgsModel(BaseModel):
 
 
 class StatusArgsModel(BaseModel):
-    """Read-only status for the required engagement directory (pass ``eng_dir``), current task and phase, command requirements, pending commands, blockers, exact next actions, skill-load and heartbeat state, and phase-aware sync credit."""
+    """Read-only status for the required engagement directory (pass ``eng_dir``), current task and phase, command requirements, pending commands, blockers, exact next actions, skill-load and heartbeat state, phase-aware sync credit, and runtime/preflight diagnostics."""
 
     model_config = ConfigDict(extra="forbid")
 
