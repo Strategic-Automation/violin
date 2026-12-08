@@ -28,7 +28,7 @@ repo: https://github.com/Strategic-Automation/violin
 subdir: plugins/violin_guard
 sha: <40-char-release-commit-sha>
 maintainer: Strategic-Automation
-version: "4.1.0"
+version: "4.2.0"
 requires_hermes: ">=0.21.5"
 tier: community
 category: tools

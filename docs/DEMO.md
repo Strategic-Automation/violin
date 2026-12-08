@@ -23,7 +23,7 @@ the HMAC-SHA256 execution receipt, and emits:
 - [`docs/demo-manifest.json`](demo-manifest.json) — provenance manifest with SHA-256 checksums
 - [`docs/DEMO.md`](DEMO.md) — this reproduction guide
 
-Current Violin contract version: `4.1.0`.
+Current Violin contract version: `4.2.0`.
 
 ## Walkthrough Steps
 

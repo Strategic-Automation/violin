@@ -44,7 +44,7 @@ An unauthenticated GET request to `/api/v1/debug/config` on the pinned fixture (
 
 **Authenticating receipts (signed execution receipts):**
 
-- `evidence/executions/2026-12-08T200204-def90d0c-debug-config-probe.json`
+- `evidence/executions/2026-12-08T200337-dccd755a-debug-config-probe.json`
 
 **Declared evidence (decisive response bytes):**
 
@@ -99,5 +99,5 @@ For `FIND-001` (`GET /api/v1/debug/config`):
 ## Fixture & Verification Provenance
 
 - **Pinned Fixture:** `violin-demo-fixture/1.0.0` (revision `2026-12-08-r1`)
-- **Verified Execution Receipt:** `evidence/executions/2026-12-08T200204-def90d0c-debug-config-probe.json` (`receipt_validation=verified`)
+- **Verified Execution Receipt:** `evidence/executions/2026-12-08T200337-dccd755a-debug-config-probe.json` (`receipt_validation=verified`)
 - **Continuity Checkpoint:** Revision `1` (`state/checkpoint.json`)

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "violin_version": "4.1.0",
-  "git_commit": "b2870cbd14a2da285f1cc2acfd994e7953e497b4",
+  "violin_version": "4.2.0",
+  "git_commit": "333efdf859da72c591af3d15cc751f00f4b2c8ad",
   "git_tree_note": "dirty working tree at generation time",
   "python_contract": ">=3.11,<3.12",
   "python_runtime": "3.11.15",
@@ -12,7 +12,7 @@
     "transport": "http://127.0.0.1:18080 (ephemeral loopback 127.0.0.1:0 during run)",
     "external_network_required": false
   },
-  "generated_at_utc": "2026-12-08T20:02:07.228486+00:00",
+  "generated_at_utc": "2026-12-08T20:03:40.616608+00:00",
   "reproduction_command": "uv run python scripts/run_demo.py",
   "commands": [
     {
@@ -69,8 +69,8 @@
     "No external network access or model API key required"
   ],
   "checksums_sha256": {
-    "assets/demo.cast": "762cecdea2980036405005888b878b6475231a7076359c8f39317781a5aa1e5b",
-    "demo-report.md": "04b1887af912821017c1846e810bf4f5dd65e6954b5d49a86de82f19807cd53e"
+    "assets/demo.cast": "320f7f46eaa5560692be6a09bb2988b8d9f082072aa6c7c10f30abaff84aba1f",
+    "demo-report.md": "a3a085567692ac033d055b26ae9b9fa4489692f912ac146ee2f4adc4e5138159"
   },
   "disclaimer": "Deterministic single-fixture guard and evidence pipeline demonstration. This artifact is NOT a statistical benchmark score; see docs/BENCHMARKS.md for multi-run benchmark evaluation."
 }
