@@ -1,7 +1,6 @@
 agent:
   max_turns: 700
   service_tier: normal
-  verbose: false
   reasoning_effort: medium
   tool_use_enforcement: true
   disabled_toolsets:
@@ -61,7 +60,6 @@ memory:
   memory_char_limit: 2200
   user_char_limit: 1375
   nudge_interval: 0
-  flush_min_turns: 8
 
 skills:
   write_approval: true
@@ -168,12 +166,7 @@ updates:
   backup_keep: 5
   non_interactive_local_changes: stash
 
-_config_version: 34
-
-session_reset:
-  mode: both
-  idle_minutes: 1440
-  at_hour: 4
+_config_version: 46
 
 group_sessions_per_user: true
 
