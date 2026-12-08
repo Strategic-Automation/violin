@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.engagement import ptt, state
+from ..core.engagement.disposition_policy import evaluate_negative_confidence
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence.history import history_contains
 from ..core.skills.skill_receipts import get_binding
@@ -155,6 +156,29 @@ def _execute_batch_review(
 ) -> str:
     """Validate and execute the core batch review transition."""
     context = _validate_review_batch(args, pending)
+    result_disposition = args.get("result_disposition")
+    negative_confidence = args.get("negative_confidence")
+    conf_errors: tuple[str, ...] = ()
+    if result_disposition is not None or negative_confidence is not None:
+        conf_errors = evaluate_negative_confidence(
+            context["task_id"],
+            result_disposition=result_disposition,
+            negative_confidence=negative_confidence,
+        )
+    recovery_action = ""
+    if conf_errors:
+        recovery_action = (
+            "Keep task '[~]' or mark '[!]' and resolve negative-confidence failures before "
+            "closing: " + "; ".join(conf_errors)
+        )
+        if context["status"] == "[x]":
+            return _json(
+                "blocked",
+                released=False,
+                error="negative-confidence gate blocked closing task: " + "; ".join(conf_errors),
+                recovery_action=recovery_action,
+                next_action=recovery_action,
+            )
     _validate_phase_exit(engagement, context["task_id"], context["status"])
     if not context["already_recorded"]:
         review_note = f"{context['note']} {context['marker']}"
@@ -171,8 +195,15 @@ def _execute_batch_review(
         evidence_paths=evidence_paths,
         next_action=str(args.get("next_action") or "review evidence"),
         next_technique=str(args.get("next_technique") or ""),
+        result_disposition=(
+            str(result_disposition).strip().lower() if result_disposition is not None else None
+        ),
     )
     state.clear_pending_sync(engagement)
+    extra_payload: dict[str, Any] = {}
+    if conf_errors:
+        extra_payload["recovery_action"] = recovery_action
+        extra_payload["confidence_warnings"] = list(conf_errors)
     return _json(
         "ok",
         batch_id=context["batch_id"],
@@ -181,6 +212,7 @@ def _execute_batch_review(
         released=True,
         binding_task_id=None,
         semantic_progress=semantic,
+        **extra_payload,
     )
 
 

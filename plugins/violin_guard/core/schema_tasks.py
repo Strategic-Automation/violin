@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -12,6 +12,7 @@ from ..core.skills.skill_policy import (
     _normalize,
     _vulnerability_class_suggestion,
 )
+from .schema_records import NegativeConfidenceModel
 
 
 class RecordPttArgsModel(BaseModel):
@@ -37,6 +38,21 @@ class RecordPttArgsModel(BaseModel):
     technique: str = Field(..., description="Concrete technique required on every PTT update")
     hypothesis_id: str = Field(
         "", description="Required for every VULN_RESEARCH PTT start, update, or close"
+    )
+    result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
+        default=None,
+        description=(
+            "Optional outcome classification ('positive', 'negative', 'inconclusive', or 'failed') "
+            "for the reviewed batch. 'inconclusive' and 'failed' block '[x]' closeout; 'negative' "
+            "requires passing negative_confidence gates before closing with '[x]'."
+        ),
+    )
+    negative_confidence: NegativeConfidenceModel | None = Field(
+        default=None,
+        description=(
+            "Optional negative-result confidence checklist evaluated before closing a PTT task "
+            "with '[x]'."
+        ),
     )
     title: str = Field("", description="Required when explicitly creating a new PTT task")
     phase: str = Field("", description="Phase for an explicitly created PTT task")
@@ -288,4 +304,19 @@ class ReviewBatchArgsModel(BaseModel):
     )
     hypothesis_id: str = Field(
         "", description="Required for every VULN_RESEARCH PTT start, update, or close"
+    )
+    result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
+        default=None,
+        description=(
+            "Optional outcome classification ('positive', 'negative', 'inconclusive', or 'failed') "
+            "for the reviewed batch. 'inconclusive' and 'failed' block '[x]' closeout; 'negative' "
+            "requires passing negative_confidence gates before closing with '[x]'."
+        ),
+    )
+    negative_confidence: NegativeConfidenceModel | None = Field(
+        default=None,
+        description=(
+            "Optional negative-result confidence checklist evaluated before closing a PTT task "
+            "with '[x]'."
+        ),
     )

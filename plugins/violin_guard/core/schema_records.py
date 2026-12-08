@@ -7,6 +7,65 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class NegativeConfidenceModel(BaseModel):
+    """Confidence checklist required before treating a negative/zero-finding result as complete."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_reached: bool = Field(
+        ...,
+        description=(
+            "True only if the target endpoint/service was actually reached "
+            "(no DNS, routing, TLS, or auth failure)."
+        ),
+    )
+    checks_loaded: bool = Field(
+        ...,
+        description=(
+            "True only if the scanner or probe loaded its intended rules, templates, "
+            "wordlists, or checks."
+        ),
+    )
+    meaningful_observations: bool = Field(
+        ...,
+        description=(
+            "True only if saved output contains concrete probe observations rather than "
+            "empty or unprobed bytes."
+        ),
+    )
+    corroboration: Literal[
+        "second-technique",
+        "manual-probe",
+        "protocol-validation",
+        "not-required",
+    ] = Field(
+        "not-required",
+        description=(
+            "Independent corroboration method for negative or zero-finding results. "
+            "Broad automated zero-finding scans cannot use 'not-required'."
+        ),
+    )
+    broad_automated_scan: bool = Field(
+        False,
+        description=(
+            "True when the negative result comes from a broad automated scanner sweep "
+            "(requires independent corroboration)."
+        ),
+    )
+    warnings_present: bool = Field(
+        False,
+        description="True if scanner warnings or non-fatal errors appeared in output.",
+    )
+    parser_ok: bool = Field(
+        True,
+        description="False if scanner output was malformed, truncated, or failed to parse.",
+    )
+    timed_out_or_cancelled: bool = Field(
+        False,
+        description="True if the probe or scan timed out or was cancelled before finishing.",
+    )
+
+
 class DispositionEntryInputModel(BaseModel):
     """Single coverage obligation or methodology gate disposition entry."""
 
@@ -33,6 +92,22 @@ class DispositionEntryInputModel(BaseModel):
             "Required for non-pending entries: 'tested' must cite evidence/, FIND-NNN, or H-NNN; "
             "'not_applicable' must cite an evidence/ file; 'blocked' must name the guard. "
             "Optional when status='pending'."
+        ),
+    )
+    result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
+        default=None,
+        description=(
+            "Optional outcome classification ('positive', 'negative', 'inconclusive', or 'failed'). "
+            "'inconclusive' and 'failed' cannot close an obligation; 'negative' triggers "
+            "confidence-gate validation."
+        ),
+    )
+    negative_confidence: NegativeConfidenceModel | None = Field(
+        default=None,
+        description=(
+            "Optional confidence checklist validating a negative/zero-finding result "
+            "(reachability, loaded checks, meaningful observations, parser health, warnings, "
+            "and corroboration)."
         ),
     )
 

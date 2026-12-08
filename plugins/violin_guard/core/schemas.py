@@ -46,6 +46,9 @@ from .schema_records import (
     DispositionEntryInputModel as DispositionEntryInputModel,
 )
 from .schema_records import (
+    NegativeConfidenceModel as NegativeConfidenceModel,
+)
+from .schema_records import (
     RecordDispositionsArgsModel,
 )
 from .schema_tasks import (
