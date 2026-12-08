@@ -239,12 +239,16 @@ class _TargetPolicy:
             result.errors.append(f"excluded target {candidate} must not be touched")
         elif allow_research and _matches_host(candidate, self.research_hosts):
             return
-        elif self.is_secondary_only(candidate):
+        elif _matches_host(candidate, self.callback_hosts | self.research_hosts):
             result.errors.append(
                 f"secondary-only endpoint {candidate} must not be used as a primary target"
             )
         elif self.is_assessment_target(candidate):
             return
+        elif self.is_secondary_only(candidate):
+            result.errors.append(
+                f"secondary-only endpoint {candidate} must not be used as a primary target"
+            )
         elif _is_ip_network(candidate):
             result.errors.append(
                 f"out-of-scope target {candidate} (not present in scope.yaml targets)"

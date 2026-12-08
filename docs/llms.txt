@@ -22,6 +22,7 @@ Key facts:
 - [Tools](https://strategic-automation.github.io/violin/tools.html): registry tools the profile exposes
 - [Engineering notes](https://strategic-automation.github.io/violin/engineering.html): why prompt-level guardrails fail, AST-based command parsing, findings bound to receipts
 - [Reviewer kit](https://strategic-automation.github.io/violin/review.html): setup, proof rules, known limits and a reproducible benchmark path for independent evaluation
+- [Reproducible demo](https://strategic-automation.github.io/violin/demo.html): playable asciinema v2 walkthrough against a local loopback fixture, with [provenance manifest](https://strategic-automation.github.io/violin/demo-manifest.json) and [sample closeout report](https://strategic-automation.github.io/violin/demo-report.md)
 - [Support](https://strategic-automation.github.io/violin/support.html): licensing and support surfaces
 
 ## Source

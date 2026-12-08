@@ -1272,3 +1272,96 @@ details[id] {
     transition: none !important;
   }
 }
+
+/* Pure-JS asciinema v2 player on demo.html */
+.demo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: #f4f6f7;
+}
+.demo-btn {
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 3px;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.demo-btn:hover {
+  border-color: var(--accent);
+}
+.demo-btn.primary-ctrl {
+  background: var(--dark);
+  color: #f4f6f7;
+  border-color: var(--dark);
+}
+.demo-speed {
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 3px;
+  font: 0.8125rem var(--mono);
+}
+.demo-scrub {
+  flex: 1 1 160px;
+  min-width: 120px;
+  accent-color: var(--accent);
+}
+.demo-time {
+  font: 0.8125rem var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.demo-step-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.demo-step-btn {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 3px;
+  font: 0.75rem var(--mono);
+}
+.demo-step-btn.active {
+  border-color: var(--accent);
+  background: #f4f1eb;
+  color: var(--accent);
+  font-weight: 700;
+}
+.demo-terminal-viewport {
+  max-height: 440px;
+  min-height: 260px;
+  margin: 0;
+}
+.ansi-bold {
+  font-weight: 700;
+}
+.ansi-yellow {
+  color: #e7c481;
+}
+.ansi-green {
+  color: #9dd49a;
+}
+.ansi-red {
+  color: #f29b94;
+}
+.ansi-cyan {
+  color: #8ad2e3;
+}
+@media (max-width: 760px) {
+  .demo-controls,
+  .demo-step-bar {
+    padding: 12px 14px;
+  }
+}
