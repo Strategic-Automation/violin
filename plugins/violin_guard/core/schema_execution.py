@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+ALLOWED_READY_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def normalize_ready_host(value: str) -> str:
+    """Validate that a local readiness probe host targets loopback only."""
+    if not isinstance(value, str):
+        raise ValueError("ready_host must be a string")
+    normalized = value.strip().lower()
+    if normalized not in ALLOWED_READY_HOSTS:
+        raise ValueError("ready_host must be a loopback host ('127.0.0.1', '::1', or 'localhost')")
+    return normalized
 
 
 class RebindPendingBatchArgsModel(BaseModel):
@@ -79,6 +91,47 @@ class ExecArgsModel(BaseModel):
         le=200,
         description="Maximum items returned per reduced output when reduce_output is true.",
     )
+    startup_window_seconds: float = Field(
+        0.0,
+        ge=0.0,
+        le=30.0,
+        allow_inf_nan=False,
+        description=(
+            "Optional bounded startup observation window in seconds (0-30) for "
+            "background=true executions to detect early exit or bind failures"
+        ),
+    )
+    ready_port: int | None = Field(
+        default=None,
+        ge=1,
+        le=65535,
+        description=(
+            "Optional local TCP port (1-65535) to probe for readiness on ready_host "
+            "when background=true"
+        ),
+    )
+    ready_host: str = Field(
+        "127.0.0.1",
+        description=(
+            "Loopback host for local TCP readiness probing when ready_port is set "
+            "('127.0.0.1', '::1', or 'localhost' only)"
+        ),
+    )
+    ready_timeout_seconds: float = Field(
+        5.0,
+        ge=0.5,
+        le=30.0,
+        allow_inf_nan=False,
+        description=(
+            "Bounded TCP readiness timeout in seconds (0.5-30) when background=true "
+            "and ready_port is set"
+        ),
+    )
+
+    @field_validator("ready_host", mode="after")
+    @classmethod
+    def _validate_ready_host(cls, value: str) -> str:
+        return normalize_ready_host(value)
 
 
 class ExecBurstArgsModel(BaseModel):
