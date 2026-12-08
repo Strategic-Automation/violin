@@ -57,6 +57,27 @@ class RecordPttArgsModel(BaseModel):
     )
     title: str = Field("", description="Required when explicitly creating a new PTT task")
     phase: str = Field("", description="Phase for an explicitly created PTT task")
+    parent_task_id: str = Field(
+        "",
+        description=(
+            "Optional parent PTT task ID when opening a scenario handoff; pauses the parent "
+            "and opens or queues this child task while preserving one active '[~]' task."
+        ),
+    )
+    handoff_trigger: str = Field(
+        "",
+        description=(
+            "Optional scenario handoff trigger from skills/pentest/references/handoff-graph.yaml "
+            "(required whenever parent_task_id is provided)."
+        ),
+    )
+    handoff_evidence: str = Field(
+        "",
+        description=(
+            "Optional non-empty evidence path or hypothesis ID justifying the scenario handoff "
+            "(required whenever parent_task_id is provided)."
+        ),
+    )
 
     @field_validator("note", mode="after")
     @classmethod

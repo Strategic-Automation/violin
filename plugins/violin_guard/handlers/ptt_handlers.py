@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import hypotheses, ptt, state
+from ..core.engagement import handoffs, hypotheses, ptt, state
 from ..core.engagement.phases import requires_hypothesis
 from ..core.skills.skill_policy import compute_routing_advisory, routable_context
 from ..core.skills.skill_receipts import bind_task
@@ -45,7 +46,10 @@ def _start_ptt_task(
     selected = next((item for item in tasks if item.id == task_id), None)
     if selected is None:
         raise ValueError(f"PTT task {task_id!r} not found")
-    if selected.status not in {"[ ]", "[~]", "[x]", "[-]"}:
+    resolved_dir = ptt_path.parent.parent if eng_dir is None else Path(eng_dir)
+    if selected.status == "[!]" and handoffs.is_paused_handoff_parent(resolved_dir, task_id):
+        pass
+    elif selected.status not in {"[ ]", "[~]", "[x]", "[-]"}:
         raise ValueError(
             f"PTT task {task_id!r} has status {selected.status!r}; "
             "it must be [ ], [~], [x], or [-] before it can be started"
@@ -58,7 +62,6 @@ def _start_ptt_task(
     active = ptt.find_active_task(tasks)
     updates = {task_id: (status, note)}
     if active and active.id != task_id:
-        resolved_dir = ptt_path.parent.parent if eng_dir is None else Path(eng_dir)
         if state.has_pending_sync(resolved_dir):
             raise ValueError("an active PTT task already exists; review its pending batch first")
         _validate_phase_exit(resolved_dir, active.id, "[x]")
@@ -69,38 +72,18 @@ def _start_ptt_task(
     return _json("ok", task_id=task_id, phase=phase.value, task_started=True, **extra)
 
 
-def _validate_record_ptt_inputs(
-    args: dict[str, Any], doc: list[ptt.PttTask], pending: dict[str, Any] | None
-):
-    """Validate preconditions and return normalized phase and hypothesis details."""
-    task = args.get("id")
-    note = (args.get("note") or "").strip()
-    skill = str(args.get("skill") or "").strip()
-    technique = str(args.get("technique") or "").strip()
+def _handoff_fields(args: dict[str, Any]) -> tuple[str, str, str]:
+    return (
+        str(args.get("parent_task_id") or "").strip(),
+        str(args.get("handoff_trigger") or "").strip(),
+        str(args.get("handoff_evidence") or "").strip(),
+    )
 
-    if not task or not note:
-        raise ValueError("task id and non-empty lifecycle note required")
-    if not skill or not technique:
-        raise ValueError("skill and technique are required before a PTT update")
-    if pending:
-        raise ValueError(
-            f"target batch {pending.get('batch_id')} is pending; "
-            "use violin_review_batch instead of violin_record_ptt"
-        )
-    active = ptt.find_active_task(doc)
-    if (args.get("status") or "[~]").strip() == "[~]" and active and active.id != task:
-        _validate_phase_exit(_eng_path(args["eng_dir"]), active.id, "[x]")
-    selected = next((item for item in doc if item.id == task), None)
-    selected_phase = selected.phase if selected else str(args.get("phase") or "")
-    if not selected_phase:
-        raise ValueError(f"phase is required when creating PTT task {task!r}")
-    try:
-        phase = ptt.normalize_phase(selected_phase)
-    except ValueError as exc:
-        raise ValueError(f"PTT task {task!r} must sit below a valid Phase heading") from exc
-    hypothesis_id = str(args.get("hypothesis_id") or "").strip()
+
+def _validate_hypothesis_context(
+    eng_dir: str | Path, phase: ptt.Phase, hypothesis_id: str, requested_status: str
+) -> tuple[str, str]:
     if requires_hypothesis(phase) and not hypothesis_id:
-        requested_status = str(args.get("status") or "[~]").strip()
         transition = {
             "[~]": "start/update",
             "[x]": "close",
@@ -112,18 +95,100 @@ def _validate_record_ptt_inputs(
             f"(attempted transition: {transition} with status {requested_status!r}); "
             "create or select a canonical H-XXX hypothesis first and pass hypothesis_id='H-XXX'"
         )
+    if not hypothesis_id:
+        return "", ""
+    record = hypotheses.find_by_id(_eng_path(str(eng_dir)) / "hypotheses.md", hypothesis_id)
+    if record is None:
+        raise ValueError(
+            f"hypothesis {hypothesis_id!r} does not exist; create it with "
+            "violin_record_hypothesis before binding the PTT task"
+        )
+    return routable_context(record.vuln_class, record.candidate_source)
 
-    vulnerability_class = ""
-    candidate_source = ""
-    if hypothesis_id:
-        record = hypotheses.find_by_id(_eng_path(args["eng_dir"]) / "hypotheses.md", hypothesis_id)
-        if record is None:
+
+def _validate_record_ptt_inputs(
+    args: dict[str, Any], doc: list[ptt.PttTask], pending: dict[str, Any] | None
+):
+    """Validate preconditions and return normalized phase and hypothesis details."""
+    task = args.get("id")
+    note = (args.get("note") or "").strip()
+    skill = str(args.get("skill") or "").strip()
+    technique = str(args.get("technique") or "").strip()
+    requested_status = (args.get("status") or "[~]").strip() or "[~]"
+    parent_task_id, handoff_trigger, handoff_evidence = _handoff_fields(args)
+    is_handoff = bool(parent_task_id or handoff_trigger or handoff_evidence)
+
+    if not task or not note:
+        raise ValueError("task id and non-empty lifecycle note required")
+    if not skill or not technique:
+        raise ValueError("skill and technique are required before a PTT update")
+    if pending:
+        raise ValueError(
+            f"target batch {pending.get('batch_id')} is pending; "
+            "use violin_review_batch instead of violin_record_ptt"
+        )
+
+    hypothesis_id = str(args.get("hypothesis_id") or "").strip()
+    if is_handoff:
+        if not (parent_task_id and handoff_trigger and handoff_evidence):
             raise ValueError(
-                f"hypothesis {hypothesis_id!r} does not exist; create it with "
-                "violin_record_hypothesis before binding the PTT task"
+                "parent_task_id, handoff_trigger, and handoff_evidence must all be provided "
+                "together when opening a scenario handoff"
             )
-        vulnerability_class, candidate_source = routable_context(
-            record.vuln_class, record.candidate_source
+        if requested_status not in {"[~]", "[ ]"}:
+            raise ValueError("opening a scenario handoff requires status='[~]' or status='[ ]'")
+        selected = next((item for item in doc if item.id == task), None)
+        raw_phase = selected.phase if selected else str(args.get("phase") or "")
+        prelim_plan = handoffs.resolve_handoff_route(
+            handoff_trigger,
+            requested_skill=skill,
+            requested_phase=raw_phase,
+        )
+        phase = ptt.normalize_phase(prelim_plan.target_phase)
+        vulnerability_class, candidate_source = _validate_hypothesis_context(
+            args["eng_dir"], phase, hypothesis_id, requested_status
+        )
+        plan = handoffs.validate_handoff_request(
+            args["eng_dir"],
+            parent_task_id=parent_task_id,
+            child_task_id=str(task),
+            trigger=handoff_trigger,
+            evidence_or_hypothesis=handoff_evidence,
+            child_phase=raw_phase,
+            requested_skill=skill,
+            vulnerability_class=vulnerability_class,
+            candidate_source=candidate_source,
+            activate_child=(requested_status == "[~]"),
+        )
+        return (
+            task,
+            note,
+            skill,
+            technique,
+            ptt.normalize_phase(plan.target_phase),
+            hypothesis_id,
+            plan.vulnerability_class,
+            plan.candidate_source,
+        )
+
+    active = ptt.find_active_task(doc)
+    if requested_status == "[~]" and active and active.id != task:
+        _validate_phase_exit(_eng_path(args["eng_dir"]), active.id, "[x]")
+    selected = next((item for item in doc if item.id == task), None)
+    selected_phase = selected.phase if selected else str(args.get("phase") or "")
+    if not selected_phase:
+        raise ValueError(f"phase is required when creating PTT task {task!r}")
+    try:
+        phase = ptt.normalize_phase(selected_phase)
+    except ValueError as exc:
+        raise ValueError(f"PTT task {task!r} must sit below a valid Phase heading") from exc
+
+    vulnerability_class, candidate_source = _validate_hypothesis_context(
+        args["eng_dir"], phase, hypothesis_id, requested_status
+    )
+    if not vulnerability_class and not candidate_source:
+        vulnerability_class, candidate_source = handoffs.handoff_route_context(
+            args["eng_dir"], str(task)
         )
 
     return task, note, skill, technique, phase, hypothesis_id, vulnerability_class, candidate_source
@@ -267,7 +332,35 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
                     rebind_required=advisory_candidate["rebind_required"],
                 )
         note = _with_skill_token(note, skill, digest)
-        return _apply_ptt_task_transition(
+        parent_task_id, handoff_trigger, handoff_evidence = _handoff_fields(args)
+        if parent_task_id:
+            redacted_note = _redact_sensitive_note(note)
+            handoff_result = handoffs.open_child_handoff_locked(
+                eng_dir,
+                parent_task_id=parent_task_id,
+                child_task_id=str(task),
+                trigger=handoff_trigger,
+                evidence_or_hypothesis=handoff_evidence,
+                child_title=str(args.get("title") or ""),
+                child_phase=phase.value,
+                child_note=redacted_note,
+                requested_skill=skill,
+                vulnerability_class=vuln_class,
+                candidate_source=cand_source,
+                activate_child=(status == "[~]"),
+            )
+            return _json(
+                "ok",
+                task_id=str(task),
+                phase=phase.value,
+                task_started=handoff_result["status"] == "active",
+                task_created=True,
+                task_status="[~]" if handoff_result["status"] == "active" else "[ ]",
+                binding=binding,
+                handoff=handoff_result,
+            )
+
+        response = _apply_ptt_task_transition(
             eng_dir,
             doc,
             task,
@@ -278,6 +371,17 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             raw_phase=args.get("phase"),
             routing_advisory=routing_advisory,
         )
+        if status == "[~]":
+            handoffs.activate_queued_handoff_locked(eng_dir, str(task))
+        elif status in {"[x]", "[-]"}:
+            completion = handoffs.complete_task_handoff_locked(
+                eng_dir, str(task), task_status=status
+            )
+            if completion is not None:
+                payload = json.loads(response)
+                payload["handoff"] = completion
+                return json.dumps(payload)
+        return response
 
 
 __all__ = [

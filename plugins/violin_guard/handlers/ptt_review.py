@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import ptt, state
+from ..core.engagement import handoffs, ptt, state
 from ..core.engagement.disposition_policy import evaluate_negative_confidence
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence.history import history_contains
@@ -200,20 +200,24 @@ def _execute_batch_review(
         ),
     )
     state.clear_pending_sync(engagement)
-    extra_payload: dict[str, Any] = {}
+    payload: dict[str, Any] = {
+        "batch_id": context["batch_id"],
+        "task_id": context["task_id"],
+        "task_status": context["status"],
+        "released": True,
+        "binding_task_id": None,
+        "semantic_progress": semantic,
+    }
     if conf_errors:
-        extra_payload["recovery_action"] = recovery_action
-        extra_payload["confidence_warnings"] = list(conf_errors)
-    return _json(
-        "ok",
-        batch_id=context["batch_id"],
-        task_id=context["task_id"],
-        task_status=context["status"],
-        released=True,
-        binding_task_id=None,
-        semantic_progress=semantic,
-        **extra_payload,
-    )
+        payload["recovery_action"] = recovery_action
+        payload["confidence_warnings"] = list(conf_errors)
+    if context["status"] in {"[x]", "[-]"}:
+        completion = handoffs.complete_task_handoff_locked(
+            engagement, context["task_id"], task_status=context["status"]
+        )
+        if completion is not None:
+            payload["handoff"] = completion
+    return _json("ok", **payload)
 
 
 @_serialize_errors
