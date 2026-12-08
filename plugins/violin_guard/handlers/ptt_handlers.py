@@ -7,7 +7,7 @@ from typing import Any
 
 from ..core.engagement import hypotheses, ptt, state
 from ..core.engagement.phases import requires_hypothesis
-from ..core.skills.skill_policy import routable_context
+from ..core.skills.skill_policy import compute_routing_advisory, routable_context
 from ..core.skills.skill_receipts import bind_task
 from ..core.skills.skill_view import HermesSkillViewAdapter
 from .base import (
@@ -36,6 +36,7 @@ def _start_ptt_task(
     status: str,
     note: str,
     eng_dir: str | Path | None = None,
+    routing_advisory: dict[str, Any] | None = None,
 ) -> str:
     """Arm one untouched, phase-bound task before the first target command."""
     if status != "[~]":
@@ -64,7 +65,8 @@ def _start_ptt_task(
         superseded_note = f"{active.note} [superseded-by:{task_id}]".strip()
         updates[active.id] = ("[x]", superseded_note)
     ptt.update_tasks(ptt_path, updates)
-    return _json("ok", task_id=task_id, phase=phase.value, task_started=True)
+    extra = {"routing_advisory": routing_advisory} if routing_advisory is not None else {}
+    return _json("ok", task_id=task_id, phase=phase.value, task_started=True, **extra)
 
 
 def _validate_record_ptt_inputs(
@@ -157,6 +159,7 @@ def _apply_ptt_task_transition(
     binding: dict[str, Any],
     title: str | None = None,
     raw_phase: str | None = None,
+    routing_advisory: dict[str, Any] | None = None,
 ) -> str:
     """Apply PTT state mutations and return final JSON response."""
     note = _redact_sensitive_note(note)
@@ -179,7 +182,8 @@ def _apply_ptt_task_transition(
     # Refreshing the active task
     if existing.status == "[~]" and status == "[~]":
         ptt.update_task(ptt_file, task, "[~]", note)
-        return _json("ok", task_id=task, task_refreshed=True, binding=binding)
+        extra = {"routing_advisory": routing_advisory} if routing_advisory is not None else {}
+        return _json("ok", task_id=task, task_refreshed=True, binding=binding, **extra)
 
     # Closing an active task outside of a batch
     if status in {"[x]", "[-]"}:
@@ -190,7 +194,15 @@ def _apply_ptt_task_transition(
         return _json("ok", task_id=task, task_closed=True)
 
     # Starting a task
-    return _start_ptt_task(ptt_file, doc, task, status, note, eng_dir=eng_dir)
+    return _start_ptt_task(
+        ptt_file,
+        doc,
+        task,
+        status,
+        note,
+        eng_dir=eng_dir,
+        routing_advisory=routing_advisory,
+    )
 
 
 @_serialize_errors
@@ -228,6 +240,32 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             hypothesis_id=hypothesis_id,
             technique=technique,
         )
+        routing_advisory = None
+        if status == "[~]":
+            advisory_source = cand_source
+            if hypothesis_id and not advisory_source:
+                hyp_record = hypotheses.find_by_id(
+                    _eng_path(eng_dir) / "hypotheses.md", hypothesis_id
+                )
+                if hyp_record is not None:
+                    advisory_source = hyp_record.candidate_source
+            advisory_candidate = compute_routing_advisory(
+                phase=phase.value,
+                active_skill=skill,
+                vuln_class=vuln_class,
+                candidate_source=advisory_source,
+                technique=technique,
+            )
+            if advisory_candidate is not None:
+                routing_advisory = state.record_routing_advisory_once(
+                    eng_dir,
+                    task_id=task,
+                    current_binding=advisory_candidate["current_binding"],
+                    recommended_skill=advisory_candidate["recommended_skill"],
+                    routing_basis=advisory_candidate["routing_basis"],
+                    advisory=advisory_candidate["advisory"],
+                    rebind_required=advisory_candidate["rebind_required"],
+                )
         note = _with_skill_token(note, skill, digest)
         return _apply_ptt_task_transition(
             eng_dir,
@@ -238,6 +276,7 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             binding,
             title=args.get("title"),
             raw_phase=args.get("phase"),
+            routing_advisory=routing_advisory,
         )
 
 
