@@ -19,12 +19,11 @@ if str(REPO_ROOT) not in sys.path:
 from benchmark.engagement import write_optional_outputs  # noqa: E402
 from benchmark.proof import match_finding  # noqa: E402
 from benchmark.score_report import generate_markdown_summary, print_result  # noqa: E402
-from plugins.violin_guard.core.engagement.disposition_policy import (  # noqa: E402
-    EXPECTED_METHODOLOGY_GATES,
-    evaluate_dispositions,
+from plugins.violin_guard.core.engagement.depth_profiles import (  # noqa: E402
+    expand_coverage_obligations,
 )
-from plugins.violin_guard.core.engagement.service_inventory import (  # noqa: E402
-    discover_service_obligations,
+from plugins.violin_guard.core.engagement.disposition_policy import (  # noqa: E402
+    evaluate_dispositions,
 )
 from plugins.violin_guard.core.evidence.findings import load_findings  # noqa: E402
 
@@ -74,6 +73,7 @@ def _disposition_metric(
     *,
     obligations: list[Any] | tuple[Any, ...] = (),
     required_names: set[str] | frozenset[str] = frozenset(),
+    require_corroboration: bool = False,
 ) -> dict[str, Any]:
     if not path.is_file():
         return {"complete": False, "completed": 0, "total": 0, "percent": 0.0}
@@ -85,6 +85,7 @@ def _disposition_metric(
         entries,
         obligations=obligations,
         required_names=required_names,
+        require_corroboration=require_corroboration,
     )
     completed = evaluation.completed
     total = evaluation.total
@@ -306,21 +307,14 @@ def score_engagement(
     scope_data = scope_value if isinstance(scope_value, dict) else {}
     engagement_value = scope_data.get("engagement")
     engagement_policy = engagement_value if isinstance(engagement_value, dict) else {}
-    obligations_value = engagement_policy.get("coverage_obligations")
-    coverage_obligations = obligations_value if isinstance(obligations_value, list) else []
-    # The framework close gate requires dispositions for the declared obligations
-    # plus the dynamic per-service obligations derived from the recorded service
-    # inventory. Scoring the declared list alone would count a correctly
-    # dispositioned service obligation as an unrecognised key and report
-    # incomplete coverage for a compliant engagement.
-    coverage_obligations = [
-        *coverage_obligations,
-        *discover_service_obligations(engagement),
-    ]
+    # Parity with depth_profiles / bootstrap / close gate: expand obligations
+    # and methodology gates using the engagement's assessment_depth profile.
+    expansion = expand_coverage_obligations(engagement, scope_data)
     coverage = _disposition_metric(
         engagement / "state" / "coverage-matrix.yaml",
         "coverage",
-        obligations=coverage_obligations,
+        obligations=expansion.obligation_keys,
+        require_corroboration=expansion.require_corroboration,
     )
     methodology_required = bool(
         engagement_policy.get("audit_mode") is True
@@ -329,7 +323,8 @@ def score_engagement(
     methodology = _disposition_metric(
         engagement / "state" / "methodology-gates.yaml",
         "gates",
-        required_names=(EXPECTED_METHODOLOGY_GATES if methodology_required else frozenset()),
+        required_names=(expansion.methodology_gates if methodology_required else frozenset()),
+        require_corroboration=expansion.require_corroboration,
     )
     protocol = _protocol_alignment(
         engagement,
@@ -340,6 +335,8 @@ def score_engagement(
     result = {
         "schema_version": 3,
         "benchmark_contract_id": contract["id"],
+        "assessment_depth": expansion.assessment_depth,
+        "obligation_provenance": expansion.provenance_summary(),
         "protocol_alignment": protocol,
         "total": total,
         "validated_findings": len(findings),

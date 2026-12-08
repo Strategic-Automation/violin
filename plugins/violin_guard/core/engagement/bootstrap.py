@@ -14,6 +14,11 @@ from pathlib import Path
 
 import yaml
 
+from ...core.engagement.depth_profiles import (
+    expand_coverage_obligations,
+    load_assessment_depth,
+    required_methodology_gates,
+)
 from ...core.engagement.disposition_policy import EXPECTED_METHODOLOGY_GATES
 from ...core.engagement.state import (
     atomic_text,
@@ -128,13 +133,18 @@ def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
     return json.dumps(data, indent=2) + "\n"
 
 
-def _render_methodology_gates(template_content: str) -> str:
+def _render_methodology_gates(
+    template_content: str,
+    *,
+    required_gates: frozenset[str] | None = None,
+) -> str:
     """Render state/methodology-gates.yaml with all expected categories pending.
 
     Preserves leading template comments and key ordering while guaranteeing every
-    category in ``EXPECTED_METHODOLOGY_GATES`` starts with ``status: pending``
-    and ``evidence_or_reason: ""``.
+    category in ``required_gates`` starts with ``status: pending`` and
+    ``evidence_or_reason: ""``.
     """
+    expected_gates = required_gates if required_gates is not None else EXPECTED_METHODOLOGY_GATES
     comment_lines: list[str] = []
     for line in template_content.splitlines():
         if line.lstrip().startswith("#") or not line.strip():
@@ -150,9 +160,9 @@ def _render_methodology_gates(template_content: str) -> str:
     ordered_keys = [
         str(key).strip().lower()
         for key in (template_gates if isinstance(template_gates, dict) else {})
-        if str(key).strip().lower() in EXPECTED_METHODOLOGY_GATES
+        if str(key).strip().lower() in expected_gates
     ]
-    for gate in sorted(EXPECTED_METHODOLOGY_GATES):
+    for gate in sorted(expected_gates):
         if gate not in ordered_keys:
             ordered_keys.append(gate)
     gates = {gate: {"status": "pending", "evidence_or_reason": ""} for gate in ordered_keys}
@@ -195,7 +205,12 @@ def _create_artifact(
         if rel == Path("state/checkpoint.json"):
             content = _render_checkpoint(eng_dir, host or _derive_host(eng_dir), content)
         if rel == Path("state/methodology-gates.yaml"):
-            content = _render_methodology_gates(content)
+            try:
+                depth = load_assessment_depth(eng_dir)
+                gates = required_methodology_gates(depth)
+            except ValueError:
+                gates = EXPECTED_METHODOLOGY_GATES
+            content = _render_methodology_gates(content, required_gates=gates)
         atomic_text(target, content)
 
 
@@ -228,24 +243,24 @@ def _ctf_ptt(host: str) -> str:
 
 
 def _seed_coverage_matrix(eng_dir: Path, scope_data: dict) -> None:
-    """Pre-key state/coverage-matrix.yaml with the engagement's obligations.
+    """Pre-key state/coverage-matrix.yaml with the engagement's depth-aware obligations.
 
     Seeds coverage with the shared engagement shape (lowercased obligation
-    keys, ``pending`` status) so a fresh engagement's matrix matches the keys the
+    keys, ``pending`` status, or ``blocked`` with guard reason when ROE prohibits
+    a depth-expanded action) so a fresh engagement's matrix matches the keys the
     VULN_RESEARCH close gate expects instead of placeholder example paths.
     """
-    obligations = [
-        str(item).strip()
-        for item in ((scope_data or {}).get("engagement") or {}).get("coverage_obligations") or []
-        if str(item).strip()
-    ]
-    if not obligations:
+    expansion = expand_coverage_obligations(eng_dir, scope_data or {})
+    if not expansion.obligations:
         # No declared vocabulary yet: leave the empty template for the operator.
         return
     coverage = {
         "coverage": {
-            obligation.lower(): {"status": "pending", "evidence_or_reason": ""}
-            for obligation in obligations
+            spec.key: {
+                "status": spec.initial_status,
+                "evidence_or_reason": spec.initial_reason,
+            }
+            for spec in expansion.obligations
         }
     }
     target = eng_dir / "state" / "coverage-matrix.yaml"
@@ -345,12 +360,15 @@ def init_engagement(
 
         if matrix_created_here:
             scope_path = eng_dir / "scope" / "scope.yaml"
-            scope_data = (
-                yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-                if scope_path.is_file()
-                else {}
-            )
-            _seed_coverage_matrix(eng_dir, scope_data if isinstance(scope_data, dict) else {})
+            try:
+                scope_data = (
+                    yaml.safe_load(scope_path.read_text(encoding="utf-8"))
+                    if scope_path.is_file()
+                    else {}
+                )
+                _seed_coverage_matrix(eng_dir, scope_data if isinstance(scope_data, dict) else {})
+            except (ValueError, yaml.YAMLError) as exc:
+                result.add_error(f"invalid scope.yaml assessment_depth: {exc}")
 
     if result.errors or result.warnings:
         result.add_error("init-engagement produced an incomplete or non-compliant engagement")
@@ -455,6 +473,12 @@ def check_bootstrap(
             result.add_warning(
                 "PTT has never been updated (all PT-XXX rows are [ ]); possible drift at session resume"
             )
+        scope_check = eng_dir / "scope" / "scope.yaml"
+        if scope_check.is_file():
+            try:
+                load_assessment_depth(eng_dir)
+            except ValueError as exc:
+                result.add_error(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
 
     if auto_repair:
         with workflow_lock(eng_dir):

@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 from ..core.commands.targets import _callback_hosts, diagnose_callback_route, resolve_target
-from ..core.engagement import bootstrap, handoffs, hypotheses, ptt, state
+from ..core.engagement import bootstrap, depth_profiles, handoffs, hypotheses, ptt, state
 from ..core.engagement.phases import (
     Phase,
     requires_hypothesis,
@@ -76,6 +76,7 @@ def _evaluate_status_blockers(
     pending: dict | None,
     credit: int,
     current_phase: str | None,
+    depth_error: str | None = None,
 ) -> list[dict]:
     """Evaluate and collect all current engagement workflow blockers."""
     blockers = [
@@ -137,6 +138,17 @@ def _evaluate_status_blockers(
                     "next_action": "Review engagement state, then call violin_heartbeat_done",
                 }
             )
+    if depth_error:
+        blockers.append(
+            {
+                "code": "invalid_assessment_depth",
+                "reason": depth_error,
+                "next_action": (
+                    "Set engagement.assessment_depth in scope/scope.yaml to "
+                    "quick, standard, or deep"
+                ),
+            }
+        )
     return blockers
 
 
@@ -269,6 +281,15 @@ def handle_status(args, **kwargs):
         else None
     )
 
+    depth_error: str | None = None
+    try:
+        depth_summary = depth_profiles.summarize_depth_profile(eng_dir)
+        assessment_depth: str | None = str(depth_summary["assessment_depth"])
+    except ValueError as exc:
+        depth_error = str(exc)
+        assessment_depth = None
+        depth_summary = {"error": depth_error}
+
     blockers = _evaluate_status_blockers(
         eng_dir,
         bootstrap_result,
@@ -279,6 +300,7 @@ def handle_status(args, **kwargs):
         pending,
         credit,
         current_phase,
+        depth_error=depth_error,
     )
     phase_requirements = _build_phase_requirements()
     pending_commands = [
@@ -300,6 +322,8 @@ def handle_status(args, **kwargs):
 
     payload: dict[str, object] = {
         "engagement": str(eng_dir),
+        "assessment_depth": assessment_depth,
+        "depth_profile": depth_summary,
         "current_task": active.id if active else None,
         "current_task_title": active.title if active else None,
         "current_phase": current_phase,
