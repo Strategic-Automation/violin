@@ -143,7 +143,7 @@ class ExecCancelArgsModel(BaseModel):
 
 
 class TargetArgsModel(BaseModel):
-    """Resolve the canonical in-scope target for the engagement from scope.yaml (kills hardcoded-IP fragility: a box reset just edits scope.yaml, not every command in history). Query by --host (in-scope IP/CIDR) or --role (named role from scope.yaml targets.roles, e.g. 'web'). Returns the ip/url/host field. The agent should run THIS to get the target, then interpolate the result into the actual command instead of hardcoding an IP."""
+    """Resolve the canonical in-scope target for the engagement from scope.yaml (kills hardcoded-IP fragility: a box reset just edits scope.yaml, not every command in history). Query by --host (in-scope IP/CIDR) or --role (named role from scope.yaml targets.roles, e.g. 'web'). Returns the ip/url/host field, plus route-aware callback_diagnostics when callback_host is supplied or callback_hosts is configured. The agent should run THIS to get the target, then interpolate the result into the actual command instead of hardcoding an IP."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -154,6 +154,13 @@ class TargetArgsModel(BaseModel):
     host: str = Field("", description="in-scope IP/CIDR to resolve")
     role: str = Field("", description="named role from scope.yaml targets.roles (e.g. web)")
     field: Literal["ip", "url", "host"] = Field("ip", description="what to print (default ip)")
+    callback_host: str = Field(
+        "",
+        description=(
+            "optional proposed callback IP/host to check against local routing and "
+            "assessment_hosts.callback_hosts without sending target traffic"
+        ),
+    )
 
 
 class StatusArgsModel(BaseModel):
