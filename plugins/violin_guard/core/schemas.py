@@ -23,6 +23,15 @@ from .schema_continuity import (
 from .schema_continuity import (
     RecordCheckpointArgsModel as RecordCheckpointArgsModel,
 )
+from .schema_deferred import (
+    MANAGE_DEFERRED_SCHEMA as MANAGE_DEFERRED_SCHEMA,
+)
+from .schema_deferred import (
+    ActivateWhenInputModel as ActivateWhenInputModel,
+)
+from .schema_deferred import (
+    ManageDeferredArgsModel as ManageDeferredArgsModel,
+)
 from .schema_execution import (
     ExecArgsModel,
     ExecBurstArgsModel,

@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-from ..core.engagement import hypotheses, ptt
+from ..core.engagement import deferred, hypotheses, ptt
 from ..core.engagement.depth_profiles import (
     DepthExpansionResult,
     expand_coverage_obligations,
@@ -261,6 +261,17 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     "REPORTING cannot close: no commands were executed in EXPLOITATION or a "
                     f"later phase with a receipt-backed proof. {remedy}"
                 )
+        reactivated_deferred = [
+            str(item["id"])
+            for item in deferred.load_deferred_records(engagement)
+            if item.get("status") == "reactivated"
+        ]
+        if reactivated_deferred:
+            raise ValueError(
+                "REPORTING cannot close: reactivated deferred items remain unresolved: "
+                + ", ".join(reactivated_deferred)
+                + ". Complete their queued PTT tasks and resolve them via violin_manage_deferred."
+            )
 
 
 def _methodology_gate_errors(

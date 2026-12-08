@@ -8,7 +8,15 @@ from pathlib import Path
 import yaml
 
 from ..core.commands.targets import _callback_hosts, diagnose_callback_route, resolve_target
-from ..core.engagement import bootstrap, depth_profiles, handoffs, hypotheses, ptt, state
+from ..core.engagement import (
+    bootstrap,
+    deferred,
+    depth_profiles,
+    handoffs,
+    hypotheses,
+    ptt,
+    state,
+)
 from ..core.engagement.phases import (
     Phase,
     requires_hypothesis,
@@ -360,6 +368,7 @@ def handle_status(args, **kwargs):
         ),
         "callback_route": _load_status_callback_route(eng_dir),
         "handoffs": handoffs.handoff_status_summary(eng_dir),
+        "deferred": deferred.deferred_status_summary(eng_dir),
         "runtime": runtime_backend.runtime_readiness(eng_dir),
     }
     if tool_selection_payload is not None:
