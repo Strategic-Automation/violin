@@ -1,0 +1,36 @@
+"""Shared Pydantic schema helpers for tool definitions."""
+
+from __future__ import annotations
+
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
+
+T = TypeVar("T", bound=BaseModel)
+
+
+def validate_args(model_cls: type[T], raw_args: dict[str, Any] | None, *, strict: bool = True) -> T:
+    """Validate raw payload dictionary using Pydantic model."""
+    return model_cls.model_validate(raw_args or {}, strict=strict)
+
+
+def to_tool_schema(
+    model_cls: type[BaseModel],
+    description: str | None = None,
+    name: str | None = None,
+) -> dict[str, Any]:
+    """Dynamically export tool schema directly from Pydantic model_json_schema()."""
+    schema = model_cls.model_json_schema()
+    model_description = schema.pop("description", "")
+    doc = description or model_description or (model_cls.__doc__ or "")
+    schema.pop("title", None)
+
+    if "properties" in schema:
+        for prop in schema["properties"].values():
+            if isinstance(prop, dict):
+                prop.pop("title", None)
+
+    res: dict[str, Any] = {"description": doc, "parameters": schema}
+    if name:
+        res["name"] = name
+    return res

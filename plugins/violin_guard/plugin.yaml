@@ -36,6 +36,7 @@ provides_tools:
   - violin_exec_burst
   - violin_target
   - violin_status
+  - violin_record_checkpoint
 provides_hooks:
   - pre_tool_call
   - post_tool_call
