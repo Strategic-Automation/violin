@@ -3,9 +3,26 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from .service_inventory import (
+    credential_obligations,
+    discover_business_logic_obligations,
+    discover_service_obligations,
+)
+
+__all__ = [
+    "EXPECTED_METHODOLOGY_GATES",
+    "DispositionEvaluation",
+    "collect_coverage_obligations",
+    "disposition_entry_errors",
+    "evaluate_dispositions",
+    "evaluate_negative_confidence",
+    "evidence_reference_path_errors",
+]
 
 _CANONICAL_EVIDENCE_REFERENCE = re.compile(r"evidence/|FIND-\d+|H-\d+", re.IGNORECASE)
 _DEFERRED_REFERENCE = re.compile(r"\bDEF-(\d{3,})\b", re.IGNORECASE)
@@ -384,3 +401,36 @@ def evaluate_dispositions(
         completed=completed,
         total=total,
     )
+
+
+def collect_coverage_obligations(
+    scope_data: Any, *, engagement: str | Path | None = None
+) -> tuple[str, ...]:
+    """Return all canonical lowercased coverage obligations for an engagement.
+
+    Combines declared ``engagement.coverage_obligations``, scope-supplied
+    ``credential:<username>@<host>`` obligations, and (when ``engagement`` is
+    provided) dynamically discovered ``service:`` and ``business-logic:``
+    obligations from ``state/service-inventory.jsonl``.
+    """
+    declared: list[str] = []
+    if isinstance(scope_data, Mapping):
+        engagement_section = scope_data.get("engagement")
+        raw_declared = (
+            engagement_section.get("coverage_obligations")
+            if isinstance(engagement_section, Mapping)
+            else None
+        )
+        if isinstance(raw_declared, list):
+            declared = [str(item).strip() for item in raw_declared if str(item).strip()]
+
+    items: list[str] = [
+        *declared,
+        *credential_obligations(scope_data if isinstance(scope_data, Mapping) else None),
+    ]
+    if engagement is not None:
+        items.extend(discover_service_obligations(engagement))
+        items.extend(discover_business_logic_obligations(engagement))
+
+    deduped = dict.fromkeys(item.strip().lower() for item in items if str(item).strip())
+    return tuple(deduped)

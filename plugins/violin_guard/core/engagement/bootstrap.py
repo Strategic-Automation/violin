@@ -262,7 +262,7 @@ def _seed_coverage_matrix(eng_dir: Path, scope_data: dict) -> None:
     """
     expansion = expand_coverage_obligations(eng_dir, scope_data or {})
     if not expansion.obligations:
-        # No declared vocabulary yet: leave the empty template for the operator.
+        # No declared vocabulary or supplied credentials yet: leave the empty template.
         return
     coverage = {
         "coverage": {

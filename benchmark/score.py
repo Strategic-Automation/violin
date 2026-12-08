@@ -308,7 +308,8 @@ def score_engagement(
     engagement_value = scope_data.get("engagement")
     engagement_policy = engagement_value if isinstance(engagement_value, dict) else {}
     # Parity with depth_profiles / bootstrap / close gate: expand obligations
-    # and methodology gates using the engagement's assessment_depth profile.
+    # (including scope credentials and discovered service/business-logic
+    # surfaces) and methodology gates using the engagement's assessment_depth.
     expansion = expand_coverage_obligations(engagement, scope_data)
     coverage = _disposition_metric(
         engagement / "state" / "coverage-matrix.yaml",

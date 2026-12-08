@@ -18,6 +18,7 @@ from ..core.engagement.disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
 )
+from ..core.engagement.service_inventory import credential_obligations
 from ..core.evidence import findings, history
 from ..core.evidence.redaction import redact_single_line
 
@@ -65,14 +66,17 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 resolve_assessment_depth(scope_data)
             except ValueError as exc:
                 close_errors.append(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
-        if (
-            isinstance(scope_data, dict)
-            and ((scope_data.get("engagement") or {}).get("audit_mode") is True)
-            and not close_errors
-        ):
+        audit_mode = isinstance(scope_data, dict) and (
+            (scope_data.get("engagement") or {}).get("audit_mode") is True
+        )
+        cred_obligations = credential_obligations(
+            scope_data if isinstance(scope_data, dict) else None
+        )
+        if (audit_mode or cred_obligations) and not close_errors:
             expansion = expand_coverage_obligations(engagement, scope_data)
             gates_required = bool(
-                (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
+                audit_mode
+                and (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
             )
             if gates_required:
                 close_errors.extend(
@@ -165,6 +169,20 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     + ". Execute the test and record Test Command/Test Response/Runtime "
                     "Evidence (or keep the hypothesis active) before closing."
                 )
+
+        unconfirmed_stored_xss: list[str] = []
+        for item in board:
+            if item.canonical_status() != "Rejected":
+                continue
+            if hypotheses.stored_xss_rejection_errors(item.to_dict()):
+                unconfirmed_stored_xss.append(f"H-{item.id}")
+        if unconfirmed_stored_xss:
+            close_errors.append(
+                "stored-XSS rejections without rendered-sink confirmation: "
+                + ", ".join(unconfirmed_stored_xss)
+                + ". Confirm the rendered HTML/DOM sink as a viewing principal and record "
+                "the rendered-sink check before closing."
+            )
 
         if close_errors:
             raise ValueError(

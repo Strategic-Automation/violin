@@ -22,6 +22,7 @@ from ..core.engagement.phases import (
     requires_hypothesis,
     suppresses_heartbeat,
 )
+from ..core.engagement.service_inventory import discover_business_logic_work_items
 from ..core.skills.skill_policy import (
     compute_routing_advisory,
     resolve_skill_route,
@@ -373,5 +374,8 @@ def handle_status(args, **kwargs):
     }
     if tool_selection_payload is not None:
         payload["tool_selection"] = tool_selection_payload
+    work_items = discover_business_logic_work_items(eng_dir)
+    if work_items:
+        payload["business_logic_work_items"] = [item.to_dict() for item in work_items]
 
     return _json("blocked" if blockers else "ok", **payload)

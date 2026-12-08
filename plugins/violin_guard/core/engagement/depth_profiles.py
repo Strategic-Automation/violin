@@ -31,7 +31,9 @@ from .service_inventory import (
     UNKNOWN_IDENTIFICATION,
     VERSION_RESEARCH,
     ServiceInstance,
+    credential_obligations,
     dedupe_instances,
+    discover_business_logic_obligations,
     obligation_key,
     read_service_inventory,
     service_checks,
@@ -520,6 +522,12 @@ def expand_coverage_obligations(
                 key=normalized,
                 provenance="client_scope",
             )
+    for normalized in credential_obligations(resolved_scope):
+        if normalized and normalized not in obligations_by_key:
+            obligations_by_key[normalized] = ObligationSpec(
+                key=normalized,
+                provenance="client_scope",
+            )
 
     # 2. Discovered surface obligations from state/service-inventory.jsonl
     if eng_dir is not None:
@@ -541,6 +549,12 @@ def expand_coverage_obligations(
                     provenance="discovered_surface",
                     initial_status="blocked" if block_reason else "pending",
                     initial_reason=block_reason,
+                )
+        for normalized in discover_business_logic_obligations(eng_dir):
+            if normalized and normalized not in obligations_by_key:
+                obligations_by_key[normalized] = ObligationSpec(
+                    key=normalized,
+                    provenance="discovered_surface",
                 )
 
     # 3. Depth-profile obligations (deep expands beyond explicit + discovered surface)

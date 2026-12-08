@@ -15,8 +15,14 @@ An input reflected in HTML or stored as text is not itself a vulnerability.
 - **Reflected:** use one inert marker in a synthetic request and inspect the
   exact response context and browser interpretation.
 - **Stored:** submit from principal A to a disposable fixture, then load the
-  rendered content as principal B. Revalidate B's session before any sensitive
-  context. Remove the fixture through the approved workflow.
+  rendered content as principal B and perform an explicit **rendered-sink
+  confirmation check** (inspecting the rendered HTML/DOM sink and browser
+  context where the stored value is displayed). Revalidate B's session before
+  any sensitive context. Remove the fixture through the approved workflow.
+  **Never close or reject a stored-XSS candidate from a reflected-only probe or
+  submission-only response** (such as a `POST`/`PUT` `201 Created` JSON echo):
+  only an observed rendered-sink check confirms whether the stored input is
+  safely encoded or executable when rendered.
 - **DOM-based:** use the supported browser or supplied source to trace a
   controllable source to a dangerous sink. If browser execution is unavailable,
   report that as a capability limitation; source analysis alone remains a

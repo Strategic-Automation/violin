@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,8 +29,11 @@ __all__ = [
     "Hypothesis",
     "describe_hypotheses_board",
     "find_by_id",
+    "has_rendered_sink_confirmation",
+    "is_stored_xss_candidate",
     "parse_hypotheses",
     "parse_hypotheses_from_text",
+    "stored_xss_rejection_errors",
     "update_hypotheses_batch",
     "update_hypothesis",
     "validate_hypothesis_record",
@@ -111,6 +114,133 @@ def _apply_field(hypothesis: Hypothesis, line: str) -> None:
         )
 
 
+_XSS_VULN_CLASSES = frozenset({"xss", "cross-site-scripting", "stored-xss"})
+_STORED_XSS_RE = re.compile(
+    r"(?:\b(?:stored|persistent|second[- ]order)\b.{0,40}\b(?:xss|cross[- ]site[- ]scripting)\b"
+    r"|\b(?:xss|cross[- ]site[- ]scripting)\b.{0,40}\b(?:stored|persistent|second[- ]order)\b"
+    r"|\bstored[-_ ]xss\b)",
+    re.IGNORECASE,
+)
+_REFLECTED_ONLY_RE = re.compile(
+    r"(?:\breflected[- ]only\b"
+    r"|\bonly\s+(?:checked|tested|probed|inspected)\s+(?:the\s+)?(?:reflected|post|put|submission)\b"
+    r"|\bwithout\s+(?:checking|verifying|confirming|inspecting)\s+(?:the\s+)?(?:rendered|render|dom|html)\s+(?:sink|view|output|page)\b"
+    r"|\bno\s+(?:rendered|render)[- ](?:sink|view|html|dom)\s+(?:check|confirmation|verification)\b)",
+    re.IGNORECASE,
+)
+_INPUT_SUBMISSION_RE = re.compile(
+    r"(?:\b(?:post|put|patch)\b|\b(?:submit|submitted|stored|saved|created)\b"
+    r"|<script|<svg|<img|\bon(?:error|load)\s*=|\b(?:marker|payload)\b|-d\s|--data\b|--json\b|\b201\b)",
+    re.IGNORECASE,
+)
+_ABSENT_FEATURE_RE = re.compile(
+    r"(?:\b404\b|\bnot\s+found\b|\bnot\s+implemented\b|\bendpoint\s+does\s+not\s+exist\b)",
+    re.IGNORECASE,
+)
+_RENDERED_SINK_CONFIRMATION_RE = re.compile(
+    r"(?:\brendered[- ]sink\b|\brender[- ]sink\b"
+    r"|\bsink[- ](?:check|checked|confirm\w*|verif\w*|inspect\w*)\b"
+    r"|\bconfirm(?:ed|ing)?\s+(?:the\s+)?(?:rendered|render)\s+(?:html|dom|output|view|page|context|sink)\b"
+    r"|\brendered\s+(?:html|dom|output|page|view|template|context|body|sink)\b"
+    r"|\b(?:html|dom)\s+sink\b"
+    r"|\b(?:escaped|encoded|sanitized)\s+(?:in|at)\s+(?:the\s+)?(?:rendered|html|dom|template|view|sink)\b"
+    r"|\b(?:fetched|loaded|visited|requested|inspected|checked)\b.{0,50}\b(?:rendered|render|dom|html\s+(?:page|view|body)|viewing\s+principal|principal\s+b)\b"
+    r"|\b(?:browser|playwright|chromium|puppeteer|selenium)\b.{0,50}\b(?:render\w*|dom|sink|escap\w*|encod\w*|execut\w*|xss)\b)",
+    re.IGNORECASE,
+)
+
+
+def _joined_text(fields: Mapping[str, Any], keys: tuple[str, ...]) -> str:
+    parts: list[str] = []
+    for key in keys:
+        val = fields.get(key)
+        if isinstance(val, (list, tuple)):
+            parts.extend(str(item) for item in val if item)
+        elif val:
+            parts.append(str(val))
+    return " ".join(parts)
+
+
+def is_stored_xss_candidate(fields: Mapping[str, Any]) -> bool:
+    """Return True when hypothesis or review fields describe a stored-XSS candidate."""
+    raw_class = (
+        str(fields.get("vuln_class") or "").strip().lower().replace("_", "-").replace(" ", "-")
+    )
+    if raw_class and raw_class not in _XSS_VULN_CLASSES:
+        return False
+    if raw_class == "stored-xss":
+        return True
+    text = _joined_text(
+        fields,
+        (
+            "title",
+            "vuln_class",
+            "rationale",
+            "data_flow",
+            "cheapest_test",
+            "entry_point",
+            "candidate_source",
+            "test_command",
+            "test_response",
+            "rejection_reason",
+            "note",
+            "outcome",
+            "technique",
+        ),
+    )
+    return bool(_STORED_XSS_RE.search(text))
+
+
+def has_rendered_sink_confirmation(fields: Mapping[str, Any]) -> bool:
+    """Return True when fields document an explicit rendered-sink confirmation check."""
+    text = _joined_text(
+        fields,
+        (
+            "test_command",
+            "test_response",
+            "rejection_reason",
+            "evidence",
+            "runtime_evidence",
+            "note",
+            "outcome",
+            "technique",
+            "evidence_paths",
+        ),
+    )
+    if _REFLECTED_ONLY_RE.search(text):
+        return False
+    return bool(_RENDERED_SINK_CONFIRMATION_RE.search(text))
+
+
+def stored_xss_rejection_errors(fields: Mapping[str, Any]) -> list[str]:
+    """Block rejecting/closing a stored-XSS candidate without rendered-sink confirmation."""
+    if not is_stored_xss_candidate(fields):
+        return []
+    verification_status = str(fields.get("verification_status") or "").strip().lower()
+    test_response = str(fields.get("test_response") or "")
+    probe_text = _joined_text(
+        fields,
+        ("test_command", "test_response", "rejection_reason", "data_flow", "note", "outcome"),
+    )
+    if verification_status == "not_implemented" and (
+        not _INPUT_SUBMISSION_RE.search(probe_text)
+        or (
+            _ABSENT_FEATURE_RE.search(test_response)
+            and "200" not in test_response
+            and "201" not in test_response
+        )
+    ):
+        return []
+    if not has_rendered_sink_confirmation(fields):
+        return [
+            "stored-XSS rejection/closeout requires an explicit rendered-sink confirmation check "
+            "(load the rendered HTML/view/DOM as a viewing principal and confirm encoding or "
+            "non-execution at the rendered sink); a reflected-only or submission-only probe "
+            "cannot close stored-XSS testing"
+        ]
+    return []
+
+
 def _validate_rejection_fields(fields: dict[str, Any]) -> list[str]:
     """Keep uncertain or undocumented failures from becoming permanent rejections."""
 
@@ -127,6 +257,8 @@ def _validate_rejection_fields(fields: dict[str, Any]) -> list[str]:
     for field_name in ("test_command", "test_response", "rejection_reason"):
         if not str(fields.get(field_name) or "").strip():
             errors.append(f"Rejected requires {field_name}")
+    if not errors:
+        errors.extend(stored_xss_rejection_errors(fields))
     return errors
 
 
