@@ -9,26 +9,49 @@ This note documents the `NousResearch/hermes-agent` plugin-catalog readiness for
 - Tools and hooks are declared under `provides_tools` and `provides_hooks` and verified by `scripts/violin_guard.py check-release`.
 - Private core imports (`agent.deadline.resolve_timeout`) have been removed from `plugins/violin_guard/handlers/exec_handlers.py`; foreground deadlines read the public `HERMES_CONCURRENT_TOOL_TIMEOUT_S` environment variable with a `420.0` second default.
 
-## Security-Scan Review Note
+## Security-Scan & Validator Review Notes
 
-`hermes plugins validate plugins/violin_guard --install-deps` may emit one informational caution:
+`hermes plugins validate plugins/violin_guard --install-deps` (and Hermes `HEAD` / `v0.23.6` validation) may emit the following informational cautions:
 
 - `format_filesystem` (`plugins/violin_guard/gates/hypothesis_gate.py`): This is a static regex literal (`\bmkfs\.[a-z]+\b`) in Violin Guard's destructive-command **deny list** (`_DESTRUCTIVE_PATTERNS`), used strictly to block destructive formatting commands before execution — it never invokes `mkfs`.
+- `skill_view.py` (`plugins/violin_guard/core/skills/skill_view.py`): Uses a guarded optional import (`from tools.skills_tool import skill_view` inside `try ... except ImportError`) to invoke Hermes's skill-view helper at runtime, falling back to `_hermes_skill_view = None` outside Hermes. On Hermes `HEAD` (`v0.23.6`), catalog/plugin validation may note `tools.skills_tool` as a private core import because no public plugin-context `skill_view` API is exposed yet.
 
 ## Catalog Entry Template (`plugin-catalog/violin-guard.yaml`)
 
-Once the target release commit SHA on `Strategic-Automation/violin` is finalized, submit a PR to `NousResearch/hermes-agent` adding `plugin-catalog/violin-guard.yaml`:
+Once the target release commit SHA on `Strategic-Automation/violin` is finalized, submit a PR to `NousResearch/hermes-agent` adding `plugin-catalog/violin-guard.yaml` (matching Hermes `plugin_catalog.py` / `validate_plugin_catalog.py`; `license` and `homepage` stay in `plugins/violin_guard/plugin.yaml`):
 
 ```yaml
-id: violin-guard
-name: Violin Guard
+name: violin-guard
+title: Violin Guard
 description: Typed scope guards and an execute-and-record boundary with bounded synchronization windows.
 repo: https://github.com/Strategic-Automation/violin
 subdir: plugins/violin_guard
 sha: <40-char-release-commit-sha>
+maintainer: Strategic-Automation
+version: "4.1.0"
 requires_hermes: ">=0.21.5"
 tier: community
 category: tools
-license: MIT
-homepage: https://github.com/Strategic-Automation/violin
+docs_url: https://github.com/Strategic-Automation/violin
+capabilities:
+  provides_tools:
+    - violin_record_ptt
+    - violin_record_hypothesis
+    - violin_submit_finding
+    - violin_exec
+    - violin_exec_status
+    - violin_exec_cancel
+    - violin_review_batch
+    - violin_rebind_pending_batch
+    - violin_heartbeat_done
+    - violin_exec_burst
+    - violin_target
+    - violin_status
+  provides_hooks:
+    - pre_tool_call
+    - post_tool_call
+    - transform_tool_result
+    - pre_llm_call
+    - on_session_reset
+    - on_session_finalize
 ```
