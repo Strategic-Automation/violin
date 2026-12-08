@@ -9,7 +9,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import hypotheses, state
+from ..core.engagement import handoffs, hypotheses, state
 from ..core.skills.skill_catalog import skill_spec
 from ..core.skills.skill_policy import routable_context, validate_skill_selection
 from ..core.skills.skill_receipts import (
@@ -74,9 +74,11 @@ def _bound_route_context(eng_dir: str | Path, task_id: str) -> tuple[str, str]:
     """
 
     hypothesis_id = str((get_binding(eng_dir, task_id) or {}).get("hypothesis_id") or "").strip()
-    if not hypothesis_id:
-        return "", ""
-    return _hypothesis_route_context(eng_dir, hypothesis_id)
+    if hypothesis_id:
+        vuln_class, cand_source = _hypothesis_route_context(eng_dir, hypothesis_id)
+        if vuln_class or cand_source:
+            return vuln_class, cand_source
+    return handoffs.handoff_route_context(eng_dir, task_id)
 
 
 _REPEAT_CALL_NOTE = (

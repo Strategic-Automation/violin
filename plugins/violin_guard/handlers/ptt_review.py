@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import ptt, state
+from ..core.engagement import handoffs, ptt, state
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence.history import history_contains
 from ..core.skills.skill_receipts import get_binding
@@ -173,15 +173,21 @@ def _execute_batch_review(
         next_technique=str(args.get("next_technique") or ""),
     )
     state.clear_pending_sync(engagement)
-    return _json(
-        "ok",
-        batch_id=context["batch_id"],
-        task_id=context["task_id"],
-        task_status=context["status"],
-        released=True,
-        binding_task_id=None,
-        semantic_progress=semantic,
-    )
+    payload: dict[str, Any] = {
+        "batch_id": context["batch_id"],
+        "task_id": context["task_id"],
+        "task_status": context["status"],
+        "released": True,
+        "binding_task_id": None,
+        "semantic_progress": semantic,
+    }
+    if context["status"] in {"[x]", "[-]"}:
+        completion = handoffs.complete_task_handoff_locked(
+            engagement, context["task_id"], task_status=context["status"]
+        )
+        if completion is not None:
+            payload["handoff"] = completion
+    return _json("ok", **payload)
 
 
 @_serialize_errors
