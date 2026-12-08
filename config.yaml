@@ -49,8 +49,8 @@ display:
   background_process_notifications: all
 
 privacy:
-  # Gateway-only (WhatsApp/Signal/Telegram); CLI redaction uses
-  # security.redact_secrets and Violin Guard.
+  # Gateway-only (WhatsApp/Signal/Telegram/BlueBubbles and pii_safe gateway
+  # platforms); CLI redaction uses security.redact_secrets and Violin Guard.
   redact_pii: true
 
 memory:
