@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .engagement.hypothesis_record import normalize_hypothesis_id
+from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank
 
 BOARD_LOG_PREFIXES: dict[str, str] = {
     "observation": "OBS-",
@@ -96,9 +97,7 @@ class ObservationLogEntryModel(_BoardLogEntryBase):
     @field_validator("source", "detail", mode="after")
     @classmethod
     def _require_non_blank(cls, value: str, info) -> str:
-        if not value.strip():
-            raise ValueError(f"{info.field_name} must not be blank")
-        return value
+        return require_non_blank(value, info.field_name or "field")
 
 
 class ResearchLogEntryModel(_BoardLogEntryBase):
@@ -112,9 +111,7 @@ class ResearchLogEntryModel(_BoardLogEntryBase):
     @field_validator("topic", "source", "summary", mode="after")
     @classmethod
     def _require_non_blank(cls, value: str, info) -> str:
-        if not value.strip():
-            raise ValueError(f"{info.field_name} must not be blank")
-        return value
+        return require_non_blank(value, info.field_name or "field")
 
 
 class DecoyTrailEntryModel(_BoardLogEntryBase):
@@ -128,9 +125,7 @@ class DecoyTrailEntryModel(_BoardLogEntryBase):
     @field_validator("approach", "why_killed", mode="after")
     @classmethod
     def _require_non_blank(cls, value: str, info) -> str:
-        if not value.strip():
-            raise ValueError(f"{info.field_name} must not be blank")
-        return value
+        return require_non_blank(value, info.field_name or "field")
 
 
 BoardLogEntryModel = Annotated[
@@ -153,9 +148,14 @@ class RecordBoardLogArgsModel(BaseModel):
     entries: list[BoardLogEntryModel] = Field(
         ...,
         min_length=1,
-        max_length=25,
+        max_length=MAX_RECORD_BATCH_SIZE,
         description=(
             "One to 25 structured board log entries discriminated by 'entry_kind' "
             "('observation', 'research', or 'decoy')."
         ),
     )
+
+    @field_validator("eng_dir", mode="after")
+    @classmethod
+    def _validate_eng_dir(cls, value: str) -> str:
+        return require_non_blank(value, "eng_dir")

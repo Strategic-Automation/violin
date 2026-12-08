@@ -12,9 +12,10 @@ from typing import Any
 import yaml
 
 from ...core.evidence.redaction import redact_single_line, redact_text
+from ..schema_base import MAX_RECORD_BATCH_SIZE
 from . import ptt
 from .phases import normalize_phase
-from .state import atomic_text, lock_file, resolve_eng_dir, workflow_lock
+from .state import atomic_text, lock_file, require_existing_eng_dir, resolve_eng_dir, workflow_lock
 
 __all__ = [
     "CHECKPOINT_REL",
@@ -255,16 +256,16 @@ def record_checkpoint(
     expected_revision: int | None = None,
 ) -> dict[str, Any]:
     """Persist an authoritative v2 checkpoint and synchronized phase summary."""
-    if not str(eng_dir or "").strip():
-        raise ValueError("eng_dir is required")
     if not str(summary or "").strip():
         raise ValueError("summary must be non-empty")
     if not str(next_action or "").strip():
         raise ValueError("next_action must be non-empty")
+    if len(open_items or []) > MAX_RECORD_BATCH_SIZE:
+        raise ValueError(f"open_items supports at most {MAX_RECORD_BATCH_SIZE} items")
+    if len(completed_highlights or []) > MAX_RECORD_BATCH_SIZE:
+        raise ValueError(f"completed_highlights supports at most {MAX_RECORD_BATCH_SIZE} items")
 
-    resolved_dir = resolve_eng_dir(eng_dir)
-    if not resolved_dir.exists() or not resolved_dir.is_dir():
-        raise ValueError(f"engagement directory not found: {resolved_dir}")
+    resolved_dir = require_existing_eng_dir(eng_dir)
 
     checkpoint_path = resolved_dir / CHECKPOINT_REL
     summary_path = resolved_dir / SUMMARY_REL

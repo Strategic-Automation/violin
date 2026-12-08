@@ -8,6 +8,15 @@ from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
 
+MAX_RECORD_BATCH_SIZE = 25
+
+
+def require_non_blank(value: str, field_name: str) -> str:
+    """Reject empty or whitespace-only values on required schema fields."""
+    if not value.strip():
+        raise ValueError(f"{field_name} must be non-empty")
+    return value
+
 
 def validate_args(model_cls: type[T], raw_args: dict[str, Any] | None, *, strict: bool = True) -> T:
     """Validate raw payload dictionary using Pydantic model."""

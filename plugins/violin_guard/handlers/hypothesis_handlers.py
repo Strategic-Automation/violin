@@ -2,45 +2,27 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
 from ..core.commands.targets import _host_in_scope_data, normalize_target, scope_hosts
 from ..core.engagement import hypotheses, state
+from ..core.schema_base import MAX_RECORD_BATCH_SIZE
 from ..core.schema_tasks import HypothesisBatchItemModel
 from ..gates.scope_gate import load_scope
-from .base import _eng_path, _json, _serialize_errors
+from .base import _json, _serialize_errors
 
 _CANONICAL_SCHEMA = (
     "hypotheses.md needs exactly one '## Active Theories' section; each record is "
     "'### H-<number>: <title>' followed by '- **Field:** value' lines"
 )
-_MAX_BATCH_SIZE = 25
 
 
-def _scope_hosts(eng_dir: str, target: str) -> set[str] | None:
-    """Return canonical scope hosts, requiring a valid scope for targeted records.
-
-    A targeted hypothesis may name a host that is covered only by a CIDR or
-    range; that host is added to the set so the membership check accepts it.
-    """
-    scope_path = _eng_path(eng_dir) / "scope" / "scope.yaml"
-    if not scope_path.exists():
-        if target.strip():
-            raise ValueError("targeted hypotheses require a valid scope/scope.yaml")
-        return None
-    scope = load_scope(scope_path)
-    hosts = scope_hosts(scope)
-    normalized = normalize_target(target) if target.strip() else ""
-    if normalized and _host_in_scope_data(scope, normalized):
-        hosts.add(normalized)
-    return hosts
-
-
-def _make_batch_scope_resolver(eng_dir: str):
-    """Build a per-batch scope resolver caching the parsed scope document."""
-    scope_path = _eng_path(eng_dir) / "scope" / "scope.yaml"
+def _make_scope_resolver(eng_path: Path):
+    """Build a scope resolver caching the parsed scope document."""
+    scope_path = eng_path / "scope" / "scope.yaml"
     cached_scope: dict[str, Any] | None = None
     cached_hosts: set[str] | None = None
     loaded = False
@@ -74,9 +56,11 @@ def _normalize_batch_items(raw_items: Any, single_fields: dict[str, Any]) -> lis
             f"(conflicting top-level fields: {conflicting})"
         )
     if not isinstance(raw_items, list) or not raw_items:
-        raise ValueError("hypotheses must be a non-empty list of 1 to 25 hypothesis objects")
-    if len(raw_items) > _MAX_BATCH_SIZE:
-        raise ValueError(f"hypotheses batch supports at most {_MAX_BATCH_SIZE} items")
+        raise ValueError(
+            f"hypotheses must be a non-empty list of 1 to {MAX_RECORD_BATCH_SIZE} hypothesis objects"
+        )
+    if len(raw_items) > MAX_RECORD_BATCH_SIZE:
+        raise ValueError(f"hypotheses batch supports at most {MAX_RECORD_BATCH_SIZE} items")
 
     normalized: list[dict[str, Any]] = []
     for index, raw_item in enumerate(raw_items):
@@ -109,20 +93,20 @@ def handle_record_hypothesis(args, **kwargs):
     the record/batch item so updates apply idempotently without creating
     duplicate sequential hypotheses.
     """
-    eng_dir = args["eng_dir"]
-    board_path = _eng_path(eng_dir) / "hypotheses.md"
+    eng_path = state.require_existing_eng_dir(args.get("eng_dir", ""))
+    board_path = eng_path / "hypotheses.md"
     single_fields = {k: v for k, v in args.items() if k not in {"eng_dir", "hypotheses"}}
 
     if args.get("hypotheses") is not None:
         batch_items = _normalize_batch_items(args["hypotheses"], single_fields)
-        with state.workflow_lock(eng_dir), state.lock_file(board_path):
+        with state.workflow_lock(eng_path), state.lock_file(board_path):
             batch_results = hypotheses.update_hypotheses_batch(
                 board_path,
                 batch_items,
-                scope_resolver=_make_batch_scope_resolver(eng_dir),
+                scope_resolver=_make_scope_resolver(eng_path),
             )
             if any(_has_research_evidence(item) for item in batch_items):
-                state.record_research_attempt(eng_dir, "hypothesis_research", True)
+                state.record_research_attempt(eng_path, "hypothesis_research", True)
         return _json(
             "ok",
             count=len(batch_results),
@@ -142,15 +126,23 @@ def handle_record_hypothesis(args, **kwargs):
             "provide either single-record hypothesis fields or a non-empty 'hypotheses' batch"
         )
 
-    in_scope = _scope_hosts(eng_dir, str(single_fields.get("target") or ""))
-    with state.workflow_lock(eng_dir), state.lock_file(board_path):
-        requested_id = str(single_fields.get("id") or "").strip()
+    try:
+        validated_single = HypothesisBatchItemModel.model_validate(
+            single_fields, strict=True
+        ).model_dump(exclude_unset=True)
+    except ValidationError as exc:
+        raise ValueError(str(exc)) from exc
+
+    scope_resolver = _make_scope_resolver(eng_path)
+    with state.workflow_lock(eng_path), state.lock_file(board_path):
+        in_scope = scope_resolver(0, "", str(validated_single.get("target") or ""))
+        requested_id = str(validated_single.get("id") or "").strip()
         existing = {hypothesis.id for hypothesis in hypotheses.parse_hypotheses(board_path)}
         hypothesis_record = hypotheses.update_hypothesis(
-            board_path, in_scope_hosts=in_scope, **single_fields
+            board_path, in_scope_hosts=in_scope, **validated_single
         )
-        if _has_research_evidence(single_fields):
-            state.record_research_attempt(eng_dir, "hypothesis_research", True)
+        if _has_research_evidence(validated_single):
+            state.record_research_attempt(eng_path, "hypothesis_research", True)
     operation = "updated" if requested_id and hypothesis_record.id in existing else "created"
     return _json(
         "ok",

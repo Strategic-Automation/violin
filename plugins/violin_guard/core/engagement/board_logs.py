@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.evidence.redaction import redact_single_line
+from ..schema_base import MAX_RECORD_BATCH_SIZE
 from ..schema_board_logs import (
     BOARD_LOG_PREFIXES,
     normalize_board_log_id,
@@ -130,8 +131,10 @@ def _entry_label(index: int, explicit_id: str, raw_id: Any) -> str:
 
 def _prepare_entries(entries: Sequence[dict[str, Any]]) -> list[_PreparedEntry]:
     """Validate and sanitize all entries before touching any board structure."""
-    if not entries:
+    if not isinstance(entries, Sequence) or isinstance(entries, (str, bytes)) or not entries:
         raise ValueError("at least one board log entry is required")
+    if len(entries) > MAX_RECORD_BATCH_SIZE:
+        raise ValueError(f"entries batch supports at most {MAX_RECORD_BATCH_SIZE} items")
 
     prepared: list[_PreparedEntry] = []
     seen_explicit: dict[tuple[str, str], int] = {}

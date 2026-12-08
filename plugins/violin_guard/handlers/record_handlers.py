@@ -9,10 +9,10 @@ from .base import _json, _serialize_errors
 @_serialize_errors
 def handle_record_dispositions(args, **kwargs):
     """Record or update 1-25 coverage matrix or methodology gate dispositions."""
-    document = str(args["document"])
+    document = str(args.get("document") or "")
     updated = dispositions.record_dispositions(
-        args["eng_dir"],
+        args.get("eng_dir", ""),
         document=document,
-        entries=args["entries"],
+        entries=args.get("entries"),
     )
     return _json("ok", document=document, updated=updated)
