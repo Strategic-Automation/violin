@@ -1,5 +1,30 @@
 # Changelog
 
+## 4.2.0
+
+### Added
+
+- Add cohesive engagement record tools and batch workflows: batch hypothesis creation and updates in `violin_record_hypothesis` (`#239`), `violin_record_board_log` for structured `Observations`, `Decoy Trail`, and `Research Log` entries (`#243`), `violin_record_dispositions` for batch coverage and WSTG methodology dispositions (`#241`), `violin_record_checkpoint` for continuity snapshots (`#242`), and standardized engagement-record contract alignment with an overhead benchmark (`#240`).
+- Add structured on-demand tool selection via `tool-registry.yaml`, `violin_guard.py select-tool`, and `violin_status` (`#150`), and deterministic streaming/XML/JSONL scanner output reducers via `violin_guard.py reduce-evidence` (`#154`).
+- Add first-class deferred testing (`violin_manage_deferred`) with explicit reactivation conditions (`#153`), Quick/Standard/Deep assessment-depth coverage profiles (`#149`), explicit scenario handoffs with parent/child PTT return paths (`#152`), negative-result confidence gates for coverage and batch review (`#148`), deduplicated specialist-skill pivot advisories and WinRM channel documentation (`#16`), and scope-supplied credential, reward-routing, and stored-XSS sink obligations (`#368`).
+- Add runtime preflight and callback diagnostics: route-aware callback diagnostics in `violin_target` and `violin_status` (`#10`), bounded read-only environment/tooling preflight diagnostics in `violin_status` (`#15`), and bounded background process startup readiness and bind-failure diagnostics (`#14`).
+- Add a reproducible end-to-end local demo (`scripts/run_demo.py`), browser-playable asciinema cast and web player (`docs/demo.html`, `docs/assets/demo.cast`), sanitized closeout report (`docs/demo-report.md`), and provenance manifest (`docs/demo-manifest.json`, `#155`).
+
+### Security
+
+- Quarantine out-of-scope browser tool results via the `transform_tool_result` hook, align browser scope and vault arguments with current Hermes browser tools, and block unguarded `patch` edits (including Hermes V4A `Move File` and spaceless headers) to `hypotheses.md` and `state/ptt.md` (`#374`, `#375`, `#376`).
+
+### Fixed
+
+- Report unproduced declared `evidence_outputs` files per batch in execution diagnostics (`#268`).
+- Consolidate runtime profile instructions into `SOUL.md`, split dev pytest configuration into `pytest.ini`, and enforce `plugin.yaml` dependency floors (including `duckduckgo-search>=6.0.0`) in `Dockerfile` (`#372`, `#379`).
+- Fix `warn` helper definition in `scripts/smoke-test.sh`, issue-hygiene regex escaping and conventional prefix detection in CI, and inventory counts, sitemap, and security scope documentation parity (`#369`, `#370`, `#371`).
+
+### Changed
+
+- Migrate `plugins/violin_guard/plugin.yaml` to Hermes Manifest v2 (`manifest_version: 2`, `provides_hooks`), remove private core deadline imports in favor of `HERMES_CONCURRENT_TOOL_TIMEOUT_S`, and add `docs/PLUGIN_CATALOG.md` readiness notes and catalog template (`#377`, `#365`).
+- Tighten `config.yaml` defaults for prompt caching, nudges, approval, and privacy platform comments (`#381`).
+
 ## 4.1.0
 
 ### Added

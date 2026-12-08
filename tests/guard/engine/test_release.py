@@ -63,7 +63,7 @@ def test_all_release_version_surfaces_match_exact_semver() -> None:
         str(plugin["version"]),
         changelog.group(1) if changelog else "",
     }
-    assert versions == {"4.1.0"}
+    assert versions == {"4.2.0"}
     assert any(
         str(dependency).lower().startswith("pyyaml")
         for dependency in project["project"]["dependencies"]
