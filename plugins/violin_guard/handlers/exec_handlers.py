@@ -10,6 +10,7 @@ from typing import Any
 
 from ..core.engagement import ptt, state
 from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES
+from ..core.evidence.reducers import infer_command_tool, infer_reducer_spec, reduce_evidence
 from ..engine import execution
 from ..engine.execution_support import _unproduced_evidence_warning, _validate_evidence_outputs
 from .base import (
@@ -149,6 +150,34 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
         extra: dict[str, Any] = {}
         if res.get("evidence_warning"):
             extra["warnings"] = [str(res["evidence_warning"])]
+        if (
+            args.get("reduce_output")
+            and execution_status in REVIEWABLE_RECEIPT_STATUSES
+            and res.get("declared_evidence_outputs")
+        ):
+            engagement = _eng_path(args["eng_dir"])
+            receipt_rel = str((res.get("evidence_paths") or {}).get("manifest") or "")
+            executed_cmd = str(res.get("command") or args["command"])
+            max_items = int(args.get("reducer_max_items", 50))
+            reduced_outputs: list[dict[str, Any]] = []
+            for rel_output in res["declared_evidence_outputs"]:
+                rel_str = str(rel_output)
+                spec = infer_reducer_spec(executed_cmd, [rel_str])
+                if spec is not None:
+                    tool_name, fmt_name = spec
+                else:
+                    tool_name = infer_command_tool(executed_cmd)
+                    fmt_name = Path(rel_str).suffix.lstrip(".").lower()
+                reduced = reduce_evidence(
+                    tool=tool_name,
+                    fmt=fmt_name,
+                    path=engagement / rel_str,
+                    receipt_path=receipt_rel,
+                    max_items=max_items,
+                )
+                reduced["evidence_path"] = rel_str
+                reduced_outputs.append(reduced)
+            extra["reduced_outputs"] = reduced_outputs
         return _json(
             "ok",
             execution_status=execution_status,

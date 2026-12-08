@@ -19,7 +19,7 @@ if __name__ == "__main__":
 with cli_imports():
     from plugins.violin_guard import handlers
     from plugins.violin_guard.core.engagement import bootstrap, state
-    from plugins.violin_guard.core.evidence import findings
+    from plugins.violin_guard.core.evidence import findings, reducers
     from plugins.violin_guard.core.skills import tool_registry
     from plugins.violin_guard.engine import release
     from plugins.violin_guard.gates import command
@@ -200,6 +200,19 @@ def cmd_select_tool(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reduce_evidence(args: argparse.Namespace) -> int:
+    out = reducers.reduce_evidence(
+        tool=args.tool,
+        fmt=args.fmt,
+        path=args.path,
+        receipt_path=args.receipt,
+        max_items=args.max_items,
+        max_bytes=args.max_bytes,
+    )
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 0 if out.get("status") != "reducer_failed" else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="violin_guard.py")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -328,6 +341,34 @@ def main() -> int:
         help="Maximum tools in the returned slice (default: 5, capped at 10)",
     )
     p.set_defaults(func=cmd_select_tool)
+
+    # reduce-evidence
+    p = sub.add_parser(
+        "reduce-evidence",
+        help="Deterministically reduce a saved structured scanner artifact to a bounded navigation summary",
+    )
+    p.add_argument("--tool", required=True, help="Scanner/tool name (e.g. nmap, nuclei, ffuf)")
+    p.add_argument(
+        "--format",
+        dest="fmt",
+        default="",
+        help="Artifact format (e.g. xml, jsonl, json, ejson); defaults to file suffix",
+    )
+    p.add_argument("--path", required=True, help="Path to saved raw evidence file")
+    p.add_argument("--receipt", default="", help="Optional execution receipt path to cite")
+    p.add_argument(
+        "--max-items",
+        type=int,
+        default=50,
+        help="Maximum items included in the summary (default: 50)",
+    )
+    p.add_argument(
+        "--max-bytes",
+        type=int,
+        default=8192,
+        help="Maximum UTF-8 byte budget for the serialized summary (default: 8192)",
+    )
+    p.set_defaults(func=cmd_reduce_evidence)
 
     args = parser.parse_args()
     return args.func(args)
