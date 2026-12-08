@@ -94,6 +94,27 @@ always include a register-with-referral step even when no referral UI is
 visible (inspect the live app JS bundle for a `referral`/`referrer` key and
 submit it).
 
+### Reward, Loyalty, Gift-Card, Points & Account-Credit State Transitions
+
+When reconnaissance surfaces endpoints or UI flows for account credit, wallets,
+rewards, loyalty tiers/points, gift cards, vouchers, or rebates, record them as
+`surface_observation` entries in `$ENG_DIR/state/service-inventory.jsonl` and
+route them to `business-logic`. Verify the full state machine with synthetic
+accounts and before/after authoritative balance reads:
+
+1. **Pre-state & post-state conservation:** Read authoritative credit/points
+   balances before and after every earn, redeem, transfer, or refund transition.
+2. **Idempotency & replay:** Submit the same reward claim, gift-card redemption,
+   or voucher code once sequentially, then replay it (and test bounded
+   concurrency only when permitted by the Rules of Engagement) to confirm credit
+   is granted at most once.
+3. **Invalid transitions & lifecycle reversals:** Test redeeming before
+   settlement, cancelling/refunding an order without clawing back earned points
+   or credit, and applying negative, zero, or fractional redemption amounts.
+4. **Cross-account / self-transfer invariants:** Verify whether self-transfers,
+   circular referrals, or unowned voucher/gift-card claims mutate another
+   principal's balance or exceed intended limits.
+
 ### Clock Manipulation
 
 ```bash

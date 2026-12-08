@@ -7,15 +7,29 @@ from pathlib import Path
 
 import yaml
 
-from ..core.commands.targets import resolve_target
-from ..core.engagement import bootstrap, ptt, state
+from ..core.commands.targets import _callback_hosts, diagnose_callback_route, resolve_target
+from ..core.engagement import (
+    bootstrap,
+    deferred,
+    depth_profiles,
+    handoffs,
+    hypotheses,
+    ptt,
+    state,
+)
 from ..core.engagement.phases import (
     Phase,
     requires_hypothesis,
     suppresses_heartbeat,
 )
-from ..core.skills.skill_policy import resolve_skill_route
+from ..core.engagement.service_inventory import discover_business_logic_work_items
+from ..core.skills.skill_policy import (
+    compute_routing_advisory,
+    resolve_skill_route,
+    route_basis,
+)
 from ..core.skills.skill_receipts import binding_readiness
+from ..core.skills.tool_registry import select_tools
 from ..engine import runtime_backend
 from ..gates import command
 from .base import _bound_route_context, _eng_path, _json, _serialize_errors
@@ -50,6 +64,14 @@ def handle_target(args, **kwargs):
     )
     if value is None:
         return _json("error", error="no targets in scope")
+    callback_host = str(args.get("callback_host") or "").strip()
+    if callback_host or _callback_hosts(scope_data):
+        diagnostics = diagnose_callback_route(
+            scope_data,
+            target_host=value,
+            proposed_callback=callback_host or None,
+        )
+        return _json("ok", value=value, callback_diagnostics=diagnostics)
     return _json("ok", value=value)
 
 
@@ -63,6 +85,7 @@ def _evaluate_status_blockers(
     pending: dict | None,
     credit: int,
     current_phase: str | None,
+    depth_error: str | None = None,
 ) -> list[dict]:
     """Evaluate and collect all current engagement workflow blockers."""
     blockers = [
@@ -124,6 +147,17 @@ def _evaluate_status_blockers(
                     "next_action": "Review engagement state, then call violin_heartbeat_done",
                 }
             )
+    if depth_error:
+        blockers.append(
+            {
+                "code": "invalid_assessment_depth",
+                "reason": depth_error,
+                "next_action": (
+                    "Set engagement.assessment_depth in scope/scope.yaml to "
+                    "quick, standard, or deep"
+                ),
+            }
+        )
     return blockers
 
 
@@ -147,6 +181,11 @@ def _build_status_skill_summary(
     binding_reason: str | None,
     route,
     legacy_marker: str | None,
+    *,
+    current_binding: str | None = None,
+    recommended_skill: str | None = None,
+    routing_basis: str | None = None,
+    routing_advisory: dict | None = None,
 ) -> dict:
     """Format skill binding and route summary dictionary."""
     return {
@@ -154,6 +193,10 @@ def _build_status_skill_summary(
         "binding": binding,
         "binding_ready": binding_reason is None,
         "binding_reason": binding_reason,
+        "current_binding": current_binding,
+        "recommended_skill": recommended_skill if recommended_skill is not None else route.selected,
+        "routing_basis": routing_basis if routing_basis is not None else route_basis(route),
+        "routing_advisory": routing_advisory,
         "route_candidates": list(route.allowed),
         "legacy_marker": legacy_marker,
         "legacy_marker_status": "obsolete" if legacy_marker else "absent",
@@ -162,6 +205,22 @@ def _build_status_skill_summary(
             "result returns to the model"
         ),
     }
+
+
+def _load_status_callback_route(eng_dir: Path) -> dict:
+    """Safely compute read-only callback-route diagnostics for violin_status."""
+    scope_path = eng_dir / "scope" / "scope.yaml"
+    if not scope_path.exists():
+        return diagnose_callback_route({})
+    try:
+        loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 — status remains readable when scope YAML is malformed
+        summary = diagnose_callback_route({})
+        summary["warnings"].append(f"failed to parse scope.yaml for callback diagnostics: {exc}")
+        return summary
+    if not isinstance(loaded, dict):
+        return diagnose_callback_route({})
+    return diagnose_callback_route(loaded)
 
 
 @_serialize_errors
@@ -193,6 +252,53 @@ def handle_status(args, **kwargs):
     )
     route = resolve_skill_route(current_phase or "RECON", vulnerability_class, candidate_source)
 
+    current_binding = str((binding or {}).get("skill") or "").strip() or None
+    bound_technique = str((binding or {}).get("technique") or "").strip()
+    advisory_source = candidate_source
+    if not advisory_source and binding and binding.get("hypothesis_id"):
+        hyp_record = hypotheses.find_by_id(eng_dir / "hypotheses.md", str(binding["hypothesis_id"]))
+        if hyp_record is not None:
+            advisory_source = hyp_record.candidate_source
+    advisory_candidate = (
+        compute_routing_advisory(
+            phase=current_phase or "RECON",
+            active_skill=current_binding,
+            vuln_class=vulnerability_class,
+            candidate_source=advisory_source,
+            technique=bound_technique,
+        )
+        if active and current_binding
+        else None
+    )
+    recommended_skill = (
+        advisory_candidate["recommended_skill"] if advisory_candidate else route.selected
+    )
+    resolved_basis = (
+        advisory_candidate["routing_basis"] if advisory_candidate else route_basis(route)
+    )
+    routing_advisory = (
+        state.record_routing_advisory_once(
+            eng_dir,
+            task_id=active.id,
+            current_binding=current_binding,
+            recommended_skill=advisory_candidate["recommended_skill"],
+            routing_basis=advisory_candidate["routing_basis"],
+            advisory=advisory_candidate["advisory"],
+            rebind_required=advisory_candidate["rebind_required"],
+        )
+        if active and current_binding and advisory_candidate
+        else None
+    )
+
+    depth_error: str | None = None
+    try:
+        depth_summary = depth_profiles.summarize_depth_profile(eng_dir)
+        assessment_depth: str | None = str(depth_summary["assessment_depth"])
+    except ValueError as exc:
+        depth_error = str(exc)
+        assessment_depth = None
+        depth_summary = {"error": depth_error}
+
     blockers = _evaluate_status_blockers(
         eng_dir,
         bootstrap_result,
@@ -203,6 +309,7 @@ def handle_status(args, **kwargs):
         pending,
         credit,
         current_phase,
+        depth_error=depth_error,
     )
     phase_requirements = _build_phase_requirements()
     pending_commands = [
@@ -210,20 +317,32 @@ def handle_status(args, **kwargs):
         for item in (pending or {}).get("commands") or []
     ]
     heartbeat_pending = state.has_heartbeat_pending(eng_dir)
+    tool_goal = str(args.get("tool_goal") or "").strip()
+    tool_category = str(args.get("tool_category") or "").strip()
+    tool_selection_payload = (
+        {
+            "goal": tool_goal,
+            "category": tool_category,
+            "tools": select_tools(goal=tool_goal, category=tool_category, max_results=5),
+        }
+        if (tool_goal or tool_category)
+        else None
+    )
 
-    return _json(
-        "blocked" if blockers else "ok",
-        engagement=str(eng_dir),
-        current_task=active.id if active else None,
-        current_task_title=active.title if active else None,
-        current_phase=current_phase,
-        command_phase_rule=(
+    payload: dict[str, object] = {
+        "engagement": str(eng_dir),
+        "assessment_depth": assessment_depth,
+        "depth_profile": depth_summary,
+        "current_task": active.id if active else None,
+        "current_task_title": active.title if active else None,
+        "current_phase": current_phase,
+        "command_phase_rule": (
             "Every target command must declare the active task phase; POST_EXPLOITATION uses an "
             "EXPLOITATION PTT task"
         ),
-        phase_requirements=phase_requirements,
-        blockers=blockers,
-        pending_batch={
+        "phase_requirements": phase_requirements,
+        "blockers": blockers,
+        "pending_batch": {
             "batch_id": (pending or {}).get("batch_id"),
             "task_id": (pending or {}).get("ptt_task_id"),
             "ptt_reviewed": bool((pending or {}).get("ptt_reviewed")),
@@ -231,14 +350,32 @@ def handle_status(args, **kwargs):
         }
         if pending
         else None,
-        sync_credit_remaining=credit,
-        sync_credit_limit=credit_limit,
-        heartbeat_pending=heartbeat_pending,
-        heartbeat_reason=state.get_heartbeat_reason(eng_dir),
-        command_count=counts["commands"],
-        message_count=counts["messages"],
-        skill=_build_status_skill_summary(
-            session_id, binding, binding_reason, route, legacy_marker
+        "sync_credit_remaining": credit,
+        "sync_credit_limit": credit_limit,
+        "heartbeat_pending": heartbeat_pending,
+        "heartbeat_reason": state.get_heartbeat_reason(eng_dir),
+        "command_count": counts["commands"],
+        "message_count": counts["messages"],
+        "skill": _build_status_skill_summary(
+            session_id,
+            binding,
+            binding_reason,
+            route,
+            legacy_marker,
+            current_binding=current_binding,
+            recommended_skill=recommended_skill,
+            routing_basis=resolved_basis,
+            routing_advisory=routing_advisory,
         ),
-        runtime=runtime_backend.runtime_readiness(eng_dir),
-    )
+        "callback_route": _load_status_callback_route(eng_dir),
+        "handoffs": handoffs.handoff_status_summary(eng_dir),
+        "deferred": deferred.deferred_status_summary(eng_dir),
+        "runtime": runtime_backend.runtime_readiness(eng_dir),
+    }
+    if tool_selection_payload is not None:
+        payload["tool_selection"] = tool_selection_payload
+    work_items = discover_business_logic_work_items(eng_dir)
+    if work_items:
+        payload["business_logic_work_items"] = [item.to_dict() for item in work_items]
+
+    return _json("blocked" if blockers else "ok", **payload)

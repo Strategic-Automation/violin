@@ -17,6 +17,7 @@ from .hooks import (
     _post_tool_call_hook,
     _pre_llm_call_hook,
     _pre_tool_call_hook,
+    _transform_tool_result_hook,
 )
 
 
@@ -45,6 +46,20 @@ TOOL_DEFINITIONS = (
         schemas.RECORD_HYPOTHESIS_SCHEMA,
         handlers.handle_record_hypothesis,
         "🔎",
+    ),
+    ToolDefinition(
+        "violin_record_board_log",
+        schemas.RecordBoardLogArgsModel,
+        schemas.RECORD_BOARD_LOG_SCHEMA,
+        handlers.handle_record_board_log,
+        "🗒️",
+    ),
+    ToolDefinition(
+        "violin_record_dispositions",
+        schemas.RecordDispositionsArgsModel,
+        schemas.RECORD_DISPOSITIONS_SCHEMA,
+        handlers.handle_record_dispositions,
+        "📋",
     ),
     ToolDefinition(
         "violin_submit_finding",
@@ -112,6 +127,20 @@ TOOL_DEFINITIONS = (
         handlers.handle_status,
         "📊",
     ),
+    ToolDefinition(
+        "violin_record_checkpoint",
+        schemas.RecordCheckpointArgsModel,
+        schemas.RECORD_CHECKPOINT_SCHEMA,
+        handlers.handle_record_checkpoint,
+        "💾",
+    ),
+    ToolDefinition(
+        "violin_manage_deferred",
+        schemas.ManageDeferredArgsModel,
+        schemas.MANAGE_DEFERRED_SCHEMA,
+        handlers.handle_manage_deferred,
+        "⏳",
+    ),
 )
 
 REGISTERED_TOOLS = [definition.name for definition in TOOL_DEFINITIONS]
@@ -154,6 +183,7 @@ def register(ctx: Any) -> None:
 
     ctx.register_hook("pre_tool_call", _pre_tool_call_hook)
     ctx.register_hook("post_tool_call", _post_tool_call_hook)
+    ctx.register_hook("transform_tool_result", _transform_tool_result_hook)
     ctx.register_hook("pre_llm_call", _pre_llm_call_hook)
     ctx.register_hook("on_session_reset", _on_session_reset_hook)
     ctx.register_hook("on_session_finalize", _on_session_finalize_hook)

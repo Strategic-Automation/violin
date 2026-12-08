@@ -8,12 +8,17 @@ from typing import Any
 
 import yaml
 
-from ..core.engagement import hypotheses, ptt
+from ..core.engagement import deferred, hypotheses, ptt
+from ..core.engagement.depth_profiles import (
+    DepthExpansionResult,
+    expand_coverage_obligations,
+    resolve_assessment_depth,
+)
 from ..core.engagement.disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
 )
-from ..core.engagement.service_inventory import discover_service_obligations
+from ..core.engagement.service_inventory import credential_obligations
 from ..core.evidence import findings, history
 from ..core.evidence.redaction import redact_single_line
 
@@ -55,14 +60,28 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
             yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
         )
         close_errors: list[str] = []
-        if isinstance(scope_data, dict) and (
+        expansion: DepthExpansionResult | None = None
+        if isinstance(scope_data, dict):
+            try:
+                resolve_assessment_depth(scope_data)
+            except ValueError as exc:
+                close_errors.append(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
+        audit_mode = isinstance(scope_data, dict) and (
             (scope_data.get("engagement") or {}).get("audit_mode") is True
-        ):
+        )
+        cred_obligations = credential_obligations(
+            scope_data if isinstance(scope_data, dict) else None
+        )
+        if (audit_mode or cred_obligations) and not close_errors:
+            expansion = expand_coverage_obligations(engagement, scope_data)
             gates_required = bool(
-                (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
+                audit_mode
+                and (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
             )
             if gates_required:
-                close_errors.extend(_methodology_gate_errors(engagement, scope_data))
+                close_errors.extend(
+                    _methodology_gate_errors(engagement, scope_data, expansion=expansion)
+                )
             matrix_path = engagement / "state" / "coverage-matrix.yaml"
             if not matrix_path.is_file():
                 close_errors.append(
@@ -74,14 +93,13 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 if not isinstance(entries, dict) or not entries:
                     close_errors.append("coverage matrix must contain a non-empty coverage mapping")
                 else:
-                    declared = (scope_data.get("engagement") or {}).get(
-                        "coverage_obligations"
-                    ) or []
-                    # Discovered services add dynamic obligations after bootstrap;
-                    # the close gate maps them deterministically into the same
-                    # canonical coverage vocabulary (see service_inventory).
-                    obligations = [*declared, *discover_service_obligations(engagement)]
-                    evaluation = evaluate_dispositions(entries, obligations=obligations)
+                    obligations = list(expansion.obligation_keys)
+                    evaluation = evaluate_dispositions(
+                        entries,
+                        obligations=obligations,
+                        eng_dir=engagement,
+                        require_corroboration=expansion.require_corroboration,
+                    )
                     existing_keys = {str(key).strip().lower() for key in entries}
                     absent_obligations = [
                         obligation
@@ -105,6 +123,20 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                             "  - minimal cell: 'post /api/v1/auth/login': {status: tested,",
                             "    evidence_or_reason: 'evidence/...login.txt HTTP status line'}",
                         ]
+                        # Enumerate every key the engagement still owes. A bounded
+                        # sample plus "First missing" made the agent guess the rest
+                        # one failed close at a time; the keys are cheap (a name,
+                        # not a cell) and the guard's contract is to list the
+                        # outstanding work together so it can be resolved in one
+                        # pass. Cap it so a pathological matrix cannot bloat the
+                        # message without bound.
+                        if absent_obligations:
+                            listed = [str(obligation) for obligation in absent_obligations[:12]]
+                            keys = ", ".join(listed)
+                            overflow = len(absent_obligations) - len(listed)
+                            if overflow:
+                                keys += f", +{overflow} more"
+                            hints.append(f"  - all {len(absent_obligations)} missing keys: {keys}")
                         shown = unresolved_coverage[:3]
                         remainder = len(unresolved_coverage) - len(shown)
                         message = "undispositioned coverage: " + "; ".join(shown)
@@ -151,6 +183,20 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     + ". Execute the test and record Test Command/Test Response/Runtime "
                     "Evidence (or keep the hypothesis active) before closing."
                 )
+
+        unconfirmed_stored_xss: list[str] = []
+        for item in board:
+            if item.canonical_status() != "Rejected":
+                continue
+            if hypotheses.stored_xss_rejection_errors(item.to_dict()):
+                unconfirmed_stored_xss.append(f"H-{item.id}")
+        if unconfirmed_stored_xss:
+            close_errors.append(
+                "stored-XSS rejections without rendered-sink confirmation: "
+                + ", ".join(unconfirmed_stored_xss)
+                + ". Confirm the rendered HTML/DOM sink as a viewing principal and record "
+                "the rendered-sink check before closing."
+            )
 
         if close_errors:
             raise ValueError(
@@ -247,15 +293,36 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     "REPORTING cannot close: no commands were executed in EXPLOITATION or a "
                     f"later phase with a receipt-backed proof. {remedy}"
                 )
+        reactivated_deferred = [
+            str(item["id"])
+            for item in deferred.load_deferred_records(engagement)
+            if item.get("status") == "reactivated"
+        ]
+        if reactivated_deferred:
+            raise ValueError(
+                "REPORTING cannot close: reactivated deferred items remain unresolved: "
+                + ", ".join(reactivated_deferred)
+                + ". Complete their queued PTT tasks and resolve them via violin_manage_deferred."
+            )
 
 
-def _methodology_gate_errors(engagement: Path, scope_data: dict[str, Any]) -> list[str]:
+def _methodology_gate_errors(
+    engagement: Path,
+    scope_data: dict[str, Any],
+    *,
+    expansion: DepthExpansionResult | None = None,
+) -> list[str]:
     """Return every methodology-gate close failure as a list (empty = pass).
 
     Refactored from _validate_methodology_gates so the phase-exit gate can
     surface ALL missing preconditions in one error instead of one at a time.
     """
-    expected_gates = EXPECTED_METHODOLOGY_GATES
+    resolved_expansion = (
+        expansion
+        if expansion is not None
+        else expand_coverage_obligations(engagement, scope_data or {})
+    )
+    expected_gates = resolved_expansion.methodology_gates or EXPECTED_METHODOLOGY_GATES
     gates_path = engagement / "state" / "methodology-gates.yaml"
     if not gates_path.is_file():
         return [
@@ -282,7 +349,12 @@ def _methodology_gate_errors(engagement: Path, scope_data: dict[str, Any]) -> li
     if not isinstance(entries, dict) or not entries:
         return ["methodology gates must contain a non-empty 'gates:' mapping"]
 
-    evaluation = evaluate_dispositions(entries, required_names=expected_gates)
+    evaluation = evaluate_dispositions(
+        entries,
+        required_names=expected_gates,
+        eng_dir=engagement,
+        require_corroboration=resolved_expansion.require_corroboration,
+    )
     errors: list[str] = []
     if evaluation.missing_required_names:
         errors.append(

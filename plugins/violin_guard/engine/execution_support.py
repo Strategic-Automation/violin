@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -17,12 +18,21 @@ from filelock import FileLock
 from filelock import Timeout as FileLockTimeout
 
 from ..core.engagement import state
-from ..core.evidence.receipt_integrity import file_digest
+from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES, file_digest
+from ..core.schema_execution import normalize_ready_host
 
 SCHEMA_VERSION = 2
 DEFAULT_TIMEOUT = 180
 MIN_TIMEOUT = 1
 MAX_TIMEOUT = 1800
+DEFAULT_STARTUP_WINDOW = 0.0
+MIN_STARTUP_WINDOW = 0.0
+MAX_STARTUP_WINDOW = 30.0
+DEFAULT_READY_TIMEOUT = 5.0
+MIN_READY_TIMEOUT = 0.5
+MAX_READY_TIMEOUT = 30.0
+TCP_PROBE_TIMEOUT = 0.25
+ACTIVE_BACKGROUND_STATES = frozenset({"starting", "ready", "running"})
 MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 PREVIEW_BYTES = 32 * 1024
 DOCKER_CONTAINER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -126,6 +136,58 @@ def _timeout(value: Any) -> int:
     if not MIN_TIMEOUT <= parsed <= MAX_TIMEOUT:
         raise ValueError(f"timeout_seconds must be between {MIN_TIMEOUT} and {MAX_TIMEOUT}")
     return parsed
+
+
+def _bounded_float(
+    value: Any, *, name: str, default: float, minimum: float, maximum: float
+) -> float:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a number")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    if not math.isfinite(parsed) or not minimum <= parsed <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return parsed
+
+
+def _startup_window(value: Any) -> float:
+    return _bounded_float(
+        value,
+        name="startup_window_seconds",
+        default=DEFAULT_STARTUP_WINDOW,
+        minimum=MIN_STARTUP_WINDOW,
+        maximum=MAX_STARTUP_WINDOW,
+    )
+
+
+def _ready_timeout(value: Any) -> float:
+    return _bounded_float(
+        value,
+        name="ready_timeout_seconds",
+        default=DEFAULT_READY_TIMEOUT,
+        minimum=MIN_READY_TIMEOUT,
+        maximum=MAX_READY_TIMEOUT,
+    )
+
+
+def _ready_port(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("ready_port must be an integer between 1 and 65535")
+    if not 1 <= value <= 65535:
+        raise ValueError("ready_port must be between 1 and 65535")
+    return value
+
+
+def _ready_host(value: Any) -> str:
+    if value is None:
+        return "127.0.0.1"
+    return normalize_ready_host(value)
 
 
 def _command_argv(
@@ -298,9 +360,49 @@ def _produced_outputs(engagement: Path, record: dict[str, Any]) -> list[str]:
     against the same baseline yields the same set, so retries are safe.
     """
     baseline = record.get("declared_outputs_before")
-    declared = record.get("declared_evidence_outputs") or []
+    declared = record.get("declared_evidence_outputs")
+    if declared is None:
+        declared = record.get("requested_evidence_outputs")
+    declared = declared or []
     if not isinstance(baseline, dict) or not isinstance(declared, list):
-        return declared
+        return declared if isinstance(declared, list) else []
     values = [str(value) for value in declared]
     after = _evidence_snapshot(engagement, values)
     return [value for value in values if _was_written(baseline.get(value), after[value])]
+
+
+def _unproduced_evidence_outputs(record: dict[str, Any]) -> list[str]:
+    """Return requested evidence outputs that this execution did not produce."""
+    requested = record.get("requested_evidence_outputs")
+    if not isinstance(requested, list) or not requested:
+        return []
+    produced = {str(item) for item in (record.get("declared_evidence_outputs") or [])}
+    return [str(path) for path in requested if str(path) not in produced]
+
+
+def _unproduced_evidence_warning(unproduced: list[str]) -> str:
+    """Return an actionable diagnostic naming unproduced outputs and remedy."""
+    files = ", ".join(unproduced)
+    return (
+        f"declared evidence_outputs were not produced: {files}. "
+        "Missing files were NOT hashed or authenticated into the execution receipt. "
+        "Save the decisive output to those paths under evidence/ and declare them "
+        "in evidence_outputs (instead of stdout-only output), or cite the receipt's "
+        "captured stdout without declaring unproduced paths."
+    )
+
+
+def _attach_unproduced_diagnostics(record: dict[str, Any]) -> dict[str, Any]:
+    """Attach unproduced-output diagnostics to completed execution results."""
+    if record.get("executed") is False:
+        return record
+    if record.get("status") not in REVIEWABLE_RECEIPT_STATUSES:
+        return record
+    unproduced = _unproduced_evidence_outputs(record)
+    if not unproduced:
+        return record
+    return {
+        **record,
+        "unproduced_evidence_outputs": unproduced,
+        "evidence_warning": _unproduced_evidence_warning(unproduced),
+    }

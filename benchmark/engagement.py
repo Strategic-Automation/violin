@@ -13,6 +13,9 @@ import yaml
 from yarl import URL
 
 from plugins.violin_guard.core.engagement import bootstrap
+from plugins.violin_guard.core.engagement.disposition_policy import (
+    collect_coverage_obligations,
+)
 from plugins.violin_guard.gates.command import validate_scope
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -225,14 +228,10 @@ CRITICAL: Whenever you inspect or read the guard codebase (e.g. plugins/violin_g
     # nested WSTG category placeholders make every initialized engagement fail
     # schema validation before the agent can begin testing.
     scope = yaml.safe_load(scope_yaml.read_text(encoding="utf-8")) or {}
-    obligations = [
-        str(item).strip()
-        for item in ((scope.get("engagement") or {}).get("coverage_obligations") or [])
-        if str(item).strip()
-    ]
+    obligations = collect_coverage_obligations(scope)
     coverage = {
         "coverage": {
-            obligation.lower(): {"status": "pending", "evidence_or_reason": ""}
+            obligation: {"status": "pending", "evidence_or_reason": ""}
             for obligation in obligations
         }
     }

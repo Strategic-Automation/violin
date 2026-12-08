@@ -22,7 +22,9 @@ from ..core.evidence.receipt_integrity import (
     verify_runtime_receipt,
 )
 from .execution_support import (
+    ACTIVE_BACKGROUND_STATES,
     MAX_OUTPUT_BYTES,
+    _attach_unproduced_diagnostics,
     _deadline_expired,
     _EvidenceOutputLocks,
     _find_execution_manifest,
@@ -61,6 +63,7 @@ def _finalize_execution(
     cancelled: bool = False,
     output_limited: bool = False,
     accounting_error: str = "",
+    readiness_error: str = "",
 ) -> dict[str, Any]:
     """Persist a terminal intent, then idempotently publish history and receipt.
 
@@ -73,7 +76,7 @@ def _finalize_execution(
     with state.lock_file(manifest_path):
         record = state.read_json(manifest_path)
         if record.get("history_recorded"):
-            return record
+            return _attach_unproduced_diagnostics(record)
         if record.get("receipt_kind") == "execution" or any(
             field in record for field in (SIGNATURE_FIELD, PUBLIC_SIGNATURE_FIELD, DIGESTS_FIELD)
         ):
@@ -96,6 +99,8 @@ def _finalize_execution(
             }
             record["terminal"] = terminal
             record["status"] = "finalizing"
+            if readiness_error:
+                record["readiness_error"] = readiness_error
             state.atomic_json(manifest_path, record)
 
         stderr_rel = record.get("evidence_paths", {}).get("stderr")
@@ -128,7 +133,7 @@ def _finalize_execution(
     with state.lock_file(manifest_path):
         record = state.read_json(manifest_path)
         if record.get("history_recorded"):
-            return record
+            return _attach_unproduced_diagnostics(record)
         terminal = record.get("terminal")
         if not isinstance(terminal, dict):
             raise RuntimeError("execution terminal intent disappeared during finalization")
@@ -176,6 +181,8 @@ def _monitor_background(
         except subprocess.TimeoutExpired:
             _terminate_process(proc)
             exit_code = proc.wait(timeout=5)
+        if status_name == "completed" and exit_code != 0:
+            status_name = "completed_with_error"
         _finalize_execution(
             engagement=engagement,
             manifest_path=manifest_path,
@@ -221,6 +228,8 @@ def _start_background_monitor(
     execution_id: str,
     accounting: tuple[int, bool, int, bool],
     output_locks: _EvidenceOutputLocks,
+    stdout_preview: str = "",
+    stderr_preview: str = "",
 ) -> dict[str, Any]:
     remaining, consumed, _, _ = accounting
     monitor = threading.Thread(
@@ -258,12 +267,31 @@ def _start_background_monitor(
     return {
         **record,
         "executed": True,
-        "stdout_preview": "",
-        "stderr_preview": "",
+        "stdout_preview": stdout_preview,
+        "stderr_preview": stderr_preview,
         "sync_required": remaining <= 0,
         "sync_credit_remaining": remaining,
         "sync_reservation_consumed": consumed,
     }
+
+
+def _finalize_from_refreshed(
+    engagement: Path, manifest_path: Path, refreshed: dict[str, Any]
+) -> dict[str, Any]:
+    if refreshed.get("status") == "finalizing":
+        terminal = refreshed.get("terminal") or {}
+        return _attach_unproduced_diagnostics(
+            _finalize_execution(
+                engagement=engagement,
+                manifest_path=manifest_path,
+                exit_code=_safe_exit_code(terminal),
+                status_name=str(terminal.get("status") or "lost"),
+                timed_out=bool(terminal.get("timed_out")),
+                cancelled=bool(terminal.get("cancelled")),
+                output_limited=bool(terminal.get("output_limited")),
+            )
+        )
+    return _attach_unproduced_diagnostics(refreshed)
 
 
 def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
@@ -308,14 +336,36 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
                     return {**record, "accounting_error": str(exc)}
                 record = updated
     if record.get("status") == "starting":
-        # A persisted intent without a process identity is ambiguous after a
-        # short launch window. Charge it conservatively before recording lost.
-        intent_at = record.get("intent_at") or record.get("started_at")
-        if isinstance(intent_at, str):
-            with contextlib.suppress(ValueError):
-                age = datetime.now(UTC) - datetime.fromisoformat(intent_at.replace("Z", "+00:00"))
-                if age < timedelta(seconds=5):
-                    return record
+        if record.get("pid"):
+            proc = _matching_process(record)
+            if proc is not None:
+                if _deadline_expired(record):
+                    _terminate_tracked_process(proc)
+                    _reconcile_execution_accounting(engagement, record)
+                    return _finalize_execution(
+                        engagement=engagement,
+                        manifest_path=manifest_path,
+                        exit_code=-1,
+                        status_name="timed_out",
+                        timed_out=True,
+                    )
+                return _attach_unproduced_diagnostics(record)
+            time.sleep(0.1)
+            with state.lock_file(manifest_path):
+                refreshed = state.read_json(manifest_path)
+            if refreshed.get("status") != "starting":
+                return _finalize_from_refreshed(engagement, manifest_path, refreshed)
+        else:
+            # A persisted intent without a process identity is ambiguous after a
+            # short launch window. Charge it conservatively before recording lost.
+            intent_at = record.get("intent_at") or record.get("started_at")
+            if isinstance(intent_at, str):
+                with contextlib.suppress(ValueError):
+                    age = datetime.now(UTC) - datetime.fromisoformat(
+                        intent_at.replace("Z", "+00:00")
+                    )
+                    if age < timedelta(seconds=5):
+                        return _attach_unproduced_diagnostics(record)
         _reconcile_execution_accounting(engagement, record)
         return _finalize_execution(
             engagement=engagement,
@@ -323,7 +373,7 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
             exit_code=-1,
             status_name="lost",
         )
-    if record.get("status") == "running":
+    if record.get("status") in {"running", "ready"}:
         proc = _matching_process(record)
         if proc is None:
             # A live monitor can be finalizing a normally exited process at
@@ -333,19 +383,8 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
             time.sleep(0.1)
             with state.lock_file(manifest_path):
                 refreshed = state.read_json(manifest_path)
-            if refreshed.get("status") != "running":
-                if refreshed.get("status") == "finalizing":
-                    terminal = refreshed.get("terminal") or {}
-                    return _finalize_execution(
-                        engagement=engagement,
-                        manifest_path=manifest_path,
-                        exit_code=_safe_exit_code(terminal),
-                        status_name=str(terminal.get("status") or "lost"),
-                        timed_out=bool(terminal.get("timed_out")),
-                        cancelled=bool(terminal.get("cancelled")),
-                        output_limited=bool(terminal.get("output_limited")),
-                    )
-                return refreshed
+            if refreshed.get("status") not in {"running", "ready"}:
+                return _finalize_from_refreshed(engagement, manifest_path, refreshed)
             _reconcile_execution_accounting(engagement, record)
             record = _finalize_execution(
                 engagement=engagement,
@@ -363,7 +402,7 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
                 status_name="timed_out",
                 timed_out=True,
             )
-    return record
+    return _attach_unproduced_diagnostics(record)
 
 
 def _reconcile_execution_accounting(engagement: Path, record: dict[str, Any]) -> None:
@@ -386,7 +425,7 @@ def cancel(eng_dir: str, execution_id: str) -> dict[str, Any]:
     engagement = _resolve_engagement(eng_dir)
     record = status(str(engagement), execution_id)
     manifest_path = engagement / record["evidence_paths"]["manifest"]
-    if record.get("status") not in {"starting", "running"}:
+    if record.get("status") not in ACTIVE_BACKGROUND_STATES:
         return {**record, "cancel_requested": False, "message": "execution is not running"}
 
     if record.get("status") == "starting" and not record.get("pid"):
@@ -399,7 +438,7 @@ def cancel(eng_dir: str, execution_id: str) -> dict[str, Any]:
                 state.atomic_json(manifest_path, current)
                 return {**current, "message": "cancellation requested during launch"}
             record = current
-        if record.get("status") not in {"starting", "running"}:
+        if record.get("status") not in ACTIVE_BACKGROUND_STATES:
             return {
                 **record,
                 "cancel_requested": False,
@@ -417,9 +456,18 @@ def cancel(eng_dir: str, execution_id: str) -> dict[str, Any]:
             status_name="lost",
         )
 
-    record["cancel_requested"] = True
-    record["cancel_requested_at"] = _utc_now()
-    state.atomic_json(manifest_path, record)
+    with state.lock_file(manifest_path):
+        current = state.read_json(manifest_path)
+        if current.get("status") not in ACTIVE_BACKGROUND_STATES:
+            return {
+                **current,
+                "cancel_requested": False,
+                "message": "execution is not running",
+            }
+        current["cancel_requested"] = True
+        current["cancel_requested_at"] = _utc_now()
+        state.atomic_json(manifest_path, current)
+        record = current
     _terminate_tracked_process(proc)
 
     return {**record, "message": "cancellation requested for tracked process group"}

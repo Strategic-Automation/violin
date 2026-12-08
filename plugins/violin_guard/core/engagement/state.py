@@ -58,6 +58,7 @@ from .storage import (
     mutate_json,
     read_json,
     record_session_id,
+    require_existing_eng_dir,
     resolve_eng_dir,
     resolve_session_id,
     workflow_lock,
@@ -77,6 +78,7 @@ __all__ = [
     "_mutate_runtime",
     "_eng_root",
     "resolve_eng_dir",
+    "require_existing_eng_dir",
     "resolve_session_id",
     "record_session_id",
     "ensure_dir",
@@ -117,12 +119,14 @@ __all__ = [
     "is_local_bookkeeping_command",
     "record_semantic_review",
     "record_research_attempt",
+    "record_routing_advisory_once",
     "semantic_lock",
 ]
 
 MAX_BURST_COMMANDS = 20
 LOCAL_TOOLS = {"echo", "true", "false", "printf", "pwd", "ls", "cat", "date"}
 _SEMANTIC_FILE = "semantic-progress.json"
+_ROUTING_ADVISORIES_FILE = "routing-advisories.json"
 
 
 def is_local_bookkeeping_command(command: str) -> bool:
@@ -164,6 +168,7 @@ def record_semantic_review(
     evidence_paths: list[str],
     next_action: str,
     next_technique: str,
+    result_disposition: str | None = None,
 ) -> dict[str, Any]:
     """Track evidence-backed progress and advisory anti-stuck state.
 
@@ -207,17 +212,20 @@ def record_semantic_review(
         # repetition.
         productive = novel or pivoted
         count = 0 if productive else int(entry.get("count") or 0) + 1
-        entry.update(
-            {
-                "count": count,
-                "outcome": outcome,
-                "evidence_paths": clean_evidence_paths,
-                "next_action": next_action,
-                "next_technique": next_technique,
-                "pivoted": pivoted,
-                "updated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            }
-        )
+        entry_update: dict[str, Any] = {
+            "count": count,
+            "outcome": outcome,
+            "evidence_paths": clean_evidence_paths,
+            "next_action": next_action,
+            "next_technique": next_technique,
+            "pivoted": pivoted,
+            "updated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        }
+        if result_disposition is not None:
+            cleaned_disposition = str(result_disposition).strip().lower()
+            if cleaned_disposition:
+                entry_update["result_disposition"] = cleaned_disposition
+        entry.update(entry_update)
         entries[key] = entry
         if novel:
             # Counts are the current no-progress streak, not lifetime history.
@@ -286,3 +294,46 @@ def record_research_attempt(eng_dir: str | Path, tool_name: str, success: bool) 
 
 def semantic_lock(eng_dir: str | Path) -> dict[str, Any] | None:
     return read_json(_state_dir(eng_dir) / _SEMANTIC_FILE).get("lock")
+
+
+def record_routing_advisory_once(
+    eng_dir: str | Path,
+    *,
+    task_id: str,
+    current_binding: str,
+    recommended_skill: str,
+    routing_basis: str,
+    advisory: str = "",
+    rebind_required: bool = False,
+) -> dict[str, Any] | None:
+    """Persist and return a routing advisory once per ``(task_id, current_binding, recommended_skill)``."""
+    clean_task = task_id.strip()
+    clean_binding = current_binding.strip()
+    clean_recommended = recommended_skill.strip()
+    if not clean_task or not clean_binding or not clean_recommended:
+        return None
+
+    path = _state_dir(eng_dir) / _ROUTING_ADVISORIES_FILE
+    key = "|".join((clean_task, clean_binding, clean_recommended))
+    resolved_advisory = advisory.strip() or (
+        f"Routing advisory ({routing_basis}): current binding {clean_binding!r} -> "
+        f"recommended {clean_recommended!r}."
+    )
+
+    def record(data: dict[str, Any]) -> dict[str, Any] | None:
+        advisories = data.setdefault("advisories", {})
+        if key in advisories:
+            return None
+        entry = {
+            "task_id": clean_task,
+            "current_binding": clean_binding,
+            "recommended_skill": clean_recommended,
+            "routing_basis": routing_basis,
+            "rebind_required": rebind_required,
+            "advisory": resolved_advisory,
+            "recorded_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        }
+        advisories[key] = entry
+        return dict(entry)
+
+    return mutate_json(path, record)

@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+ALLOWED_READY_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def normalize_ready_host(value: str) -> str:
+    """Validate that a local readiness probe host targets loopback only."""
+    if not isinstance(value, str):
+        raise ValueError("ready_host must be a string")
+    normalized = value.strip().lower()
+    if normalized not in ALLOWED_READY_HOSTS:
+        raise ValueError("ready_host must be a loopback host ('127.0.0.1', '::1', or 'localhost')")
+    return normalized
 
 
 class RebindPendingBatchArgsModel(BaseModel):
@@ -29,7 +41,7 @@ class HeartbeatDoneArgsModel(BaseModel):
 
 
 class ExecArgsModel(BaseModel):
-    """Authorize and execute one target command using any installed non-interactive Kali/Parrot CLI tool; there is no binary allowlist. Commands execute under POSIX shell (/bin/sh, dash on Debian/Ubuntu containers). Builtins like 'source' do not exist in POSIX shell ('source: not found'); use '. file.env' or 'export $(cat file.env)' / 'export $(grep -v "^#" file | xargs)' to load environment variables. Multi-command syntax (&&, ;) is supported, but bash-isms (source, [[ ]], <()) will fail. Requires one unambiguous [~] PTT task. Scope, phase, hypothesis, history, evidence, timeout, and sync gates still apply, and runtime requirements such as installation, root, hardware, services, GUI, or a TTY are not bypassed. The tool appends exact command history but never updates PTT progress. Hard BLOCK and sync_required never create a process."""
+    """Authorize and execute one target command using any installed non-interactive Kali/Parrot CLI tool; there is no binary allowlist. Commands execute under POSIX shell (/bin/sh, dash on Debian/Ubuntu containers). Builtins like 'source' do not exist in POSIX shell ('source: not found'); use '. vars.sh' or 'export $(cat vars.sh)' / 'export $(grep -v "^#" vars.sh | xargs)' to load session variables. Multi-command syntax (&&, ;) is supported, but bash-isms (source, [[ ]], <()) will fail. Requires one unambiguous [~] PTT task. Scope, phase, hypothesis, history, evidence, timeout, and sync gates still apply, and runtime requirements such as installation, root, hardware, services, GUI, or a TTY are not bypassed. The tool appends exact command history but never updates PTT progress. Hard BLOCK and sync_required never create a process."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -65,6 +77,61 @@ class ExecArgsModel(BaseModel):
             "Run as a tracked background process; use status/cancel for lifecycle management"
         ),
     )
+    reduce_output: bool = Field(
+        False,
+        description=(
+            "Opt-in deterministic post-execution reduction of produced evidence_outputs "
+            "into bounded navigation summaries (advisory only; raw evidence and receipts "
+            "remain authoritative for findings)."
+        ),
+    )
+    reducer_max_items: int = Field(
+        50,
+        ge=1,
+        le=200,
+        description="Maximum items returned per reduced output when reduce_output is true.",
+    )
+    startup_window_seconds: float = Field(
+        0.0,
+        ge=0.0,
+        le=30.0,
+        allow_inf_nan=False,
+        description=(
+            "Optional bounded startup observation window in seconds (0-30) for "
+            "background=true executions to detect early exit or bind failures"
+        ),
+    )
+    ready_port: int | None = Field(
+        default=None,
+        ge=1,
+        le=65535,
+        description=(
+            "Optional local TCP port (1-65535) to probe for readiness on ready_host "
+            "when background=true"
+        ),
+    )
+    ready_host: str = Field(
+        "127.0.0.1",
+        description=(
+            "Loopback host for local TCP readiness probing when ready_port is set "
+            "('127.0.0.1', '::1', or 'localhost' only)"
+        ),
+    )
+    ready_timeout_seconds: float = Field(
+        5.0,
+        ge=0.5,
+        le=30.0,
+        allow_inf_nan=False,
+        description=(
+            "Bounded TCP readiness timeout in seconds (0.5-30) when background=true "
+            "and ready_port is set"
+        ),
+    )
+
+    @field_validator("ready_host", mode="after")
+    @classmethod
+    def _validate_ready_host(cls, value: str) -> str:
+        return normalize_ready_host(value)
 
 
 class ExecBurstArgsModel(BaseModel):
@@ -143,7 +210,7 @@ class ExecCancelArgsModel(BaseModel):
 
 
 class TargetArgsModel(BaseModel):
-    """Resolve the canonical in-scope target for the engagement from scope.yaml (kills hardcoded-IP fragility: a box reset just edits scope.yaml, not every command in history). Query by --host (in-scope IP/CIDR) or --role (named role from scope.yaml targets.roles, e.g. 'web'). Returns the ip/url/host field. The agent should run THIS to get the target, then interpolate the result into the actual command instead of hardcoding an IP."""
+    """Resolve the canonical in-scope target for the engagement from scope.yaml (kills hardcoded-IP fragility: a box reset just edits scope.yaml, not every command in history). Query by --host (in-scope IP/CIDR) or --role (named role from scope.yaml targets.roles, e.g. 'web'). Returns the ip/url/host field, plus route-aware callback_diagnostics when callback_host is supplied or callback_hosts is configured. The agent should run THIS to get the target, then interpolate the result into the actual command instead of hardcoding an IP."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -154,13 +221,34 @@ class TargetArgsModel(BaseModel):
     host: str = Field("", description="in-scope IP/CIDR to resolve")
     role: str = Field("", description="named role from scope.yaml targets.roles (e.g. web)")
     field: Literal["ip", "url", "host"] = Field("ip", description="what to print (default ip)")
+    callback_host: str = Field(
+        "",
+        description=(
+            "optional proposed callback IP/host to check against local routing and "
+            "assessment_hosts.callback_hosts without sending target traffic"
+        ),
+    )
 
 
 class StatusArgsModel(BaseModel):
-    """Read-only status for the required engagement directory (pass ``eng_dir``), current task and phase, command requirements, pending commands, blockers, exact next actions, skill-load and heartbeat state, and phase-aware sync credit."""
+    """Read-only status for the required engagement directory (pass ``eng_dir``), current task and phase, command requirements, pending commands, blockers, exact next actions, skill-load and heartbeat state, phase-aware sync credit, and runtime/preflight diagnostics. Optionally pass ``tool_goal`` or ``tool_category`` for an on-demand bounded tool selection slice."""
 
     model_config = ConfigDict(extra="forbid")
 
     eng_dir: str = Field(
         ..., description="Required engagement directory, e.g. violin_status(eng_dir='$ENG_DIR')"
+    )
+    tool_goal: str = Field(
+        "",
+        description=(
+            "Optional goal query for on-demand bounded tool selection "
+            "(e.g. 'tls cipher audit' or 'http directory fuzzing')"
+        ),
+    )
+    tool_category: str = Field(
+        "",
+        description=(
+            "Optional category filter for on-demand bounded tool selection "
+            "(e.g. 'recon', 'web-discovery', 'network-services')"
+        ),
     )

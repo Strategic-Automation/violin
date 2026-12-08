@@ -71,18 +71,182 @@ def _assert_blocked(error: str | None, *needles: str) -> None:
 
 def test_browser_scoped_tools_cover_the_navigation_surface() -> None:
     required = {
+        "browser_exec",
+        "browser_cdp",
+        "browser_dialog",
+        "browser_vault",
+        "browser_vault_list",
+        "browser_vault_unlock",
+        "browser_vault_fill",
+        "browser_vault_save_login",
+        "browser_vault_enter_code",
         "browser_navigate",
         "browser_click",
         "browser_type",
         "browser_select",
         "browser_scroll",
-        "browser_exec",
+        "browser_press",
+        "browser_vision",
+        "browser_console",
+        "browser_back",
         "browser_evaluate",
         "browser_snapshot",
         "browser_get_images",
     }
     assert required <= BROWSER_SCOPED_TOOLS
     assert {"http", "https", "ws", "wss"} == set(ALLOWED_BROWSER_SCHEMES)
+
+
+def test_current_hermes_browser_tools_are_gated_pre_call(eng: Path) -> None:
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_cdp",
+            {"method": "Page.navigate", "params": {"url": EVIL + "/steal"}},
+            str(eng),
+        ),
+        "out of scope",
+    )
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_cdp",
+            {"method": "Target.createTarget", "params": {}},
+            str(eng),
+        ),
+        "requires an explicit in-scope url",
+    )
+    _assert_allowed(
+        check_browser_pre_call(
+            "browser_cdp",
+            {"method": "Page.navigate", "params": {"url": IN_SCOPE + "/ok"}},
+            str(eng),
+        )
+    )
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_vault",
+            {"host": "attacker.example"},
+            str(eng),
+        ),
+        "out of scope",
+    )
+    _assert_allowed(
+        check_browser_pre_call(
+            "browser_vault",
+            {"host": "allowed.example"},
+            str(eng),
+        )
+    )
+    _assert_blocked(
+        check_browser_pre_call("browser_dialog", {"action": "accept"}, ""),
+        "unavailable",
+    )
+    _assert_allowed(check_browser_pre_call("browser_dialog", {"action": "accept"}, str(eng)))
+
+
+def test_hermes_vault_and_pinned_tools_scope_enforcement(eng: Path) -> None:
+    # browser_vault(action="list", target="browser") must not be falsely blocked
+    # by generic "action"/"target" URL extraction, while still requiring scope.
+    _assert_allowed(
+        check_browser_pre_call(
+            "browser_vault",
+            {"action": "list", "target": "browser"},
+            str(eng),
+        )
+    )
+    _assert_allowed(
+        check_browser_pre_call(
+            "browser_vault",
+            {"action": "fill", "target": "preview", "url": IN_SCOPE + "/login"},
+            str(eng),
+        )
+    )
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_vault",
+            {"action": "list", "target": "browser"},
+            "",
+        ),
+        "unavailable",
+    )
+    for field, bad_val in (
+        ("url", EVIL + "/login"),
+        ("origin", EVIL),
+        ("host", "attacker.example"),
+        ("domain", "attacker.example"),
+        ("site", "attacker.example"),
+    ):
+        _assert_blocked(
+            check_browser_pre_call(
+                "browser_vault",
+                {"action": "fill", "target": "browser", field: bad_val},
+                str(eng),
+            ),
+            "out of scope",
+        )
+
+    # Pinned browser_vault_* tools remain scoped and validate explicit destinations.
+    _assert_allowed(
+        check_browser_pre_call(
+            "browser_vault_fill",
+            {"target": "browser", "url": IN_SCOPE + "/login"},
+            str(eng),
+        )
+    )
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_vault_fill",
+            {"target": "browser", "url": EVIL + "/login"},
+            str(eng),
+        ),
+        "out of scope",
+    )
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_vault_fill",
+            {"host": "attacker.example"},
+            str(eng),
+        ),
+        "out of scope",
+    )
+    _assert_blocked(
+        check_browser_pre_call("browser_vault_fill", {"target": "browser"}, ""),
+        "unavailable",
+    )
+
+    # browser_console extracts JS targets from expression.
+    _assert_blocked(
+        check_browser_pre_call(
+            "browser_console",
+            {"expression": f"fetch('{EVIL}/x')"},
+            str(eng),
+        ),
+        "out of scope",
+    )
+    _assert_allowed(
+        check_browser_pre_call(
+            "browser_console",
+            {"expression": f"fetch('{IN_SCOPE}/x')"},
+            str(eng),
+        )
+    )
+    _assert_allowed(check_browser_pre_call("browser_console", {"expression": "1 + 1"}, str(eng)))
+    _assert_blocked(
+        check_browser_pre_call("browser_console", {"expression": "1 + 1"}, ""),
+        "unavailable",
+    )
+
+    # browser_press and browser_vision require engagement scope and quarantine bad output.
+    _assert_allowed(check_browser_pre_call("browser_press", {"key": "Enter"}, str(eng)))
+    _assert_blocked(check_browser_pre_call("browser_press", {"key": "Enter"}, ""), "unavailable")
+    _assert_allowed(check_browser_pre_call("browser_vision", {"question": "status?"}, str(eng)))
+    _assert_blocked(
+        check_browser_pre_call("browser_vision", {"question": "status?"}, ""),
+        "unavailable",
+    )
+    _assert_blocked(
+        check_browser_post_result("browser_vision", {"final_url": EVIL + "/leak"}, str(eng)),
+        "quarantin",
+    )
 
 
 # --------------------------------------------------------------------------- #

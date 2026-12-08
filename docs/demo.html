@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reproducible demo — Violin</title>
+    <meta
+      name="description"
+      content="Playable asciinema v2 recording, reproduction commands, provenance manifest, and sample closeout report from a real Violin Guard run against a local loopback fixture."
+    />
+    <link
+      rel="canonical"
+      href="https://strategic-automation.github.io/violin/demo.html"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Reproducible demo — Violin" />
+    <meta
+      property="og:description"
+      content="Playable asciinema v2 recording, reproduction commands, provenance manifest, and sample closeout report from a real Violin Guard run."
+    />
+    <meta
+      property="og:url"
+      content="https://strategic-automation.github.io/violin/demo.html"
+    />
+    <meta
+      property="og:image"
+      content="https://strategic-automation.github.io/violin/assets/social-preview.png"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="assets/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="assets/site.css" />
+    <script type="module" src="assets/site.js"></script>
+    <script type="module" src="assets/demo.js"></script>
+  </head>
+  <body class="documentation">
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header class="site-header">
+      <div class="shell header-inner">
+        <a class="brand" href="index.html" aria-label="Violin home"
+          ><img src="assets/logo.png" alt="" width="32" height="32" /><span
+            >VIOLIN</span
+          ></a
+        >
+        <nav class="desktop-nav" aria-label="Main navigation">
+          <a href="index.html">Overview</a><a href="guide.html">Docs</a
+          ><a href="engineering.html">Engineering</a
+          ><a
+            href="https://github.com/Strategic-Automation/violin"
+            target="_blank"
+            rel="noopener"
+            >GitHub ↗</a
+          >
+        </nav>
+        <details class="site-menu">
+          <summary>Menu</summary>
+          <nav aria-label="Mobile navigation">
+            <a href="index.html">Overview</a><a href="guide.html">Docs</a
+            ><a href="engineering.html">Engineering</a
+            ><a
+              href="https://github.com/Strategic-Automation/violin"
+              target="_blank"
+              rel="noopener"
+              >GitHub ↗</a
+            >
+          </nav>
+        </details>
+      </div>
+    </header>
+    <main id="main-content" tabindex="-1">
+      <div class="shell docs-layout">
+        <aside class="docs-sidebar">
+          <p class="nav-label">Documentation</p>
+          <nav aria-label="Documentation">
+            <a href="guide.html">Get started</a
+            ><a href="guard.html">Guard &amp; evidence</a
+            ><a href="coverage.html">Playbooks</a
+            ><a href="tools.html">Tool reference</a
+            ><a href="engineering.html">Engineering notes</a
+            ><a href="review.html">Reviewer kit</a>
+          </nav>
+          <a
+            class="sidebar-source"
+            href="https://github.com/Strategic-Automation/violin"
+            >View source ↗</a
+          >
+        </aside>
+        <div class="docs-content">
+          <details class="docs-mobile">
+            <summary>In the docs <span>Reproducible demo</span></summary>
+            <nav aria-label="Documentation pages">
+              <a href="guide.html">Get started</a
+              ><a href="guard.html">Guard &amp; evidence</a
+              ><a href="coverage.html">Playbooks</a
+              ><a href="tools.html">Tool reference</a
+              ><a href="engineering.html">Engineering notes</a
+              ><a href="review.html">Reviewer kit</a>
+            </nav>
+          </details>
+
+          <div class="page-heading">
+            <p class="eyebrow">Violin / Reproducible walkthrough</p>
+            <h1>End-to-end guard demo</h1>
+            <p class="intro">
+              A deterministic, self-contained Violin Guard run against an
+              in-process loopback HTTP fixture (<code>127.0.0.1:0</code>), with
+              authentic HMAC-SHA256 receipts, fail-closed refusal, and a
+              generated closeout report.
+            </p>
+          </div>
+
+          <section id="player" class="doc-section first-section">
+            <h2>Recorded walkthrough</h2>
+            <p id="demo-manifest-summary" class="muted">
+              Pinned fixture: <code>violin-demo-fixture/1.0.0</code>
+              (<code>2026-12-08-r1</code>). Regenerate locally with
+              <code>uv run python scripts/run_demo.py</code>.
+            </p>
+            <div class="notice-callout">
+              <strong>Demo vs. benchmark:</strong> This recording exercises the
+              real Violin Guard workflow deterministically on a single loopback
+              fixture. It is <strong>not</strong> a statistical benchmark score —
+              see <a href="BENCHMARKS.md">docs/BENCHMARKS.md</a> for multi-run
+              benchmark methodology.
+            </div>
+            <aside
+              class="simulator-card"
+              id="demo-player-card"
+              aria-label="Asciinema v2 demo recording player"
+            >
+              <div class="sim-header">
+                <div class="sim-title">
+                  Asciinema v2 · assets/demo.cast
+                </div>
+                <div class="sim-status pass" id="demo-player-status">
+                  LOADING…
+                </div>
+              </div>
+              <div class="demo-controls">
+                <button
+                  type="button"
+                  class="demo-btn primary-ctrl"
+                  id="demo-play-btn"
+                  aria-pressed="false"
+                >
+                  Play
+                </button>
+                <button
+                  type="button"
+                  class="demo-btn"
+                  id="demo-restart-btn"
+                >
+                  Restart
+                </button>
+                <label for="demo-speed-select" class="sr-only" hidden
+                  >Playback speed</label
+                >
+                <select
+                  id="demo-speed-select"
+                  class="demo-speed"
+                  aria-label="Playback speed"
+                >
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1x</option>
+                  <option value="2">2x</option>
+                  <option value="4">4x</option>
+                </select>
+                <input
+                  id="demo-scrub"
+                  class="demo-scrub"
+                  type="range"
+                  min="0"
+                  max="1000"
+                  value="0"
+                  aria-label="Seek recording timeline"
+                />
+                <span class="demo-time" id="demo-time-label">00:00.0 / 00:00.0</span>
+              </div>
+              <div class="demo-step-bar" role="group" aria-label="Jump to demo step">
+                <button type="button" class="demo-step-btn" data-step-jump="1" aria-pressed="false">1/9 Scope</button>
+                <button type="button" class="demo-step-btn" data-step-jump="2" aria-pressed="false">2/9 Skill/PTT</button>
+                <button type="button" class="demo-step-btn" data-step-jump="3" aria-pressed="false">3/9 Exec</button>
+                <button type="button" class="demo-step-btn" data-step-jump="4" aria-pressed="false">4/9 Refusal</button>
+                <button type="button" class="demo-step-btn" data-step-jump="5" aria-pressed="false">5/9 Receipt</button>
+                <button type="button" class="demo-step-btn" data-step-jump="6" aria-pressed="false">6/9 Dispositions</button>
+                <button type="button" class="demo-step-btn" data-step-jump="7" aria-pressed="false">7/9 Finding</button>
+                <button type="button" class="demo-step-btn" data-step-jump="8" aria-pressed="false">8/9 Closeout</button>
+                <button type="button" class="demo-step-btn" data-step-jump="9" aria-pressed="false">9/9 Checkpoint</button>
+              </div>
+              <div class="sim-body">
+                <pre
+                  class="sim-terminal demo-terminal-viewport"
+                  id="demo-terminal"
+                  tabindex="0"
+                  aria-label="Recorded terminal output"
+                >Loading assets/demo.cast…</pre>
+              </div>
+            </aside>
+          </section>
+
+          <section id="artifacts" class="doc-section">
+            <h2>Generated artifacts</h2>
+            <p>
+              Every file below is emitted directly by
+              <code>scripts/run_demo.py</code> from the real engagement run:
+            </p>
+            <ul>
+              <li>
+                <a href="demo-report.md"><code>demo-report.md</code></a> —
+                Sanitized closeout assessment report generated via
+                <code>generate-closeout</code> (<code>finding_reports.py</code>),
+                including scope, <code>standard</code> depth methodology,
+                <code>FIND-001</code>, negative controls, and remediation.
+              </li>
+              <li>
+                <a href="demo-manifest.json"><code>demo-manifest.json</code></a> —
+                Contract versions, pinned fixture identity, command list,
+                environment assumptions, and SHA-256 checksums for
+                <code>assets/demo.cast</code> and <code>demo-report.md</code>.
+              </li>
+              <li>
+                <a href="assets/demo.cast"><code>assets/demo.cast</code></a> —
+                Raw asciinema v2 NDJSON recording.
+              </li>
+              <li>
+                <a href="DEMO.md"><code>DEMO.md</code></a> — Full text and
+                command reproduction guide.
+              </li>
+              <li>
+                <a href="BENCHMARKS.md"><code>BENCHMARKS.md</code></a> —
+                Separate multi-run benchmark methodology and release gates.
+              </li>
+            </ul>
+          </section>
+
+          <section id="reproduce" class="doc-section">
+            <h2>Reproduce locally</h2>
+            <div class="command-box">
+              <!-- prettier-ignore -->
+              <code id="demo-run-code">uv run python scripts/run_demo.py</code
+              ><button
+                class="copy-btn"
+                data-copy-target="demo-run-code"
+                aria-label="Copy demo command"
+              >
+                Copy
+              </button>
+            </div>
+            <p class="copy-status" role="status" aria-live="polite"></p>
+            <p>
+              No external network access, Docker daemon, or LLM API key is
+              required. An ephemeral HMAC-SHA256 key is generated in memory per
+              run via <code>VIOLIN_RECEIPT_KEY</code> and never written to disk.
+            </p>
+          </section>
+
+          <section id="reproduction-steps" class="doc-section">
+            <h2>Walkthrough steps (1–9)</h2>
+            <details class="disclosure" open>
+              <summary><span class="step-number">01</span>Create and validate approved scope</summary>
+              <div class="disclosure-body">
+                <p>
+                  Bootstrap a temporary engagement with
+                  <code>assessment_depth: standard</code>, loopback target
+                  <code>127.0.0.1</code>, excluded path
+                  <code>/admin/internal</code>, and confirmed operator
+                  authorization.
+                </p>
+                <pre class="code-block">uv run python scripts/violin_guard.py validate-scope --scope $ENG_DIR/scope/scope.yaml</pre>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary><span class="step-number">02</span>Bind skill receipt and activate PTT task</summary>
+              <div class="disclosure-body">
+                <p>
+                  Execute the two-step receipt-backed skill delivery
+                  (<code>skill_prepared</code> → <code>ok</code>) and bind
+                  <code>misconfig</code> to <code>PT-035</code> and hypothesis
+                  <code>H-001</code>.
+                </p>
+                <pre class="code-block">violin_record_ptt(id='PT-035', status='[~]', skill='misconfig', hypothesis_id='H-001')</pre>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary><span class="step-number">03</span>Execute guarded probe and review batch</summary>
+              <div class="disclosure-body">
+                <p>
+                  Probe <code>/api/v1/debug/config</code> through
+                  <code>violin_exec</code> with declared
+                  <code>evidence_outputs</code>, promote <code>H-001</code> to
+                  <code>Validated</code>, and release the batch via
+                  <code>violin_review_batch</code>.
+                </p>
+                <pre class="code-block">violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i -o evidence/vuln-research/debug-config-probe.txt http://127.0.0.1:18080/api/v1/debug/config', evidence_outputs=['evidence/vuln-research/debug-config-probe.txt'])</pre>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary><span class="step-number">04</span>Observe fail-closed guard refusal</summary>
+              <div class="disclosure-body">
+                <p>
+                  Attempt to reach excluded path <code>/admin/internal</code>;
+                  the guard returns <code>status: "denied"</code> and
+                  <code>executed: false</code> before spawning a process.
+                </p>
+                <pre class="code-block">violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i http://127.0.0.1:18080/admin/internal')</pre>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary><span class="step-number">05</span>Verify HMAC-SHA256 execution receipt</summary>
+              <div class="disclosure-body">
+                <p>
+                  Authenticate <code>receipt_hmac_sha256</code> and confirm
+                  <code>evidence_sha256</code> matches the saved bytes on disk.
+                </p>
+                <pre class="code-block">verify_runtime_receipt(receipt, eng_dir)</pre>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary><span class="step-number">06</span>Close coverage and methodology dispositions</summary>
+              <div class="disclosure-body">
+                <p>
+                  Record coverage obligations and all 10 standard-depth WSTG
+                  methodology gates via
+                  <code>violin_record_dispositions</code> before closing
+                  <code>VULN_RESEARCH</code>.
+                </p>
+                <pre class="code-block">violin_record_dispositions(document='coverage'|'methodology', entries=[...])</pre>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary><span class="step-number">07</span>Submit receipt-backed finding</summary>
+              <div class="disclosure-body">
+                <p>
+                  Submit <code>FIND-001</code> via
+                  <code>violin_submit_finding</code>, binding the claim to its
+                  authenticating receipt and sealed response bytes.
+                </p>
+                <pre class="code-block">violin_submit_finding(title='Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)', severity='Medium', receipt_paths=[...], evidence_paths=['evidence/vuln-research/debug-config-probe.txt'])</pre>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary><span class="step-number">08</span>Generate closeout report</summary>
+              <div class="disclosure-body">
+                <p>
+                  Render <code>findings.yaml</code> and
+                  <code>reporting/report.md</code> using
+                  <code>generate-closeout</code> (<code>finding_reports.py</code>)
+                  and verify the <code>REPORTING</code> phase exit gate.
+                </p>
+                <pre class="code-block">uv run python scripts/violin_guard.py generate-closeout --eng-dir $ENG_DIR --target http://127.0.0.1:18080 --force</pre>
+              </div>
+            </details>
+            <details class="disclosure">
+              <summary><span class="step-number">09</span>Record continuity checkpoint and resume status</summary>
+              <div class="disclosure-body">
+                <p>
+                  Persist a v2 checkpoint via
+                  <code>violin_record_checkpoint</code>, verify
+                  <code>state/phase-summary.md</code> integrity, and confirm
+                  zero blockers via <code>violin_status</code>.
+                </p>
+                <pre class="code-block">uv run python scripts/violin_guard.py status --eng-dir $ENG_DIR</pre>
+              </div>
+            </details>
+          </section>
+
+          <a class="next-page" href="review.html"
+            ><span>Next</span>Reviewer kit →</a
+          >
+        </div>
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="shell footer-inner">
+        <span>Violin · Open source · MIT</span>
+        <nav aria-label="Footer">
+          <a
+            href="https://github.com/Strategic-Automation/violin/blob/master/SECURITY.md"
+            >Security</a
+          ><a
+            href="https://github.com/Strategic-Automation/violin/blob/master/CONTRIBUTING.md"
+            >Contribute</a
+          ><a href="https://hermes-agent.nousresearch.com/">Built on Hermes ↗</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
