@@ -124,6 +124,22 @@ def test_browser_exec_and_cdp_require_turn_binding(tmp_path: Path) -> None:
                 "eng_dir": str(eng),
             },
         ),
+        (
+            "browser_console",
+            {"expression": "console.log(1)", "eng_dir": str(eng)},
+        ),
+        (
+            "browser_vision",
+            {"question": "describe page", "eng_dir": str(eng)},
+        ),
+        (
+            "browser_vault_fill",
+            {"target": "browser", "url": "https://app.example.test/login", "eng_dir": str(eng)},
+        ),
+        (
+            "browser_back",
+            {"eng_dir": str(eng)},
+        ),
     ):
         blocked = hooks._pre_tool_call_hook(
             tool_name,
