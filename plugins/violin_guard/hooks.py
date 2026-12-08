@@ -21,7 +21,7 @@ from .gates.browser_scope import (
     check_browser_post_result,
     check_browser_pre_call,
 )
-from .gates.state_write_guard import check_state_file_write
+from .gates.state_write_guard import check_state_file_patch, check_state_file_write
 from .gates.terminal_policy import block_terminal_command
 
 _SESSION_ENGAGEMENTS: dict[str, str] = {}
@@ -154,6 +154,10 @@ def _pre_tool_call_hook(
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
         if write_block:
             return {"action": "block", "message": write_block}
+    if tool_name == "patch":
+        patch_block = check_state_file_patch(args)
+        if patch_block:
+            return {"action": "block", "message": patch_block}
     if tool_name in _TARGET_TOOLS or tool_name in _BROWSER_TARGET_TOOLS:
         blocked = _check_turn_binding(tool_name or "", args, kwargs)
         if blocked:
