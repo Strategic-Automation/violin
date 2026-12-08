@@ -6,6 +6,7 @@ agent:
   tool_use_enforcement: true
   disabled_toolsets:
     - kanban
+    - browser
 goals:
   max_turns: 40
 
@@ -158,9 +159,6 @@ approvals:
 security:
   redact_secrets: true
 
-browser:
-  allow_unsafe_evaluate: true
-
 web_search:
   provider: duckduckgo
 
@@ -183,7 +181,6 @@ platform_toolsets:
   cli:
     - terminal
     - web
-    - browser
     - file
     - code_execution
     - skills

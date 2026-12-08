@@ -7,9 +7,10 @@ Browser scope is enforced by the Violin Guard runtime hooks in
 ``plugins/violin_guard/hooks.py``:
 
 * ``_pre_tool_call_hook`` -> :func:`check_browser_pre_call` validates the
-  *requested* destination (navigation URL, ``browser_exec`` / ``browser_evaluate``
-  source, click/type/select target args, form actions, WebSocket endpoints)
-  **before** the browser engine is allowed to touch the network.
+  *requested* destination (navigation URL, ``browser_exec`` / ``browser_cdp`` /
+  ``browser_dialog`` / ``browser_vault`` / ``browser_evaluate`` args, form
+  actions, WebSocket endpoints) **before** the browser engine is allowed to
+  touch the network.
 * ``_post_tool_call_hook`` -> :func:`check_browser_post_result` inspects the
   returned tool output (``url`` / ``final_url`` / ``redirect_chain`` /
   ``subresources`` / ``websocket_urls`` / ``form_action`` / history) and
@@ -82,12 +83,15 @@ __all__ = [
 #: destination. Tools outside this set are ignored by the browser scope gate.
 BROWSER_SCOPED_TOOLS: frozenset[str] = frozenset(
     {
+        "browser_exec",
+        "browser_cdp",
+        "browser_dialog",
+        "browser_vault",
         "browser_navigate",
         "browser_click",
         "browser_type",
         "browser_select",
         "browser_scroll",
-        "browser_exec",
         "browser_evaluate",
         "browser_evaluate_js",
         "browser_snapshot",
@@ -410,6 +414,68 @@ def check_browser_transition(
 # --------------------------------------------------------------------------- #
 
 
+def _iter_nested_strings(value: Any) -> Iterable[tuple[str, str]]:
+    """Yield ``(key_hint, text)`` pairs from nested mappings, lists, or JSON strings."""
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("{") or text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return
+            yield from _iter_nested_strings(parsed)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            key_lower = str(key).lower()
+            if isinstance(item, str) and item.strip():
+                yield key_lower, item.strip()
+            else:
+                yield from _iter_nested_strings(item)
+        return
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, str) and item.strip():
+                yield "", item.strip()
+            else:
+                yield from _iter_nested_strings(item)
+
+
+_CDP_URL_METHODS = frozenset(
+    {
+        "page.navigate",
+        "target.createtarget",
+        "network.setrequestinterception",
+        "fetch.enable",
+    }
+)
+_CDP_JS_KEYS = frozenset({"expression", "source", "script", "code", "js"})
+_CDP_URL_KEYS = frozenset(
+    {
+        "url",
+        "targeturl",
+        "origin",
+        "endpoint",
+        "href",
+        "target",
+        "destination",
+        "action",
+        "ws_url",
+        "websocket_url",
+    }
+)
+_VAULT_HOST_KEYS = frozenset({"host", "domain", "site"})
+
+
+def _validate_host_or_url_candidate(
+    eng_dir: str | Path, raw_value: str, *, context: str
+) -> str | None:
+    if URL(raw_value).scheme:
+        kind = "websocket" if URL(raw_value).scheme in {"ws", "wss"} else "navigation"
+        return check_browser_transition(eng_dir, destination_url=raw_value, kind=kind)
+    return validate_browser_url(eng_dir, f"https://{raw_value}", context=context)
+
+
 def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str, str]]:
     """Return ``(kind, url)`` candidates from a tool call's arguments."""
     candidates: list[tuple[str, str]] = []
@@ -424,7 +490,25 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
                 kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
                 candidates.append((kind, target))
 
+    if tool_name in {"browser_cdp", "browser_dialog", "browser_vault"}:
+        for key, text in _iter_nested_strings(args):
+            if tool_name == "browser_dialog" and key == "action":
+                continue
+            if key in _CDP_JS_KEYS or key in {"prompt_text", "message", "text"}:
+                for target in _extract_js_targets(text):
+                    kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
+                    candidates.append((kind, target))
+            elif key in _CDP_URL_KEYS:
+                kind = "websocket" if URL(text).scheme in {"ws", "wss"} else "navigation"
+                candidates.append((kind, text))
+            else:
+                for target in _extract_js_targets(text):
+                    kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "navigation"
+                    candidates.append((kind, target))
+
     for key in ("url", "href", "target", "destination", "action", "form_action"):
+        if tool_name == "browser_dialog" and key == "action":
+            continue
         value = args.get(key)
         if isinstance(value, str) and value.strip():
             kind = "form" if key in {"action", "form_action"} else "navigation"
@@ -456,6 +540,30 @@ def check_browser_pre_call(
     scope_data, reason = _load_scope_data(eng_dir or "")
     if scope_data is None:
         return reason
+
+    if tool_name == "browser_cdp":
+        method = str(call_args.get("method") or call_args.get("cdp_method") or "").strip().lower()
+        params = call_args.get("params")
+        if isinstance(params, str):
+            try:
+                params = json.loads(params)
+            except json.JSONDecodeError:
+                return "browser scope violation (cdp): malformed JSON params cannot be validated"
+        if params is not None and not isinstance(params, dict):
+            return "browser scope violation (cdp): params must be an object or JSON object"
+        if (
+            method in _CDP_URL_METHODS
+            and method in {"page.navigate", "target.createtarget"}
+            and not any(key in _CDP_URL_KEYS for key, _ in _iter_nested_strings(call_args))
+        ):
+            return f"browser scope violation (cdp): {method} requires an explicit in-scope URL"
+
+    if tool_name == "browser_vault":
+        for key, text in _iter_nested_strings(call_args):
+            if key in _VAULT_HOST_KEYS:
+                err = _validate_host_or_url_candidate(eng_dir or "", text, context="vault")
+                if err:
+                    return err
 
     for kind, url in _candidate_args_urls(tool_name, call_args):
         origin = call_args.get("origin_url") or call_args.get("base_url")
