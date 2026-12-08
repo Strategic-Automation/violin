@@ -63,11 +63,22 @@ _BROWSER_TARGET_TOOLS = {
     "browser_cdp",
     "browser_dialog",
     "browser_vault",
+    "browser_vault_list",
+    "browser_vault_unlock",
+    "browser_vault_fill",
+    "browser_vault_save_login",
+    "browser_vault_enter_code",
     "browser_navigate",
     "browser_click",
     "browser_type",
     "browser_select",
     "browser_scroll",
+    "browser_press",
+    "browser_vision",
+    "browser_console",
+    "browser_back",
+    "browser_snapshot",
+    "browser_get_images",
 }
 
 

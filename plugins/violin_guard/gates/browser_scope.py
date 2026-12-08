@@ -88,11 +88,19 @@ BROWSER_SCOPED_TOOLS: frozenset[str] = frozenset(
         "browser_cdp",
         "browser_dialog",
         "browser_vault",
+        "browser_vault_list",
+        "browser_vault_unlock",
+        "browser_vault_fill",
+        "browser_vault_save_login",
+        "browser_vault_enter_code",
         "browser_navigate",
         "browser_click",
         "browser_type",
         "browser_select",
         "browser_scroll",
+        "browser_press",
+        "browser_vision",
+        "browser_console",
         "browser_evaluate",
         "browser_evaluate_js",
         "browser_snapshot",
@@ -465,7 +473,18 @@ _CDP_URL_KEYS = frozenset(
         "websocket_url",
     }
 )
+_VAULT_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_vault",
+        "browser_vault_list",
+        "browser_vault_unlock",
+        "browser_vault_fill",
+        "browser_vault_save_login",
+        "browser_vault_enter_code",
+    }
+)
 _VAULT_HOST_KEYS = frozenset({"host", "domain", "site"})
+_VAULT_URL_KEYS = frozenset({"url", "origin"})
 
 
 def _validate_host_or_url_candidate(
@@ -484,36 +503,56 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
     if tool_name == "browser_navigate" and isinstance(args.get("url"), str):
         candidates.append(("navigation", args["url"]))
 
-    if tool_name in {"browser_exec", "browser_evaluate", "browser_evaluate_js"}:
-        source = args.get("code") or args.get("script") or args.get("js") or ""
+    if tool_name in {
+        "browser_exec",
+        "browser_evaluate",
+        "browser_evaluate_js",
+        "browser_console",
+    }:
+        source = (
+            args.get("expression")
+            if tool_name == "browser_console"
+            else (args.get("code") or args.get("script") or args.get("js"))
+        ) or ""
         if isinstance(source, str) and source.strip():
             for target in _extract_js_targets(source):
                 kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
                 candidates.append((kind, target))
 
-    if tool_name in {"browser_cdp", "browser_dialog", "browser_vault"}:
+    if tool_name in _VAULT_TOOLS:
+        # Vault tools take non-URL enum parameters like action ("list", "fill",
+        # ...) and target ("browser", "preview"); only inspect explicit URL/origin
+        # fields here (host/domain/site are checked via _VAULT_HOST_KEYS).
         for key, text in _iter_nested_strings(args):
-            if tool_name == "browser_dialog" and key == "action":
-                continue
-            if key in _CDP_JS_KEYS or key in {"prompt_text", "message", "text"}:
-                for target in _extract_js_targets(text):
-                    kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
-                    candidates.append((kind, target))
-            elif key in _CDP_URL_KEYS:
+            if key in _VAULT_URL_KEYS:
                 kind = "websocket" if URL(text).scheme in {"ws", "wss"} else "navigation"
                 candidates.append((kind, text))
-            else:
-                for target in _extract_js_targets(text):
-                    kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "navigation"
-                    candidates.append((kind, target))
+    else:
+        if tool_name in {"browser_cdp", "browser_dialog"}:
+            for key, text in _iter_nested_strings(args):
+                if tool_name == "browser_dialog" and key == "action":
+                    continue
+                if key in _CDP_JS_KEYS or key in {"prompt_text", "message", "text"}:
+                    for target in _extract_js_targets(text):
+                        kind = (
+                            "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
+                        )
+                        candidates.append((kind, target))
+                elif key in _CDP_URL_KEYS:
+                    kind = "websocket" if URL(text).scheme in {"ws", "wss"} else "navigation"
+                    candidates.append((kind, text))
+                else:
+                    for target in _extract_js_targets(text):
+                        kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "navigation"
+                        candidates.append((kind, target))
 
-    for key in ("url", "href", "target", "destination", "action", "form_action"):
-        if tool_name == "browser_dialog" and key == "action":
-            continue
-        value = args.get(key)
-        if isinstance(value, str) and value.strip():
-            kind = "form" if key in {"action", "form_action"} else "navigation"
-            candidates.append((kind, value))
+        for key in ("url", "href", "target", "destination", "action", "form_action"):
+            if tool_name == "browser_dialog" and key == "action":
+                continue
+            value = args.get(key)
+            if isinstance(value, str) and value.strip():
+                kind = "form" if key in {"action", "form_action"} else "navigation"
+                candidates.append((kind, value))
 
     websocket = args.get("websocket_url") or args.get("ws_url")
     if isinstance(websocket, str) and websocket.strip():
@@ -559,7 +598,7 @@ def check_browser_pre_call(
         ):
             return f"browser scope violation (cdp): {method} requires an explicit in-scope URL"
 
-    if tool_name == "browser_vault":
+    if tool_name in _VAULT_TOOLS:
         for key, text in _iter_nested_strings(call_args):
             if key in _VAULT_HOST_KEYS:
                 err = _validate_host_or_url_candidate(eng_dir or "", text, context="vault")

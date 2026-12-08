@@ -24,11 +24,22 @@ request interception can additionally install the injected route guard so the
 
 ### Scoped tool surface
 
-`BROWSER_SCOPED_TOOLS` names every browser tool the gate inspects, including
-current Hermes browser tools (`browser_exec`, `browser_cdp`, `browser_dialog`,
-`browser_vault`) alongside legacy `browser_navigate`, `browser_click`,
-`browser_type`, `browser_select`, `browser_scroll`, `browser_evaluate`,
-`browser_snapshot`, `browser_get_images`, and their tab/history siblings.
+`BROWSER_SCOPED_TOOLS` names every browser tool the gate inspects, covering:
+
+* **Current Hermes browser tools:** `browser_exec`, `browser_cdp`,
+  `browser_dialog`, `browser_vault`.
+* **Pinned (`f97608f178`) Hermes browser tools:** `browser_navigate`,
+  `browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`,
+  `browser_back`, `browser_press`, `browser_get_images`, `browser_vision`,
+  `browser_console`, `browser_vault_list`, `browser_vault_unlock`,
+  `browser_vault_fill`, `browser_vault_save_login`, `browser_vault_enter_code`.
+* **Legacy / compatibility aliases:** `browser_select`, `browser_evaluate`,
+  `browser_evaluate_js`, `browser_get_text`, `browser_get_html`,
+  `browser_get_console`, `browser_get_network`, `browser_screenshot`,
+  `browser_hover`, `browser_drag`, `browser_press_key`, `browser_wait_for`,
+  `browser_go_back`, `browser_go_forward`, `browser_tab`, `browser_new_tab`,
+  `browser_close_tab`, `browser_forward`.
+
 In `config.yaml`, the `browser` toolset is disabled by default until end-to-end
 CDP/renderer interception is wired in the runtime image.
 
