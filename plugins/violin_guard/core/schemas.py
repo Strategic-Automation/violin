@@ -27,6 +27,9 @@ from .schema_findings import (
     SubmitFindingArgsModel,
 )
 from .schema_tasks import (
+    HypothesisBatchItemModel as HypothesisBatchItemModel,
+)
+from .schema_tasks import (
     RecordHypothesisArgsModel,
     RecordPttArgsModel,
     ReviewBatchArgsModel,

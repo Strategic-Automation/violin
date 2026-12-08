@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ __all__ = [
     "find_by_id",
     "parse_hypotheses",
     "parse_hypotheses_from_text",
+    "update_hypotheses_batch",
     "update_hypothesis",
     "validate_hypothesis_record",
 ]
@@ -191,6 +193,173 @@ def validate_hypothesis_record(
     return errors
 
 
+def _resolve_batch_ids(
+    items: Sequence[dict[str, Any]],
+    existing_ids: set[str],
+    next_numeric_start: int,
+    *,
+    annotate_index: bool,
+) -> list[str]:
+    """Resolve explicit and sequential IDs for a batch, rejecting duplicate explicit IDs."""
+    seen_explicit: dict[str, int] = {}
+    explicit_by_index: dict[int, str] = {}
+    for index, fields in enumerate(items):
+        supplied_id = fields.get("id")
+        if supplied_id is None or not str(supplied_id).strip():
+            continue
+        try:
+            normalized_id = normalize_hypothesis_id(supplied_id)
+        except ValueError as exc:
+            if annotate_index:
+                raise ValueError(f"hypotheses[{index}] (id={supplied_id!r}): {exc}") from exc
+            raise
+        if normalized_id in seen_explicit:
+            first_index = seen_explicit[normalized_id]
+            raise ValueError(
+                f"hypotheses[{index}] (H-{normalized_id}): duplicate hypothesis id in batch "
+                f"(already specified at hypotheses[{first_index}])"
+            )
+        seen_explicit[normalized_id] = index
+        explicit_by_index[index] = normalized_id
+
+    reserved_ids = set(existing_ids) | set(seen_explicit)
+    next_numeric = next_numeric_start
+    resolved: list[str] = []
+    for index in range(len(items)):
+        if index in explicit_by_index:
+            resolved.append(explicit_by_index[index])
+            continue
+        candidate = str(next_numeric).zfill(3)
+        while candidate in reserved_ids:
+            next_numeric += 1
+            candidate = str(next_numeric).zfill(3)
+        reserved_ids.add(candidate)
+        next_numeric += 1
+        resolved.append(candidate)
+    return resolved
+
+
+def _apply_hypothesis_updates(
+    path: Path,
+    items: Sequence[dict[str, Any]],
+    *,
+    in_scope_hosts: set[str] | None = None,
+    scope_resolver: Callable[[int, str, str], set[str] | None] | None = None,
+    annotate_index: bool,
+) -> list[tuple[Hypothesis, str]]:
+    """Validate and apply one or more hypothesis updates in memory, then write once atomically."""
+    if not items:
+        raise ValueError("at least one hypothesis item is required")
+
+    original = read_markdown(path) if path.exists() else ""
+    hypotheses_list = parse_hypotheses_from_text(original)
+    ids = [hypothesis.id for hypothesis in hypotheses_list]
+    duplicate_ids = sorted({identifier for identifier in ids if ids.count(identifier) > 1})
+    if duplicate_ids:
+        raise ValueError(
+            "hypotheses.md contains duplicate IDs; repair the board before updating: "
+            + ", ".join(f"H-{identifier}" for identifier in duplicate_ids)
+        )
+
+    existing_ids = {hypothesis.id for hypothesis in hypotheses_list}
+    working_list = [dataclasses.replace(hypothesis) for hypothesis in hypotheses_list]
+    by_id = {hypothesis.id: hypothesis for hypothesis in working_list}
+    numeric_ids = [int(hyp.id) for hyp in working_list if hyp.id.isdigit()]
+    resolved_ids = _resolve_batch_ids(
+        items,
+        existing_ids,
+        max(numeric_ids, default=0) + 1,
+        annotate_index=annotate_index,
+    )
+
+    valid_fields = {field_obj.name for field_obj in dataclasses.fields(Hypothesis)}
+    engagement_dir = path.resolve().parent
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
+    results: list[tuple[Hypothesis, str]] = []
+    touched_ids: list[str] = []
+
+    for index, (fields, h_id) in enumerate(zip(items, resolved_ids, strict=True)):
+        if not h_id:
+            raise ValueError(
+                f"hypotheses[{index}]: id is required" if annotate_index else "id is required"
+            )
+        normalized_fields = {**fields, "id": h_id}
+        existing = by_id.get(h_id)
+        action = "updated" if h_id in existing_ids else "created"
+        existing_dict = existing.to_dict() if existing else {}
+        merged_fields = {**existing_dict, **normalized_fields}
+
+        init_kwargs = {
+            field_key: (field_val.strip() if isinstance(field_val, str) else field_val)
+            for field_key, field_val in merged_fields.items()
+            if field_key in valid_fields
+        }
+        if not init_kwargs.get("title"):
+            init_kwargs["title"] = f"Hypothesis {h_id}"
+        if not init_kwargs.get("status"):
+            init_kwargs["status"] = "Candidate"
+        temp = Hypothesis(**init_kwargs)
+
+        if scope_resolver is not None:
+            try:
+                item_scope = scope_resolver(index, h_id, temp.target)
+            except ValueError as exc:
+                if annotate_index:
+                    raise ValueError(f"hypotheses[{index}] (H-{h_id}): {exc}") from exc
+                raise
+        else:
+            item_scope = in_scope_hosts
+
+        errors = validate_hypothesis_record(
+            temp.to_dict(),
+            in_scope_hosts=item_scope,
+            engagement_dir=engagement_dir,
+        )
+        if errors:
+            detail = "; ".join(errors)
+            if annotate_index:
+                raise ValueError(f"hypotheses[{index}] (H-{h_id}): {detail}")
+            raise ValueError(detail)
+
+        if existing is None:
+            target = Hypothesis(id=h_id, title=temp.title)
+            working_list.append(target)
+            by_id[h_id] = target
+        else:
+            target = existing
+
+        for key, value in normalized_fields.items():
+            if key == "id":
+                continue
+            if hasattr(target, key):
+                if key == "title" and isinstance(value, str):
+                    value = value.strip() or temp.title
+                setattr(target, key, value)
+        if not str(target.title or "").strip():
+            target.title = temp.title
+        target.updated = now
+
+        touched_ids.append(h_id)
+        results.append((target, action))
+
+    # Rewrite file once, then verify every touched canonical ID persisted as a single block.
+    _rewrite_hypotheses(path, working_list)
+    persisted_by_id: dict[str, list[Hypothesis]] = {}
+    for hypothesis in parse_hypotheses(path):
+        persisted_by_id.setdefault(hypothesis.id, []).append(hypothesis)
+    for h_id in touched_ids:
+        expected_record = by_id[h_id]
+        persisted = persisted_by_id.get(h_id, [])
+        if len(persisted) != 1 or persisted[0].title != expected_record.title:
+            atomic_text(path, original)
+            raise ValueError(
+                f"hypothesis update integrity check failed for H-{h_id}; original board was "
+                "restored. The record did not persist as a single block — inspect the board's "
+                "hypothesis headings and HTML comments, then retry once they are consistent."
+            )
+    return results
+
+
 def update_hypothesis(
     path: Path, in_scope_hosts: set[str] | None = None, **fields: Any
 ) -> Hypothesis:
@@ -203,86 +372,35 @@ def update_hypothesis(
     threaded into ``validate_hypothesis_record`` so an out-of-scope target is
     rejected fail-closed instead of being written to the board.
     """
-    normalized_fields = dict(fields)
-    hypotheses_list = parse_hypotheses(path)
-    ids = [hypothesis.id for hypothesis in hypotheses_list]
-    duplicate_ids = sorted({identifier for identifier in ids if ids.count(identifier) > 1})
-    if duplicate_ids:
-        raise ValueError(
-            "hypotheses.md contains duplicate IDs; repair the board before updating: "
-            + ", ".join(f"H-{identifier}" for identifier in duplicate_ids)
-        )
-    supplied_id = fields.get("id")
-    if supplied_id:
-        normalized_fields["id"] = normalize_hypothesis_id(supplied_id)
-    else:
-        numeric_ids = [int(hyp.id) for hyp in hypotheses_list if hyp.id.isdigit()]
-        normalized_fields["id"] = str(max(numeric_ids, default=0) + 1).zfill(3)
-
-    h_id = normalized_fields["id"]
-    existing = next((hyp for hyp in hypotheses_list if hyp.id == h_id), None)
-    existing_dict = existing.to_dict() if existing else {}
-    merged_fields = {**existing_dict, **normalized_fields}
-
-    # Build the candidate record so we can validate before mutating the board.
-    valid_fields = {field_obj.name for field_obj in dataclasses.fields(Hypothesis)}
-    init_kwargs = {
-        field_key: (field_val.strip() if isinstance(field_val, str) else field_val)
-        for field_key, field_val in merged_fields.items()
-        if field_key in valid_fields
-    }
-    if not init_kwargs.get("title"):
-        init_kwargs["title"] = f"Hypothesis {init_kwargs.get('id', '')}"
-    if not init_kwargs.get("status"):
-        init_kwargs["status"] = "Candidate"
-    temp = Hypothesis(**init_kwargs)
-    errors = validate_hypothesis_record(
-        temp.to_dict(), in_scope_hosts=in_scope_hosts, engagement_dir=path.resolve().parent
+    results = _apply_hypothesis_updates(
+        path,
+        [fields],
+        in_scope_hosts=in_scope_hosts,
+        annotate_index=False,
     )
-    if errors:
-        raise ValueError("; ".join(errors))
+    return results[0][0]
 
-    h_id = temp.id
-    if not h_id:
-        raise ValueError("id is required")
 
-    # Find existing
-    target = None
-    for hypothesis in hypotheses_list:
-        if hypothesis.id == h_id:
-            target = hypothesis
-            break
+def update_hypotheses_batch(
+    path: Path,
+    items: Sequence[dict[str, Any]],
+    *,
+    in_scope_hosts: set[str] | None = None,
+    scope_resolver: Callable[[int, str, str], set[str] | None] | None = None,
+) -> list[tuple[Hypothesis, str]]:
+    """Validate and persist an atomic batch of hypothesis creates/updates.
 
-    if target is None:
-        # Create new
-        target = Hypothesis(id=h_id, title=temp.title)
-        hypotheses_list.append(target)
-
-    # Update fields
-    for key, value in normalized_fields.items():
-        if key == "id":
-            continue
-        if hasattr(target, key):
-            setattr(target, key, value)
-
-    # Always update timestamp
-    target.updated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
-
-    original = read_markdown(path) if path.exists() else ""
-
-    # Rewrite file, then verify the requested canonical ID was the sole record
-    # changed. A malformed board must fail closed rather than silently merging
-    # a new record into a neighbouring hypothesis.
-    _rewrite_hypotheses(path, hypotheses_list)
-    persisted = [hypothesis for hypothesis in parse_hypotheses(path) if hypothesis.id == h_id]
-    if len(persisted) != 1 or persisted[0].title != target.title:
-        atomic_text(path, original)
-        raise ValueError(
-            f"hypothesis update integrity check failed for H-{h_id}; original board was "
-            "restored. The record did not persist as a single block — inspect the board's "
-            "hypothesis headings and HTML comments, then retry once they are consistent."
-        )
-    return target
+    Loads one board snapshot, resolves explicit and sequential IDs, validates every
+    item (scope, phase, status, rejection, and runtime evidence rules) before any
+    disk write, and writes ``hypotheses.md`` once via ``atomic_text``.
+    """
+    return _apply_hypothesis_updates(
+        path,
+        items,
+        in_scope_hosts=in_scope_hosts,
+        scope_resolver=scope_resolver,
+        annotate_index=True,
+    )
 
 
 def _hypothesis_record_spans(
@@ -426,6 +544,16 @@ def _rewrite_hypotheses(path: Path, hypotheses_list: list[Hypothesis]) -> None:
         return
 
     _section_start, section_end = section
+    trailing_keep_ranges = [
+        (block.start, block.end)
+        for block in iter_markdown_blocks(source)
+        if block.kind == "table"
+        or (
+            block.kind == "protected"
+            and block.start < len(lines)
+            and lines[block.start].lstrip().startswith(("<!--", "```", "~~~"))
+        )
+    ]
     edits: list[tuple[int, int, str]] = []
     emitted: set[str] = set()
     for record, start, end in existing:
@@ -434,14 +562,33 @@ def _rewrite_hypotheses(path: Path, hypotheses_list: list[Hypothesis]) -> None:
         if updated is not None and record.id not in emitted:
             replacement = updated.to_markdown().replace("\n", newline)
             emitted.add(record.id)
-        # Preserve blank lines and separators owned by the document rather than the
-        # record so changing a record does not normalize its neighboring sections.
+        # Preserve blank lines, trailing Markdown tables, standalone protected blocks,
+        # and separators owned by the document rather than the record.
         content_end = end
-        while content_end > start and not lines[content_end - 1].strip():
-            content_end -= 1
+        while content_end > start:
+            line_idx = content_end - 1
+            stripped = lines[line_idx].strip()
+            if not stripped:
+                content_end -= 1
+                continue
+            containing = next(
+                (
+                    (b_start, b_end)
+                    for b_start, b_end in trailing_keep_ranges
+                    if b_start <= line_idx < b_end and b_start > start
+                ),
+                None,
+            )
+            if containing is not None:
+                content_end = containing[0]
+                continue
+            if stripped == "---":
+                content_end -= 1
+                continue
+            break
         edits.append((start, content_end, replacement))
 
-    pending = "".join(
+    pending = newline.join(
         requested[identifier].to_markdown().replace("\n", newline)
         for identifier in requested
         if identifier not in emitted
