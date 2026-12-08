@@ -1,8 +1,7 @@
-"""Foreground admission and burst budgets respect native Hermes deadlines."""
+"""Foreground admission and burst budgets respect public timeout configuration."""
 
 import json
-import sys
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,11 +11,8 @@ from plugins.violin_guard.handlers import exec_handlers
 
 @pytest.fixture
 def native_deadline(monkeypatch):
-    module = ModuleType("agent.deadline")
-    values = {"tools.concurrent_batch": 420, "tools.sequential_call": 420}
-    module.resolve_timeout = lambda key, **kwargs: values[key]
-    monkeypatch.setitem(sys.modules, "agent.deadline", module)
-    return values
+    monkeypatch.delenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", raising=False)
+    return {"env_var": "HERMES_CONCURRENT_TOOL_TIMEOUT_S"}
 
 
 @pytest.mark.parametrize("count", [3, 20])
@@ -87,9 +83,10 @@ def test_foreground_single_rejected_but_background_keeps_tracked_execution(
 
 def test_native_deadline_configuration_controls_budget(monkeypatch, native_deadline):
     monkeypatch.setattr(exec_handlers, "time", SimpleNamespace(monotonic=lambda: 0))
-    native_deadline["tools.concurrent_batch"] = 1000
     assert exec_handlers._foreground_deadline() == 390
-    native_deadline["tools.sequential_call"] = 1000
+    monkeypatch.setenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", "1000")
     assert exec_handlers._foreground_deadline() == 970
-    native_deadline.update({key: None for key in native_deadline})
+    monkeypatch.setenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", "0")
     assert exec_handlers._foreground_deadline() is None
+    monkeypatch.setenv("HERMES_CONCURRENT_TOOL_TIMEOUT_S", "not-a-number")
+    assert exec_handlers._foreground_deadline() == 390

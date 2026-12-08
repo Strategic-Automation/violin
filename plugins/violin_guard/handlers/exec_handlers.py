@@ -21,20 +21,17 @@ _MAX_COMMAND_FILE_BYTES = 64 * 1024
 
 def _foreground_deadline() -> float | None:
     """Leave time for termination and receipts before Hermes abandons dispatch."""
-    try:
-        from agent.deadline import resolve_timeout
-    except ImportError:
-        deadlines = [420.0]  # Standalone administrative CLI has no Hermes runtime.
-    else:
-        concurrent = resolve_timeout(
-            "tools.concurrent_batch", default=420.0, env_var="HERMES_CONCURRENT_TOOL_TIMEOUT_S"
-        )
-        deadlines = [
-            concurrent,
-            resolve_timeout("tools.sequential_call", default=concurrent),
-        ]
-    finite = [deadline for deadline in deadlines if deadline is not None]
-    return time.monotonic() + min(finite) - 30 if finite else None
+    raw_timeout = str(os.environ.get("HERMES_CONCURRENT_TOOL_TIMEOUT_S") or "").strip()
+    if raw_timeout.lower() in {"none", "off", "disabled", "0", "-1"}:
+        return None
+    timeout_s = 420.0
+    if raw_timeout:
+        try:
+            parsed = float(raw_timeout)
+        except ValueError:
+            parsed = 420.0
+        timeout_s = parsed if parsed > 0 else 420.0
+    return time.monotonic() + timeout_s - 30
 
 
 def _commands_from_file(eng_dir: str, value: str) -> list[str]:
