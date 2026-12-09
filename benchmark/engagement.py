@@ -42,8 +42,14 @@ _COVERAGE_OBLIGATIONS = (
 )
 
 
-def _scope_for_target(target: str) -> dict:
-    """Render the canonical benchmark fixture for one URL, domain, or IP target."""
+def _scope_for_target(target: str, assessment_depth: str | None = None) -> dict:
+    """Render the canonical benchmark fixture for one URL, domain, or IP target.
+
+    ``assessment_depth`` overrides ``engagement.assessment_depth`` for this run
+    only. The fixture on disk stays ``standard`` so the recorded protocol is
+    unchanged unless a caller explicitly asks for a deeper profile; the depth is
+    written into the scope the agent is given, where it is auditable.
+    """
     fixture_path = REPO_ROOT / "benchmark" / "targets" / "duck-store" / "scope.yaml"
     scope = copy.deepcopy(yaml.safe_load(fixture_path.read_text(encoding="utf-8")))
     raw_target = target.strip()
@@ -102,10 +108,14 @@ def _scope_for_target(target: str) -> dict:
     # inventory; the framework's coverage gate then requires an evidence-backed
     # matrix cell per obligation.
     scope.setdefault("engagement", {})["coverage_obligations"] = list(_COVERAGE_OBLIGATIONS)
+    if assessment_depth is not None:
+        scope.setdefault("engagement", {})["assessment_depth"] = assessment_depth
     return scope
 
 
-def init_benchmark_engagement(eng_dir: Path, target: str) -> None:
+def init_benchmark_engagement(
+    eng_dir: Path, target: str, assessment_depth: str | None = None
+) -> None:
     """Initialize benchmark engagement directory structure cleanly (idempotent reset)."""
     resolved_eng = eng_dir.resolve()
     resolved_engagements = (REPO_ROOT / "engagements").resolve()
@@ -151,7 +161,8 @@ def init_benchmark_engagement(eng_dir: Path, target: str) -> None:
 
     scope_yaml = eng_dir / "scope" / "scope.yaml"
     scope_yaml.write_text(
-        yaml.safe_dump(_scope_for_target(target), sort_keys=False), encoding="utf-8"
+        yaml.safe_dump(_scope_for_target(target, assessment_depth), sort_keys=False),
+        encoding="utf-8",
     )
     validation = validate_scope(scope_yaml)
     if validation.errors:
