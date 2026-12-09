@@ -116,6 +116,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Target identity, e.g. escape-duck-store-online:<UTC launch time> (not a reset)",
     )
     parser.add_argument(
+        "--assessment-depth",
+        choices=("quick", "standard", "deep"),
+        default=None,
+        help=(
+            "Coverage depth for this run only. Omitted keeps the target fixture's own depth "
+            "(standard), so the recorded protocol is unchanged and runs stay comparable."
+        ),
+    )
+    parser.add_argument(
         "--json-out",
         type=Path,
         help="Optional path to write benchmark results JSON",
@@ -291,7 +300,9 @@ def main() -> int:
     print(f"API Base       : {args.api_base}")
     print(f"Target         : {args.target}")
 
-    init_benchmark_engagement(eng_dir, args.target)
+    init_benchmark_engagement(
+        eng_dir, args.target, assessment_depth=getattr(args, "assessment_depth", None)
+    )
 
     signing_key = Ed25519PrivateKey.generate()
     signing_key_bytes = signing_key.private_bytes(
