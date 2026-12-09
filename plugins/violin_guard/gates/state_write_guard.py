@@ -22,6 +22,7 @@ Hook wiring (owned by ``hooks.py``, wired during merge): in
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -47,21 +48,12 @@ _PATCH_FILE_HEADER_RE = re.compile(
 )
 
 
-def _is_guard_state_target(candidate: str) -> bool:
-    cleaned = candidate.strip().strip("\"'").replace("\\", "/")
-    if not cleaned or cleaned == "/dev/null":
-        return False
-    name = Path(cleaned).name
-    if name == "hypotheses.md":
-        return True
-    if name == "ptt.md":
-        parts = [part for part in cleaned.split("/") if part and part != "."]
-        return (
-            len(parts) == 1
-            or "state" in parts[:-1]
-            or any(part.endswith("ptt.md") for part in parts[-1:])
-        )
-    return False
+def _guard_state_name(target: Path) -> str | None:
+    name = os.path.normcase(target.name)
+    if name in _GUARD_STATE_FILENAMES:
+        return name
+    name = os.path.normcase(target.resolve().name)
+    return name if name in _GUARD_STATE_FILENAMES else None
 
 
 def check_state_file_patch(args: Any) -> str | None:
@@ -135,17 +127,24 @@ def check_state_file_patch(args: Any) -> str | None:
             )
 
     for candidate in targets:
-        if _is_guard_state_target(candidate):
-            name = Path(candidate.strip().strip("\"'").replace("\\", "/")).name
-            if name == "hypotheses.md":
-                return (
-                    "refusing to patch hypotheses.md directly: it is a guard-owned board. "
-                    "Use violin_record_hypothesis (or violin_record_board_log) instead of patch"
-                )
+        cleaned = candidate.strip().strip("\"'").replace("\\", "/")
+        if not cleaned or cleaned == "/dev/null":
+            continue
+        try:
+            name = _guard_state_name(Path(cleaned))
+        except (OSError, RuntimeError, ValueError):
+            return "refusing patch: the destination could not be resolved"
+        if name is None:
+            continue
+        if name == "hypotheses.md":
             return (
-                "refusing to patch state/ptt.md directly: it is a guard-owned task tree. "
-                "Use violin_record_ptt (or violin_review_batch) instead of patch"
+                "refusing to patch hypotheses.md directly: it is a guard-owned board. "
+                "Use violin_record_hypothesis (or violin_record_board_log) instead of patch"
             )
+        return (
+            "refusing to patch state/ptt.md directly: it is a guard-owned task tree. "
+            "Use violin_record_ptt (or violin_review_batch) instead of patch"
+        )
 
     if not targets and any(name in patch_text for name in _GUARD_STATE_FILENAMES):
         return (
@@ -166,12 +165,20 @@ def check_state_file_write(
     ``None`` means the write is safe (or the file is not guard-owned). The check
     is fail-closed: a board that cannot be parsed counts as protected.
     """
-    target = Path(path)
     if confirm:
         return None
-    if target.name == "hypotheses.md":
+    if not isinstance(path, (str, Path)):
+        return "refusing malformed write_file call: path must be a string path"
+    target = Path(path)
+    try:
+        name = _guard_state_name(target)
+    except (OSError, RuntimeError, ValueError):
+        return "refusing write_file call: the destination could not be resolved"
+    if name is not None and not isinstance(content, str):
+        return f"refusing to overwrite {target.name}: content must be text"
+    if name == "hypotheses.md":
         return _check_hypothesis_board_write(target, content)
-    if target.name == "ptt.md":
+    if name == "ptt.md":
         return _check_ptt_write(target, content)
     return None
 
@@ -214,7 +221,7 @@ def _check_ptt_write(target: Path, content: str) -> str | None:
         return None
     try:
         existing_text = target.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         return f"refusing to overwrite {target.name}: existing file unreadable ({exc})"
     existing_ids = set(_PTT_ROW_ID.findall(existing_text))
     if not existing_ids:

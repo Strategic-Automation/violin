@@ -7,6 +7,7 @@ license: MIT
 platforms: [linux]
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, misconfiguration, deployment, observability, headers]
     related_skills: [pentest, web-app]
 ---
