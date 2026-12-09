@@ -120,3 +120,29 @@ def test_patch_guard_blocks_v4a_move_file_and_spaceless_headers() -> None:
     }
     assert check_state_file_patch(allowed_multifile_move) is None
     assert check_state_file_patch({"mode": 123, "path": "notes.md"}) is not None
+
+
+def test_write_hook_blocks_non_text_guard_state_content(tmp_path: Path) -> None:
+    ptt = tmp_path / "ptt.md"
+    original = "| PT-001 | [ ] | Task | Notes |\n"
+    ptt.write_text(original, encoding="utf-8")
+
+    decision = hooks._pre_tool_call_hook("write_file", {"path": str(ptt), "content": []})
+
+    assert decision is not None
+    assert decision["action"] == "block"
+    assert "content must be text" in decision["message"]
+    assert ptt.read_text(encoding="utf-8") == original
+
+
+def test_write_hook_blocks_replacing_undecodable_task_tree(tmp_path: Path) -> None:
+    ptt = tmp_path / "ptt.md"
+    original = b"\xff"
+    ptt.write_bytes(original)
+
+    decision = hooks._pre_tool_call_hook("write_file", {"path": str(ptt), "content": "new"})
+
+    assert decision is not None
+    assert decision["action"] == "block"
+    assert "existing file unreadable" in decision["message"]
+    assert ptt.read_bytes() == original

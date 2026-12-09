@@ -37,9 +37,11 @@ def test_bundled_skill_front_matter_is_valid_metadata() -> None:
     skill_files = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
     assert skill_files, "expected bundled skill files"
     for path in skill_files:
-        parts = path.read_text(encoding="utf-8").split("---", maxsplit=2)
-        assert len(parts) == 3 and not parts[0].strip(), f"{path}: missing front matter"
-        metadata = yaml.safe_load(parts[1])
+        lines = path.read_text(encoding="utf-8").splitlines()
+        assert lines and lines[0] == "---", f"{path}: missing front matter"
+        assert "---" in lines[1:], f"{path}: unclosed front matter"
+        end = lines.index("---", 1)
+        metadata = yaml.safe_load("\n".join(lines[1:end]))
         assert isinstance(metadata, dict), f"{path}: front matter must be a mapping"
         assert metadata.get("name") == path.parent.name, f"{path}: name must match directory"
         description = metadata.get("description")

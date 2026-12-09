@@ -166,9 +166,13 @@ def check_state_file_write(
     ``None`` means the write is safe (or the file is not guard-owned). The check
     is fail-closed: a board that cannot be parsed counts as protected.
     """
-    target = Path(path)
     if confirm:
         return None
+    if not isinstance(path, (str, Path)):
+        return "refusing malformed write_file call: path must be a string path"
+    target = Path(path)
+    if target.name in _GUARD_STATE_FILENAMES and not isinstance(content, str):
+        return f"refusing to overwrite {target.name}: content must be text"
     if target.name == "hypotheses.md":
         return _check_hypothesis_board_write(target, content)
     if target.name == "ptt.md":
@@ -214,7 +218,7 @@ def _check_ptt_write(target: Path, content: str) -> str | None:
         return None
     try:
         existing_text = target.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         return f"refusing to overwrite {target.name}: existing file unreadable ({exc})"
     existing_ids = set(_PTT_ROW_ID.findall(existing_text))
     if not existing_ids:
