@@ -33,6 +33,19 @@ def test_all_tracked_yaml_files_parse_with_explicit_utf8() -> None:
             yaml.safe_load(handle)
 
 
+def test_bundled_skill_front_matter_is_valid_metadata() -> None:
+    skill_files = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
+    assert skill_files, "expected bundled skill files"
+    for path in skill_files:
+        parts = path.read_text(encoding="utf-8").split("---", maxsplit=2)
+        assert len(parts) == 3 and not parts[0].strip(), f"{path}: missing front matter"
+        metadata = yaml.safe_load(parts[1])
+        assert isinstance(metadata, dict), f"{path}: front matter must be a mapping"
+        assert metadata.get("name") == path.parent.name, f"{path}: name must match directory"
+        description = metadata.get("description")
+        assert isinstance(description, str) and description.strip(), f"{path}: missing description"
+
+
 def test_phantom_tirith_dependency_is_absent_from_packaging() -> None:
     for rel in ("pyproject.toml", "uv.lock", "Dockerfile", "scripts/cli_environment.py"):
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")

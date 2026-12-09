@@ -4,7 +4,6 @@ description: "Test REST, GraphQL, SOAP, and WebSocket API surfaces."
 version: 0.1.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
     tags: [pentest, api, graphql, websocket, rest, soap]

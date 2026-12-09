@@ -4,7 +4,6 @@ description: "Test identity, authentication, authorization, and sessions."
 version: 2.0.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
     tags: [pentest, identity, authentication, authorization, session]

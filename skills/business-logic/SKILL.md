@@ -4,7 +4,6 @@ description: "Test workflows, state transitions, pricing, and concurrency."
 version: 0.1.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
     tags: [pentest, business-logic, workflow, race-condition, state]

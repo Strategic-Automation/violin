@@ -4,7 +4,6 @@ description: "Enumerate and assess TCP/UDP network services per host."
 version: 0.1.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
     tags: [pentest, network, services, tcp, udp, tls, enumeration, nmap]
