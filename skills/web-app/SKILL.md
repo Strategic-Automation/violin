@@ -7,6 +7,7 @@ license: MIT
 platforms: [linux]
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, web, owasp, injection, client-side]
     related_skills: [pentest, identity-auth, api-testing, business-logic]
 ---

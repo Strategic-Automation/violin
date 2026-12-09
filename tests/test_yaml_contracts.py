@@ -47,6 +47,12 @@ def test_bundled_skill_front_matter_is_valid_metadata() -> None:
         description = metadata.get("description")
         assert isinstance(description, str) and description.strip(), f"{path}: missing description"
 
+        hermes = metadata.get("metadata", {}).get("hermes", {})
+        requirements = hermes.get("requires_toolsets")
+        assert isinstance(requirements, list) and "violin_guard" in requirements, (
+            f"{path}: the skill must require the violin_guard toolset"
+        )
+
 
 def test_phantom_tirith_dependency_is_absent_from_packaging() -> None:
     for rel in ("pyproject.toml", "uv.lock", "Dockerfile", "scripts/cli_environment.py"):
