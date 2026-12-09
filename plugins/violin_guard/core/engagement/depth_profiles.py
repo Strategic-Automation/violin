@@ -92,6 +92,22 @@ _DEEP_DEPTH_OBLIGATIONS: tuple[tuple[str, str], ...] = (
         "depth:auth:session-and-privilege-matrix",
         "Multi-role authentication, session lifecycle, and privilege boundary verification.",
     ),
+    (
+        "depth:input:parameter-injection-matrix",
+        "Per-parameter injection and encoding coverage across every discovered query, form, "
+        "path, and JSON parameter on in-scope routes, including type-confusion and "
+        "filter/ordering parameters.",
+    ),
+    (
+        "depth:logic:business-rule-abuse",
+        "Business-rule and parameter-tampering abuse of every discovered state-changing flow: "
+        "pricing, discounts, credits and referral codes, shipping, and quantity or inventory.",
+    ),
+    (
+        "depth:client:stored-sink-verification",
+        "Stored and client-side sink verification: every persisted user-controlled field is "
+        "re-fetched and rendered as a second principal before the class is dispositioned.",
+    ),
 )
 
 _RECON_ACTION_KEYS = frozenset(
@@ -153,6 +169,24 @@ _FORBIDDEN_KEYWORDS_BY_OBLIGATION: dict[str, tuple[str, ...]] = {
         "auth testing",
         "session testing",
         "credential testing",
+        "vulnerability research",
+    ),
+    "depth:input:parameter-injection-matrix": (
+        "injection testing",
+        "input fuzzing",
+        "fuzzing",
+        "vulnerability research",
+    ),
+    "depth:logic:business-rule-abuse": (
+        "business logic abuse",
+        "abuse of business logic",
+        "workflow abuse",
+        "vulnerability research",
+    ),
+    "depth:client:stored-sink-verification": (
+        "stored cross-site scripting testing",
+        "stored xss testing",
+        "cross-site scripting testing",
         "vulnerability research",
     ),
 }
