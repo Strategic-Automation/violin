@@ -97,9 +97,7 @@ def _validated_replacement_task(
         active = replacement
     else:
         if replacement.status != "[~]":
-            raise ValueError(
-                f"replacement task {replacement_task_id!r} must be an active [~] task"
-            )
+            raise ValueError(f"replacement task {replacement_task_id!r} must be an active [~] task")
         active = replacement
     validate_pending_phases(active, pending, task_label="replacement task")
     return replacement

@@ -334,9 +334,7 @@ def rebind_pending_sync(
     def rebind(runtime: RuntimeState) -> dict[str, Any]:
         sync = _lane_sync(runtime, lane_id)
         if sync is None:
-            raise ValueError(
-                f"lane {normalize_lane(lane_id)!r} has no pending execution batch"
-            )
+            raise ValueError(f"lane {normalize_lane(lane_id)!r} has no pending execution batch")
         pending = sync.pending
         if pending is None:
             raise ValueError("no pending execution batch")

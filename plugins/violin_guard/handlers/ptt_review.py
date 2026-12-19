@@ -377,9 +377,7 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
                 )
                 if early_response is not None:
                     return early_response
-            return _execute_batch_review(
-                engagement, pending, args, review_skill, lane_id=lane_id
-            )
+            return _execute_batch_review(engagement, pending, args, review_skill, lane_id=lane_id)
     except (OSError, ValueError) as exc:
         return _json(
             "blocked",
