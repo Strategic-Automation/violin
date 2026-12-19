@@ -70,7 +70,7 @@ COPY plugins/violin_guard/plugin.yaml /tmp/violin_guard_plugin.yaml
 RUN git clone --depth 1 --branch "$HERMES_TAG" https://github.com/NousResearch/hermes-agent.git /opt/hermes-agent \
     && test "$(git -C /opt/hermes-agent rev-parse HEAD)" = "$HERMES_COMMIT" \
     && UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /opt/hermes-agent --frozen --no-dev --extra ddgs --python 3.14 \
-    && uv pip freeze --python /opt/hermes/bin/python > /tmp/hermes_constraints.txt \
+    && uv pip freeze --python /opt/hermes/bin/python | grep -Ev '^-e | @ file://' > /tmp/hermes_constraints.txt \
     && /opt/hermes/bin/python -c "from ruamel.yaml import YAML; data = YAML(typ='safe').load(open('/tmp/violin_guard_plugin.yaml', encoding='utf-8')); print('\n'.join(data['python_dependencies']))" > /tmp/violin_guard_reqs.txt \
     && uv pip install --python /opt/hermes/bin/python --no-upgrade -c /tmp/hermes_constraints.txt -r /tmp/violin_guard_reqs.txt \
     && rm -f /tmp/violin_guard_plugin.yaml /tmp/violin_guard_reqs.txt /tmp/hermes_constraints.txt
