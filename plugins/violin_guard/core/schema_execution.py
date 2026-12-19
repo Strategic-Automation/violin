@@ -46,7 +46,10 @@ class ExecArgsModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     eng_dir: str
-    scope: str = ""
+    scope: str = Field(
+        "",
+        description="Optional filesystem path to scope.yaml; omit to use the engagement's canonical scope/scope.yaml",
+    )
     phase: str
     command: str = Field(
         ..., description="Exact on-target command for any installed CLI executable"

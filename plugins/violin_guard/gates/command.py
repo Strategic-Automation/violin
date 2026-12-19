@@ -181,10 +181,11 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
     if semantic_lock:
         result.add_hint(
             "semantic anti-stuck lock active: five evidence-poor reviews suggest the "
-            "current technique is not yielding fresh evidence. Next action: record a "
+            "current technique is not yielding fresh evidence. To clear it: record a "
             "research attempt (violin_record_hypothesis ... research_attempted='true') "
-            "with a next_technique that differs from the current one, or attach fresh "
-            "evidence. This is a hint — execution still allowed."
+            "whose next_technique differs from the current one, or pass non-empty new "
+            "evidence_paths on your next violin_review_batch call. "
+            "This is a hint — execution is still allowed."
         )
 
     # 5. History staleness (duplicate detection)

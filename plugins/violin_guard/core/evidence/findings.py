@@ -177,6 +177,7 @@ def _verified_evidence_files(
 ) -> list[str]:
     """Resolve decisive-evidence files authenticated by the cited receipts."""
     valid: list[str] = []
+    unbound: list[str] = []
     evidence_root = (engagement / "evidence").resolve()
     receipt_root = (evidence_root / "executions").resolve()
     for value in dict.fromkeys(evidence_paths):
@@ -204,13 +205,16 @@ def _verified_evidence_files(
             hint = (
                 f" (sealed by: {', '.join(sealers)})"
                 if sealers
-                else "; include the receipt that sealed this file"
+                else " (include the receipt that sealed this file)"
             )
-            raise ValueError(
-                "evidence_paths must be authenticated by an execution receipt cited in "
-                f"receipt_paths; unbound evidence: {normalized!r}{hint}"
-            )
+            unbound.append(f"{normalized!r}{hint}")
+            continue
         valid.append(normalized)
+    if unbound:
+        raise ValueError(
+            "evidence_paths must be authenticated by an execution receipt cited in "
+            f"receipt_paths; unbound evidence: {'; '.join(unbound)}"
+        )
     return valid
 
 
