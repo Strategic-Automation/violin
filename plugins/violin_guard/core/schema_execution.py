@@ -192,6 +192,19 @@ class ExecBurstArgsModel(BaseModel):
             "that was not written is not authenticated evidence."
         ),
     )
+    background: bool = Field(
+        False,
+        description=(
+            "run the burst in a tracked background job and return immediately with a "
+            "burst_id instead of blocking on the foreground budget"
+        ),
+    )
+    max_parallel: int = Field(
+        1,
+        ge=1,
+        le=16,
+        description=("Maximum concurrent commands within the engagement target concurrency limit"),
+    )
 
 
 class ExecStatusArgsModel(BaseModel):
