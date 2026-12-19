@@ -71,6 +71,8 @@ def test_project_requires_python_supports_hermes_python_range() -> None:
     spec = SpecifierSet(project["requires-python"])
     for version in ("3.11.0", "3.13.0", "3.14.0"):
         assert spec.contains(version), f"requires-python {spec} must allow Python {version}"
+    assert not spec.contains("3.10.0")
+    assert not spec.contains("3.15.0")
 
 
 def test_plugin_dependencies_accept_hermes_v107_pinned_versions() -> None:
@@ -96,5 +98,8 @@ def test_plugin_dependencies_accept_hermes_v107_pinned_versions() -> None:
             f"{package} spec {plugin_specs[package]} must accept Hermes v1.0.7 pin {version}"
         )
     assert plugin_specs["psutil"].contains("8.0.0")
+    assert plugin_specs["cryptography"].contains("50.0.0")  # Hermes v0.21.5 exact pin
     assert plugin_specs["cryptography"].contains("51.0.1")
+    assert not plugin_specs["cryptography"].contains("49.9.9")
     assert plugin_specs["filelock"].contains("4.5.0")
+    assert not plugin_specs["filelock"].contains("4.2.9")

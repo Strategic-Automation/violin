@@ -10,7 +10,7 @@
 
 ### Security
 
-- Enforce turn binding across all `BROWSER_SCOPED_TOOLS` (closing 17 tools including `browser_evaluate`, `browser_new_tab`, `browser_tab`, `browser_get_html`, and `browser_get_network`), ignore caller-supplied `args.session_id` when hook `session_id` is absent, and fail closed on malformed destination URLs in `check_browser_transition`.
+- Enforce turn binding and fail-closed scope/quarantine checks across all built-in, MCP-namespaced (`mcp__*__browser_*`), and unlisted `browser_*` tools plus Hermes `desktop_preview`, `drive_preview`, and `computer_use`; inspect `expression` and `function` payloads in `browser_evaluate` / `browser_evaluate_js`; quarantine out-of-scope URLs nested inside Hermes `v1.0.7` `browser_exec` (`output`) and `browser_cdp` (`result`) payloads; ignore caller-supplied `args.session_id` when hook `session_id` is absent; and fail closed on malformed URLs across all browser scope helpers.
 
 ### Fixed
 
@@ -18,11 +18,11 @@
 - Block malformed `write_file` calls and undecodable task-tree overwrites in `state_write_guard`, and recognize state file aliases via `os.path.normcase` and path resolution (including symlinks).
 - Tighten `docs/BENCHMARKS.md` comparison protocol and token-cost reporting guidance.
 - Keep `plugins/violin_guard/plugin.yaml` dependency pins synchronized with `pyproject.toml`.
-- Align Violin with Hermes Agent `v1.0.7` (`364f6582025d`, Python `3.14`): pin `Dockerfile` to `v1.0.7` / Python `3.14` / `ddgs>=9.0.0,<10`, widen `requires-python` to `>=3.11,<3.15`, replace retired `web_search.provider: duckduckgo` with `web.search_backend: ddgs`, and disable the 17 new non-pentest bundled skills in `config.yaml`.
+- Align Violin with Hermes Agent `v1.0.7` (`364f6582025d`, Python `3.14`): sync Hermes in `Dockerfile` via `uv sync --frozen --no-dev --extra ddgs --python 3.14` and constrain Violin's plugin deps against Hermes's frozen pins, widen `requires-python` to `>=3.11,<3.15` (and add Python `3.14` to CI), replace retired `web_search.provider: duckduckgo` with `web.search_backend: ddgs`, and disable the 17 new non-pentest bundled skills in `config.yaml`.
 
 ### Changed
 
-- Lock `uv.lock` to `cryptography` `51.0.1`, `filelock` `4.5.0`, and dev dependency `ruff` `0.17.7` while declaring Hermes `v1.0.7`-compatible specifier ranges (`cryptography>=50.0.2,<52`, `filelock>=4.3.0,<5`) in `pyproject.toml` and `plugins/violin_guard/plugin.yaml`.
+- Declare Hermes `0.21.5`–`1.0.7`-compatible specifier ranges (`cryptography>=50.0.0,<52`, `filelock>=4.3.0,<5`) in `pyproject.toml` and `plugins/violin_guard/plugin.yaml` (preserving `CVE-2026-69247` and POSIX lock-race fix floors) alongside the Dependabot `uv.lock` updates (`cryptography` `51.0.1`, `filelock` `4.5.0`, dev `ruff` `0.17.7`; re-run `uv lock` online to refresh `requires-python` lock metadata).
 
 ## 4.2.0
 

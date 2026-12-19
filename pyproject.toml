@@ -5,7 +5,7 @@ description = "Supervised agentic Hermes penetration-testing profile"
 requires-python = ">=3.11,<3.15"
 dependencies = [
     "bashlex>=0.18,<1",
-    "cryptography>=50.0.2,<52",
+    "cryptography>=50.0.0,<52",
     "duckduckgo-search>=6.0.0",
     "filelock>=4.3.0,<5",
     "pydantic>=2.0,<3",
