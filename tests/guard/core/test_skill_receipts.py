@@ -190,7 +190,7 @@ def test_schema_one_receipts_are_not_migrated_or_reused(tmp_path: Path) -> None:
     assert binding is None
     assert "unavailable" in reason
     assert reservation.owner
-    assert data["schema_version"] == 3
+    assert data["schema_version"] == 4
     assert data["bindings"] == {}
 
 
