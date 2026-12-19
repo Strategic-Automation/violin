@@ -17,17 +17,28 @@ def test_dockerfile_installs_plugin_python_dependencies_with_specifiers() -> Non
 
     assert "COPY plugins/violin_guard/plugin.yaml /tmp/violin_guard_plugin.yaml" in dockerfile
     assert "python_dependencies" in dockerfile
+    assert "ARG HERMES_TAG=v1.0.7" in dockerfile
+    assert "ARG HERMES_COMMIT=364f6582025d4c9c85690e1030924699f175b02d" in dockerfile
     assert (
-        "uv pip install --python /opt/hermes/bin/python -r /tmp/violin_guard_reqs.txt" in dockerfile
+        "UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /opt/hermes-agent "
+        "--frozen --no-dev --extra ddgs --python 3.14" in dockerfile
     )
-    assert '"duckduckgo-search>=6.0.0"' in dockerfile
-    assert "rm -f /tmp/violin_guard_plugin.yaml /tmp/violin_guard_reqs.txt" in dockerfile
+    assert "from ruamel.yaml import YAML" in dockerfile
+    assert "grep -Ev '^-e | @ file://' > /tmp/hermes_constraints.txt" in dockerfile
+    assert (
+        "uv pip install --python /opt/hermes/bin/python --no-upgrade "
+        "-c /tmp/hermes_constraints.txt -r /tmp/violin_guard_reqs.txt" in dockerfile
+    )
+    assert (
+        "rm -f /tmp/violin_guard_plugin.yaml /tmp/violin_guard_reqs.txt /tmp/hermes_constraints.txt"
+        in dockerfile
+    )
 
 
 def test_dockerfile_does_not_install_unpinned_guard_dependencies() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-    for pkg in ("filelock", "bashlex", "netaddr", "yarl", "duckduckgo-search"):
+    for pkg in ("filelock", "bashlex", "netaddr", "yarl", "ddgs"):
         assert not re.search(rf"^\s*{re.escape(pkg)}\s*\\?$", dockerfile, re.MULTILINE), (
             f"Dockerfile must not install unpinned bare {pkg}"
         )
