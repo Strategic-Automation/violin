@@ -10,11 +10,20 @@ Release PRs (`dev` → `master`) must additionally list every issue the shipped 
 
 <!-- Required. Tick what you ran, or list the checks that cover this change. -->
 
+- Verification category: <!-- behavioural / release_contract / both — see scripts/test_categories.py -->
 - [ ] `uv run pytest`
 - [ ] `uv run ruff check .`
 - [ ] `uv run ruff format --check .`
 - [ ] `uv run python scripts/violin_guard.py check-release`
 - [ ] Manual verification: <!-- how did you confirm the change works? -->
+
+## Review
+
+<!-- Required for substantial changes: multi-module, guard/security, or release PRs. See CONTRIBUTING.md. Delete only for trivial, single-concern changes. -->
+
+- Reviewer: <!-- maintainer handle who reviewed, and whether they are independent of the author -->
+- What was checked: <!-- guard paths, schemas, or surfaces exercised, and the commands run -->
+- Exception (if any): <!-- why this merged without an independent reviewer, and the follow-up review owed -->
 
 ## Documentation and release surfaces
 
@@ -23,4 +32,5 @@ Release PRs (`dev` → `master`) must additionally list every issue the shipped 
 - [ ] User-facing behavior and examples match the current code.
 - [ ] New playbooks include Evidence, Stop Conditions, and Blocked Actions.
 - [ ] `distribution.yaml`, versions, and skill snapshots are updated when required.
+- [ ] `docs/TOOL_REFERENCE.md` and `docs/COMPATIBILITY.md` are updated when required.
 - [ ] No target data, credentials, engagement evidence, or generated artifacts are included.
