@@ -1,4 +1,4 @@
-"""#347: skill receipt schema v4 keeps one context generation per session."""
+"""Skill receipt schema v4 keeps one context generation per session."""
 
 from __future__ import annotations
 
