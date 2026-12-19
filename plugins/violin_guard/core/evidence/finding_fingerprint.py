@@ -208,7 +208,12 @@ def compute_finding_fingerprint(
     asset_key = _canonical_asset_key(corpus, target_host=target_host)
     if not asset_key:
         return ""
-    endpoint_key = _canonical_endpoint_key(corpus, endpoint=endpoint, parameter=parameter)
+    title_endpoint = (
+        _canonical_endpoint_key(title, endpoint=endpoint, parameter=parameter) if title else ""
+    )
+    endpoint_key = title_endpoint or _canonical_endpoint_key(
+        corpus, endpoint=endpoint, parameter=parameter
+    )
     if not endpoint_key:
         return ""
     digest = hashlib.sha256(f"{class_key}\x00{asset_key}\x00{endpoint_key}".encode()).hexdigest()
