@@ -245,7 +245,7 @@ def binding_readiness(
     # cross-session echo of another context's id does not read as ready.
     if str(binding.get("session_id") or "") != session_id:
         return None, "the skill binding belongs to a different session"
-    # Generation is tracked per session (#347), so compare the binding's
+    # Generation is tracked per session, so compare the binding's
     # generation against THIS session's context, never the legacy global
     # pointer; one session's reset must not stale another session's binding.
     current_gen = _get_session_generation(data, session_id)
