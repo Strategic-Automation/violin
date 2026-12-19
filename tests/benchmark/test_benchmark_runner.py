@@ -155,3 +155,41 @@ def test_initialized_recon_evidence_matches_the_playbook_layout(tmp_path: Path) 
 
     for subphase in ("passive", "tech", "active"):
         assert (engagement / "evidence" / "recon" / subphase).is_dir()
+
+
+def test_profile_provider_context_writes_only_selected_key_and_cleans_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from benchmark.run import _profile_provider_context
+
+    profile = tmp_path / "profiles" / "violin"
+    profile.mkdir(parents=True)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        "benchmark.run.subprocess.run",
+        lambda cmd, **_kw: calls.append(cmd),
+    )
+    args = parse_args(["--provider", "openrouter", "--model", "deepseek/deepseek-v4.1-flash"])
+    env = {
+        "HERMES_HOME": str(tmp_path),
+        "OPENROUTER_API_KEY": "test-openrouter-key",
+        "UNRELATED_SECRET": "must-not-leak",
+    }
+
+    with pytest.raises(RuntimeError, match="boom"), _profile_provider_context(args, env):
+        text = (profile / ".env").read_text(encoding="utf-8")
+        assert text == "OPENROUTER_API_KEY=test-openrouter-key\n"
+        assert "UNRELATED_SECRET" not in text
+        raise RuntimeError("boom")
+
+    assert not (profile / ".env").exists()
+    assert ["hermes", "-p", "violin", "config", "set", "model.provider", "openrouter"] in calls
+    assert [
+        "hermes",
+        "-p",
+        "violin",
+        "config",
+        "set",
+        "model.default",
+        "deepseek/deepseek-v4.1-flash",
+    ] in calls
