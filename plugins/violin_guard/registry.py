@@ -20,6 +20,7 @@ from .hooks import (
     _subagent_start_hook,
     _subagent_stop_hook,
     _transform_tool_result_hook,
+    set_in_delegated_child_resolver,
 )
 
 
@@ -210,6 +211,7 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
 def register(ctx: Any) -> None:
     """Called once by the plugin loader during discovery."""
     handlers.set_subagent_lifecycle_resolver(lambda: getattr(ctx, "subagent_lifecycle", None))
+    set_in_delegated_child_resolver(getattr(ctx, "in_delegated_child", None))
     for definition in TOOL_DEFINITIONS:
         ctx.register_tool(
             name=definition.name,
