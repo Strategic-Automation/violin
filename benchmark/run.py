@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -232,47 +233,204 @@ def _run_manifest(
     }
 
 
-def _profile_usage() -> dict[str, Any] | None:
-    """Token usage for this run, read from the profile's own session store.
+_STARTED_AT_SLACK_SECONDS = 60.0
 
-    The harness has no other view of the agent's tokens: the CLI records them in the
-    profile's ``state.db`` (``session_model_usage``) while every run artifact carries
-    only wall-clock. The benchmark profile is created inside this container for this
-    run, so every row belongs to it. Returns None when the store cannot be read, so a
-    missing metric degrades the report instead of invalidating the run.
-    """
+
+def _state_db_path() -> Path:
     profile_root = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
-    db_path = profile_root / "profiles" / "violin" / "state.db"
+    return profile_root / "profiles" / "violin" / "state.db"
+
+
+def _open_state_db(db_path: Path) -> sqlite3.Connection | None:
     if not db_path.is_file():
         return None
     try:
-        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-        try:
-            row = connection.execute(
-                "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), "
-                "COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(reasoning_tokens), 0), "
-                "COALESCE(SUM(api_call_count), 0), COALESCE(SUM(estimated_cost_usd), 0) "
-                "FROM session_model_usage"
-            ).fetchone()
-        finally:
-            connection.close()
+        return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     except sqlite3.Error:
         return None
-    if not row:
+
+
+def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    try:
+        return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
+    except sqlite3.Error:
+        return set()
+
+
+def _same_dir(value: Any, eng_dir: Path) -> bool:
+    if not value:
+        return False
+    try:
+        return os.path.normcase(str(Path(str(value)).resolve())) == os.path.normcase(
+            str(Path(eng_dir).resolve())
+        )
+    except OSError:
+        return False
+
+
+def _session_usage_baseline() -> frozenset[str] | None:
+    """Session ids that already exist *before* a run, or None when the store is unreadable.
+
+    ``session_model_usage`` accumulates a row per model per task for every session
+    the profile has ever run, so a whole-table sum charges this run for earlier ones
+    (#399). Snapshotting the ids present before the CLI starts lets us diff down to
+    the sessions this run actually created. An absent store means no prior sessions
+    (an empty baseline); a present-but-unreadable store returns None so the caller
+    treats usage as unavailable rather than inventing a baseline.
+    """
+    db_path = _state_db_path()
+    if not db_path.is_file():
+        return frozenset()
+    connection = _open_state_db(db_path)
+    if connection is None:
         return None
+    try:
+        session_columns = _table_columns(connection, "sessions")
+        usage_columns = _table_columns(connection, "session_model_usage")
+        if not session_columns and not usage_columns:
+            return None
+        ids: set[str] = set()
+        if "id" in session_columns:
+            ids.update(
+                str(row[0])
+                for row in connection.execute("SELECT id FROM sessions")
+                if row[0] is not None
+            )
+        if "session_id" in usage_columns:
+            ids.update(
+                str(row[0])
+                for row in connection.execute("SELECT DISTINCT session_id FROM session_model_usage")
+                if row[0] is not None
+            )
+        return frozenset(ids)
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+
+
+def _select_run_sessions(
+    connection: sqlite3.Connection,
+    candidates: set[str],
+    session_columns: set[str],
+    *,
+    eng_dir: Path | None,
+    since: float | None,
+) -> set[str] | None:
+    """Narrow the new session ids to the ones this run created, or None if ambiguous."""
+    placeholders = ",".join("?" for _ in candidates)
+    ordered = tuple(sorted(candidates))
+    if eng_dir is not None and "cwd" in session_columns:
+        matched = {
+            str(row[0])
+            for row in connection.execute(
+                f"SELECT id, cwd FROM sessions WHERE id IN ({placeholders})", ordered
+            )
+            if _same_dir(row[1], eng_dir)
+        }
+        if matched:
+            return matched
+    if since is not None and "started_at" in session_columns:
+        matched = {
+            str(row[0])
+            for row in connection.execute(
+                f"SELECT id, started_at FROM sessions WHERE id IN ({placeholders})", ordered
+            )
+            if row[1] is not None and float(row[1]) >= since - _STARTED_AT_SLACK_SECONDS
+        }
+        if matched:
+            return matched
+    if len(candidates) == 1:
+        return set(candidates)
+    return None
+
+
+def _attribute_run_usage(
+    *,
+    baseline: frozenset[str] | None,
+    eng_dir: Path | None = None,
+    since: float | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Token usage for the sessions this run created, or ``(None, reason)``.
+
+    The harness has no other view of the agent's tokens: the CLI records them in the
+    profile's ``state.db`` (``session_model_usage``) while every run artifact carries
+    only wall-clock. We sum rows for sessions that were absent from the pre-run
+    baseline and are attributable to this run (matching engagement cwd, or started
+    after the snapshot). Ambiguity returns ``None`` so a missing metric degrades the
+    report instead of charging this run for another session's spend or reporting a
+    bogus zero — a missing metric must stay distinguishable from ``0``.
+    """
+    if baseline is None:
+        return None, "no pre-run session baseline; run usage cannot be attributed"
+    connection = _open_state_db(_state_db_path())
+    if connection is None:
+        return None, "profile state.db is unreadable"
+    try:
+        usage_columns = _table_columns(connection, "session_model_usage")
+        if "session_id" not in usage_columns:
+            return None, "session_model_usage has no session_id column; attribution is ambiguous"
+        session_columns = _table_columns(connection, "sessions")
+        usage_ids = {
+            str(row[0])
+            for row in connection.execute("SELECT DISTINCT session_id FROM session_model_usage")
+            if row[0] is not None
+        }
+        candidates = usage_ids - set(baseline)
+        if not candidates:
+            return None, "no session usage recorded for this run"
+        run_ids = _select_run_sessions(
+            connection, candidates, session_columns, eng_dir=eng_dir, since=since
+        )
+        if run_ids is None:
+            return None, (
+                f"{len(candidates)} new sessions could not be attributed to this run; "
+                "refusing to over-count"
+            )
+        if not run_ids:
+            return None, "no session usage recorded for this run"
+        placeholders = ",".join("?" for _ in run_ids)
+        row = connection.execute(
+            "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), "
+            "COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(reasoning_tokens), 0), "
+            "COALESCE(SUM(api_call_count), 0), COALESCE(SUM(estimated_cost_usd), 0) "
+            f"FROM session_model_usage WHERE session_id IN ({placeholders})",
+            tuple(sorted(run_ids)),
+        ).fetchone()
+    except sqlite3.Error:
+        return None, "profile state.db could not be read"
+    finally:
+        connection.close()
+    if not row:
+        return None, "no session usage recorded for this run"
     input_tokens, output_tokens, cache_read, reasoning, calls, cost = row
     if not (input_tokens or output_tokens or calls):
-        return None
-    return {
-        "input_tokens": int(input_tokens),
-        "output_tokens": int(output_tokens),
-        "cache_read_tokens": int(cache_read),
-        "reasoning_tokens": int(reasoning),
-        "api_call_count": int(calls),
-        "total_tokens": int(input_tokens) + int(output_tokens),
-        "estimated_cost_usd": round(float(cost), 6),
-        "source": "profile/session_model_usage",
-    }
+        return None, "no token usage recorded for this run"
+    return (
+        {
+            "input_tokens": int(input_tokens),
+            "output_tokens": int(output_tokens),
+            "cache_read_tokens": int(cache_read),
+            "reasoning_tokens": int(reasoning),
+            "api_call_count": int(calls),
+            "total_tokens": int(input_tokens) + int(output_tokens),
+            "estimated_cost_usd": round(float(cost), 6),
+            "session_count": len(run_ids),
+            "source": "profile/session_model_usage",
+        },
+        None,
+    )
+
+
+def _profile_usage(
+    *,
+    baseline: frozenset[str] | None = None,
+    eng_dir: Path | None = None,
+    since: float | None = None,
+) -> dict[str, Any] | None:
+    """Run-scoped token usage for this run, or None when it cannot be attributed (#399)."""
+    usage, _reason = _attribute_run_usage(baseline=baseline, eng_dir=eng_dir, since=since)
+    return usage
 
 
 def main() -> int:
@@ -313,6 +471,8 @@ def main() -> int:
     manifest_path = eng_dir / "run-manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     env = _hermes_environment(args, eng_dir, signing_key_bytes)
+    usage_baseline = _session_usage_baseline()
+    usage_since = time.time()
 
     cmd = [
         "hermes",
@@ -386,7 +546,13 @@ def main() -> int:
     finished = datetime.now(UTC)
     runner["completed_at"] = finished.isoformat()
     runner["duration_seconds"] = round((finished - started).total_seconds(), 3)
-    runner["usage"] = _profile_usage()
+    usage, usage_reason = _attribute_run_usage(
+        baseline=usage_baseline, eng_dir=eng_dir, since=usage_since
+    )
+    runner["usage"] = usage
+    if usage is None:
+        runner["usage_status"] = "unavailable"
+        runner["usage_reason"] = usage_reason
 
     results: dict = {"schema_version": 2, "runner": runner, "valid": runner["valid"]}
     golden_path = REPO_ROOT / "benchmark" / "private" / "duck-store-golden.json"
