@@ -1,4 +1,4 @@
-"""Tests for subagent_start / subagent_stop hooks and child isolation (#346)."""
+"""Tests for subagent_start / subagent_stop hooks and child isolation."""
 
 from __future__ import annotations
 

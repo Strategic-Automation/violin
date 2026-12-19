@@ -1,4 +1,4 @@
-"""#346: locked session-lineage registry for parent/child subagent sessions."""
+"""Locked session-lineage registry for parent/child subagent sessions."""
 
 from __future__ import annotations
 
