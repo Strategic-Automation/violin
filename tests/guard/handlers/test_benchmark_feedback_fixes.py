@@ -1,0 +1,47 @@
+"""Regression tests for benchmark-reported guard feedback fixes."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from plugins.violin_guard.core.evidence.findings import _verified_evidence_files
+from plugins.violin_guard.core.schema_execution import ExecArgsModel
+from plugins.violin_guard.engine.code_execution_audit import parse_metadata
+from plugins.violin_guard.engine.execution_support import _attach_unproduced_diagnostics
+
+
+def test_execute_code_header_error_echoes_line_one() -> None:
+    parsed, err = parse_metadata("import json\nprint(1)\n")
+    assert parsed is None
+    assert err is not None and "saw line 1:" in err
+
+
+def test_exec_args_scope_description_names_canonical_omit_rule() -> None:
+    desc = ExecArgsModel.model_fields["scope"].description or ""
+    assert "scope.yaml" in desc and "omit" in desc.lower()
+
+
+def test_zero_byte_evidence_output_triggers_warning() -> None:
+    out = _attach_unproduced_diagnostics(
+        {
+            "executed": True,
+            "status": "completed",
+            "requested_evidence_outputs": ["evidence/a.txt"],
+            "declared_evidence_outputs": ["evidence/a.txt"],
+            "empty_evidence_outputs": ["evidence/a.txt"],
+        }
+    )
+    assert out["empty_evidence_outputs"] == ["evidence/a.txt"]
+    assert "zero-byte" in out["evidence_warning"]
+
+
+def test_verified_evidence_files_reports_all_unbound_paths(tmp_path: Path) -> None:
+    ev = tmp_path / "evidence"
+    ev.mkdir()
+    (ev / "a.txt").write_text("alpha", encoding="utf-8")
+    (ev / "b.txt").write_text("beta", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="evidence/a.txt.*evidence/b.txt"):
+        _verified_evidence_files(tmp_path, ["evidence/a.txt", "evidence/b.txt"], set())

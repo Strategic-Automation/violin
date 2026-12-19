@@ -174,7 +174,10 @@ def parse_metadata(source: object) -> tuple[dict[str, str] | None, str | None]:
     first_line = source.splitlines()[0] if source.splitlines() else ""
     match = _HEADER.fullmatch(first_line)
     if not match:
-        return None, "execute_code requires first-line metadata: " + _HEADER_FORM
+        return (
+            None,
+            f"execute_code requires first-line metadata: {_HEADER_FORM} (saw line 1: {first_line!r})",
+        )
     try:
         raw = json.loads(match.group(1))
     except json.JSONDecodeError as exc:
@@ -189,7 +192,13 @@ def parse_metadata(source: object) -> tuple[dict[str, str] | None, str | None]:
             cause = str(exc).strip()
             return None, _HEADER_ERROR + (f" Cause: {cause}" if cause else "")
         if not target or not session_id:
-            return None, _HEADER_ERROR
+            missing = [
+                name for name, val in (("target", target), ("session_id", session_id)) if not val
+            ]
+            return (
+                None,
+                f"{_HEADER_ERROR} Missing engagement state: {', '.join(missing)}.",
+            )
         raw["target"] = target
         raw["session_id"] = session_id
     elif set(raw) != _REQUIRED_FIELDS:
