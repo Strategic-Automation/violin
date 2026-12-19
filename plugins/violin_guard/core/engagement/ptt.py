@@ -27,6 +27,7 @@ __all__ = [
     "parse_ptt",
     "validate_ptt",
     "find_active_task",
+    "find_task_by_id",
     "task_matches_phase",
     "update_task",
     "update_tasks",
@@ -152,8 +153,17 @@ def _ptt_rows(source: str) -> list[tuple[PttTask, int]]:
     return rows
 
 
-def validate_ptt(tasks: list[PttTask]) -> PttValidationResult:
-    """Validate PTT tasks."""
+def validate_ptt(
+    tasks: list[PttTask], *, owned_active_tasks: set[str] | None = None
+) -> PttValidationResult:
+    """Validate PTT tasks.
+
+    With no ``owned_active_tasks`` the single-lane contract holds: exactly one
+    active ``[~]`` task is required. When ``owned_active_tasks`` is supplied
+    (multi-lane mode) any number of concurrent lanes may hold an active task, but
+    *every* ``[~]`` row's id must be owned by a lane or by the reviewing caller -
+    an unowned extra active task is rejected fail-closed.
+    """
     result = PttValidationResult(tasks=tasks)
     active_count = 0
     seen_ids = set()
@@ -177,14 +187,38 @@ def validate_ptt(tasks: list[PttTask]) -> PttValidationResult:
         if not task.title.strip():
             result.add_error(f"{task.id}: empty title")
 
-    if active_count == 0:
-        result.add_error(
-            "no active task ([~]) — exactly one required; use violin_record_ptt to open or reuse one"
-        )
-    elif active_count > 1:
-        result.add_error(f"multiple active tasks ({active_count}) — exactly one required")
+    if owned_active_tasks is None:
+        if active_count == 0:
+            result.add_error(
+                "no active task ([~]) — exactly one required; use violin_record_ptt to open or reuse one"
+            )
+        elif active_count > 1:
+            result.add_error(f"multiple active tasks ({active_count}) — exactly one required")
+    else:
+        owned = {str(task_id) for task_id in owned_active_tasks}
+        active_ids = [task.id for task in tasks if task.status == "[~]"]
+        unowned = [task_id for task_id in active_ids if task_id not in owned]
+        if not active_ids:
+            result.add_error(
+                "no active task ([~]) — at least one lane-owned active task is required"
+            )
+        if unowned:
+            result.add_error(
+                "active [~] task(s) not owned by an active lane: " + ", ".join(sorted(unowned))
+            )
 
     return result
+
+
+def find_task_by_id(tasks: list[PttTask], task_id: str) -> PttTask | None:
+    """Return the task with the given id, or ``None`` when absent."""
+    wanted = str(task_id or "").strip()
+    if not wanted:
+        return None
+    for task in tasks:
+        if task.id == wanted:
+            return task
+    return None
 
 
 def find_active_task(tasks: list[PttTask]) -> PttTask | None:

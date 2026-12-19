@@ -75,6 +75,52 @@ def handle_target(args, **kwargs):
     return _json("ok", value=value)
 
 
+def _build_lane_summary(
+    eng_dir: Path,
+    args: dict,
+    kwargs: dict,
+    *,
+    active,
+    pending: dict | None,
+    credit: int,
+) -> dict:
+    """Summarize the caller's lane (default when none is requested/present)."""
+    requested = ""
+    for source in (kwargs, args):
+        if isinstance(source, dict) and source.get("lane_id") is not None:
+            value = str(source.get("lane_id")).strip()
+            if value:
+                requested = value
+                break
+    if requested and requested != state.DEFAULT_LANE:
+        lane = state.get_lane(eng_dir, requested)
+        if lane is not None:
+            sync_obj = lane.get("sync")
+            lane_pending = bool(sync_obj.get("pending")) if isinstance(sync_obj, dict) else False
+            return {
+                "lane_id": requested,
+                "status": lane.get("status"),
+                "role": lane.get("role"),
+                "task_id": lane.get("task_id"),
+                "session_id": lane.get("session_id"),
+                "pending": lane_pending,
+                "sync_credit_remaining": state.sync_credit_remaining(
+                    eng_dir, None, lane_id=requested
+                ),
+                "updated_at": lane.get("updated_at"),
+            }
+    return {
+        "lane_id": state.DEFAULT_LANE,
+        "status": "active",
+        "role": "default",
+        "task_id": (pending.get("ptt_task_id") if pending else None)
+        or (active.id if active else None),
+        "session_id": state.resolve_session_id(eng_dir),
+        "pending": bool(pending),
+        "sync_credit_remaining": credit,
+    }
+
+
 def _evaluate_status_blockers(
     eng_dir: Path,
     bootstrap_result,
@@ -329,6 +375,10 @@ def handle_status(args, **kwargs):
         else None
     )
 
+    active_lanes = state.list_active_lanes(eng_dir)
+    lane_summary = _build_lane_summary(
+        eng_dir, args, kwargs, active=active, pending=pending, credit=credit
+    )
     payload: dict[str, object] = {
         "engagement": str(eng_dir),
         "assessment_depth": assessment_depth,
@@ -371,6 +421,8 @@ def handle_status(args, **kwargs):
         "handoffs": handoffs.handoff_status_summary(eng_dir),
         "deferred": deferred.deferred_status_summary(eng_dir),
         "runtime": runtime_backend.runtime_readiness(eng_dir),
+        "active_lanes": active_lanes,
+        "lane": lane_summary,
     }
     if tool_selection_payload is not None:
         payload["tool_selection"] = tool_selection_payload
