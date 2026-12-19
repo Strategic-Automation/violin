@@ -1,4 +1,4 @@
-"""Contracts for the tool reference and its manifest source of truth (#400).
+"""Contracts for the tool reference and its manifest source of truth.
 
 ``plugins/violin_guard/plugin.yaml`` ``provides_tools`` is the single source of
 truth for the tools Violin registers. ``docs/TOOL_REFERENCE.md`` is generated
