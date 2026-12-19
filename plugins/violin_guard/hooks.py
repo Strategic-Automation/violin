@@ -23,6 +23,7 @@ from .gates.browser_scope import (
 )
 from .gates.state_write_guard import check_state_file_patch, check_state_file_write
 from .gates.terminal_policy import block_terminal_command
+from .gates.untrusted_boundary import UNTRUSTED_EXTERNAL_TOOLS, wrap_untrusted_text
 
 _SESSION_ENGAGEMENTS: dict[str, str] = {}
 _SESSION_ENGAGEMENTS_LOCK = threading.Lock()
@@ -386,6 +387,8 @@ def _transform_tool_result_hook(
                         },
                         ensure_ascii=False,
                     )
+    if tool_name in UNTRUSTED_EXTERNAL_TOOLS and isinstance(result, str) and result:
+        return wrap_untrusted_text(result, tool_name=tool_name)
     return None
 
 
