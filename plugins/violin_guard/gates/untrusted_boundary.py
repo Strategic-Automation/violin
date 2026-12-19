@@ -11,6 +11,7 @@ Enabled by default; set ``VIOLIN_UNTRUSTED_BOUNDARY=0`` (or ``false`` / ``off``
 from __future__ import annotations
 
 import os
+import re
 import secrets
 
 _PROCESS_NONCE = secrets.token_hex(8)
@@ -29,10 +30,11 @@ def wrap_untrusted_text(text: str, *, tool_name: str, nonce: str | None = None) 
     if not text or not is_enabled():
         return text
     tag_nonce = nonce or _PROCESS_NONCE
-    # Neutralize any spoofed closing delimiter matching the active nonce.
-    safe_body = text.replace(
-        f"<<<END_UNTRUSTED_DATA nonce={tag_nonce}>>>",
+    # Neutralize any spoofed closing delimiter matching the active nonce (whitespace-tolerant).
+    safe_body = re.sub(
+        rf"<<<END_UNTRUSTED_DATA\s+nonce\s*=\s*{re.escape(tag_nonce)}\s*>>>",
         f"<<<END_UNTRUSTED_DATA nonce={tag_nonce} [escaped]>>>",
+        text,
     )
     return (
         f"<<<UNTRUSTED_DATA tool={tool_name} nonce={tag_nonce} "
