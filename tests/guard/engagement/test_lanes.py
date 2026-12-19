@@ -1,4 +1,4 @@
-"""Tests for lane-partitioned runtime state, PTT ownership, and cross-lane isolation (#348)."""
+"""Tests for lane-partitioned runtime state, PTT ownership, and cross-lane isolation."""
 
 from __future__ import annotations
 
