@@ -105,8 +105,40 @@ _UNC_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 _ASSIGNMENT_RE = re.compile(r"(?<![\w])([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(['\"]?)([^\s;|&]+)\2")
+_NETWORK_COMMANDS = frozenset(
+    {
+        "curl",
+        "ffuf",
+        "ftp",
+        "gobuster",
+        "httpx",
+        "hydra",
+        "nc",
+        "ncat",
+        "netcat",
+        "nikto",
+        "nmap",
+        "ping",
+        "scp",
+        "sftp",
+        "socat",
+        "sqlmap",
+        "ssh",
+        "telnet",
+        "wget",
+    }
+)
 _NETWORK_MODULE_RE = re.compile(
-    r"\b(?:http\.server|requests|httpx|urllib(?:\.request)?|socket(?:server)?|scapy|paramiko)\b",
+    r"\b(?:http\.(?:client|server)|requests|httpx|urllib(?:\.request)?|socket(?:server)?|"
+    r"scapy|paramiko|aiohttp|curl_cffi|websockets?|ftplib|smtplib|imaplib|poplib|"
+    r"telnetlib|xmlrpc\.client|nntplib|asyncio\.open_connection|ssl\.create_connection|"
+    r"dgram|undici)\b",
+    re.IGNORECASE,
+)
+_HEX_IPV4_RE = re.compile(r"0x[0-9a-f]{7,8}", re.IGNORECASE)
+_SHORT_IPV4_RE = re.compile(r"(?:\d{1,3}\.){1,2}\d{1,3}")
+_SUBPROCESS_NETWORK_CALL_RE = re.compile(
+    r"\b(?:subprocess|os\.system|os\.popen|os\.exec\w*|pty\.spawn)\b",
     re.IGNORECASE,
 )
 _COMMAND_SUBSTITUTION_RE = re.compile(r"\$\(|`")
@@ -182,6 +214,14 @@ def _word_is_target_literal(word: str) -> bool:
                 hostname and hostname.lower() not in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
             )
         except ValueError:
+            return True
+
+    # Scheme-less IPv4 with path (e.g. ``curl 10.0.0.1/admin``) is still a target literal.
+    if "/" in value and not value.startswith(("/", ".")):
+        host_part = value.split("/", 1)[0].rsplit("@", 1)[-1]
+        if host_part.count(":") == 1:
+            host_part = host_part.split(":", 1)[0]
+        if _IPV4_RE.fullmatch(host_part) and host_part not in {"127.0.0.1", "0.0.0.0"}:
             return True
 
     # Paths and ordinary local scripts are not host literals
@@ -270,6 +310,54 @@ def _is_local_package_import_check(seg: CommandSegment) -> bool:
     return bool(body) and all(isinstance(node, ast.Import | ast.ImportFrom) for node in body)
 
 
+def _word_is_obfuscated_ip(word: str) -> bool:
+    """Detect hex, decimal-integer, or shortened IPv4 literals passed to network tools."""
+    value = word.strip("'\"()[]{}<>,")
+    if "://" in value:
+        try:
+            authority = urlsplit(value).hostname or ""
+        except ValueError:
+            return True
+    else:
+        if value.startswith(("/", ".")):
+            return False
+        authority = value.split("/", 1)[0].rsplit("@", 1)[-1]
+        if authority.count(":") == 1:
+            authority = authority.split(":", 1)[0]
+    if _HEX_IPV4_RE.fullmatch(authority):
+        return True
+    if authority.isdigit() and 2**24 <= int(authority) <= 2**32 - 1:
+        return True
+    if _SHORT_IPV4_RE.fullmatch(authority):
+        parts = authority.split(".")
+        if len(parts) in {2, 3} and all(0 <= int(part) <= 255 for part in parts):
+            return True
+    return False
+
+
+def _python_invokes_network_tool(seg: CommandSegment) -> bool:
+    """Detect Python -c snippets launching a network CLI binary via subprocess/os.system."""
+    if not (seg.executable.startswith("python") or seg.executable == "py") or "-c" not in seg.words:
+        return False
+    index = seg.words.index("-c") + 1
+    if index >= len(seg.words):
+        return False
+    code = seg.words[index]
+    if not _SUBPROCESS_NETWORK_CALL_RE.search(code):
+        return False
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for token in node.value.strip().split():
+                cleaned = token.strip("'\"").rsplit("/", 1)[-1].lower()
+                if cleaned in _NETWORK_COMMANDS:
+                    return True
+    return False
+
+
 def _block_terminal_segment(seg: CommandSegment) -> str | None:
     segment_text = seg.raw_text
     executable = seg.executable
@@ -299,6 +387,19 @@ def _block_terminal_segment(seg: CommandSegment) -> str | None:
     ):
         return _message("network-capable script primitive detected in the raw terminal command")
 
+    if _python_invokes_network_tool(seg):
+        return _message("script invokes a network CLI binary in the raw terminal command")
+
+    if executable in _NETWORK_COMMANDS and any(
+        _word_is_obfuscated_ip(word) for word in seg.words[1:]
+    ):
+        return _message("obfuscated IP literal detected in a raw network command")
+
+    if executable in _NETWORK_COMMANDS and any(
+        "$" in word or "`" in word for word in seg.words[1:]
+    ):
+        return _message("dynamic target expansion detected in a raw network command")
+
     # Package/source retrieval is allowed for local setup (for example git
     # clone or pip install).  URLs and host literals in all other commands are
     # treated as target interaction and must use the typed guard.
@@ -315,6 +416,7 @@ def _block_terminal_segment(seg: CommandSegment) -> str | None:
         and url_hosts
         and all(_is_known_source_host(host) for host in url_hosts)
         and not _IPV4_RE.search(segment_text)
+        and not any(_word_is_target_literal(word) and "://" not in word for word in seg.words[1:])
     ):
         return None
 
@@ -351,10 +453,16 @@ def block_terminal_command(command: str) -> str | None:
     # program *source*, not executed shell tokens — payload URLs there are
     # data, not connection targets, and are intentionally not scanned.)
     head, body = split_heredoc_body(command)
-    if body is not None and _shell_consumes_heredoc(head):
-        message = block_terminal_command(body)
-        if message:
-            return message
+    if body is not None:
+        if _shell_consumes_heredoc(head):
+            message = block_terminal_command(body)
+            if message:
+                return message
+        elif any(
+            seg.executable.startswith("python") or seg.executable == "py"
+            for seg in parse_bash_segments(head)
+        ) and (_NETWORK_MODULE_RE.search(body) or _SUBPROCESS_NETWORK_CALL_RE.search(body)):
+            return _message("network-capable script primitive detected in heredoc body")
 
     tainted_variables = {
         name

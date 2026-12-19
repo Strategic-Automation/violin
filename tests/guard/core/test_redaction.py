@@ -77,3 +77,34 @@ def test_redaction_is_stable_for_overlapping_and_already_redacted_values() -> No
     assert redact_text(expected) == expected
     assert redact_single_line(value) == expected.replace("\n", " ")
     assert redact_single_line(expected) == expected.replace("\n", " ")
+
+
+def test_redaction_covers_underscore_keys_short_and_quoted_bearer_url_creds_and_aws_keys() -> None:
+    sample = (
+        "client_secret=s3cr3t123 db_password=hunter2 session_token=tok999 "
+        "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCY "
+        "Authorization: Bearer short7 "
+        'Authorization: Bearer "quoted_secret_123" '
+        "Authorization: Bearer key:secret123456 "
+        "Authorization: token ghp_rawtoken12345 "
+        "https://alice:topsecret@example.test/api "
+        "AKIAIOSFODNN7EXAMPLE ASIAIOSFODNN7EXAMPLE "
+        "github_pat_1234567890abcdef1234567890"
+    )
+    redacted = redact_text(sample)
+    for leaked in (
+        "s3cr3t123",
+        "hunter2",
+        "tok999",
+        "wJalrXUtnFEMI",
+        "short7",
+        "quoted_secret_123",
+        "key:secret123456",
+        "ghp_rawtoken12345",
+        "topsecret",
+        "AKIAIOSFODNN7EXAMPLE",
+        "ASIAIOSFODNN7EXAMPLE",
+        "github_pat_1234567890abcdef1234567890",
+    ):
+        assert leaked not in redacted, f"leaked {leaked!r} in {redacted!r}"
+    assert redact_text(redacted) == redacted

@@ -547,14 +547,7 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
     if leaf == "browser_navigate" and isinstance(args.get("url"), str):
         candidates.append(("navigation", args["url"]))
 
-    if leaf in {
-        "browser_exec",
-        "browser_evaluate",
-        "browser_evaluate_js",
-        "browser_run_code",
-        "browser_console",
-        "drive_preview",
-    }:
+    if leaf.startswith("browser_") or leaf in _HERMES_EXTRA_BROWSER_TOOLS:
         for script_key in ("code", "script", "js", "expression", "function"):
             source = args.get(script_key)
             if isinstance(source, str) and source.strip():
@@ -684,22 +677,35 @@ _TRANSITION_BY_RESULT_KEY: dict[str, str] = {
 }
 
 
-def _coerce_result_mapping(result: Any) -> dict[str, Any] | None:
-    if isinstance(result, dict):
+def _coerce_result_mapping(result: Any) -> dict[str, Any] | list[Any] | None:
+    if isinstance(result, (dict, list)):
         return result
     if isinstance(result, str):
         text = result.strip()
-        if text.startswith("{"):
+        if text.startswith(("{", "[")):
             try:
                 parsed = json.loads(text)
             except json.JSONDecodeError:
                 return None
-            return parsed if isinstance(parsed, dict) else None
+            return parsed if isinstance(parsed, (dict, list)) else None
     return None
 
 
 _RESULT_TEXT_KEYS: frozenset[str] = frozenset(
-    {"output", "stdout", "stderr", "text", "message", "content"}
+    {
+        "body",
+        "content",
+        "data",
+        "html",
+        "message",
+        "output",
+        "result",
+        "snapshot",
+        "stderr",
+        "stdout",
+        "text",
+        "value",
+    }
 )
 
 
@@ -707,7 +713,7 @@ def _walk_result_mapping(
     obj: Any, *, depth: int = 0, inherited_kind: str | None = None
 ) -> Iterable[tuple[str, str]]:
     if depth > 8:
-        return
+        raise ValueError("browser result nesting exceeded maximum inspection depth")
     if isinstance(obj, dict):
         for raw_key, value in obj.items():
             key = str(raw_key).lower()
@@ -737,6 +743,9 @@ def _walk_result_mapping(
                 yield from _walk_result_mapping(
                     item, depth=depth + 1, inherited_kind=inherited_kind
                 )
+            elif isinstance(item, str) and item.strip():
+                for target in _extract_js_targets(item):
+                    yield inherited_kind or "navigation", target
 
 
 def _iter_result_urls(result: Any) -> Iterable[tuple[str, str]]:
@@ -765,10 +774,13 @@ def check_browser_post_result(
     if scope_data is None:
         return reason
 
-    for kind, url in _iter_result_urls(result):
-        error = check_browser_transition(eng_dir or "", destination_url=url, kind=kind)
-        if error:
-            return f"browser result quarantined: {error}"
+    try:
+        for kind, url in _iter_result_urls(result):
+            error = check_browser_transition(eng_dir or "", destination_url=url, kind=kind)
+            if error:
+                return f"browser result quarantined: {error}"
+    except ValueError as exc:
+        return f"browser result quarantined: {exc}"
     return None
 
 

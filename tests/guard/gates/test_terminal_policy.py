@@ -695,3 +695,25 @@ def test_command_after_heredoc_close_is_still_scanned() -> None:
 def test_inline_python_inspecting_recon_evidence_is_allowed() -> None:
     command = "python3 -c \"import json; data = json.load(open('evidence/recon/openapi.json'))\""
     assert _pre_tool_call_hook(tool_name="terminal", args={"command": command}) is None
+
+
+@pytest.mark.parametrize(
+    "raw_command",
+    [
+        "curl 10.0.0.1/admin",
+        "curl 167772161/admin",
+        "curl 0x0a000001/admin",
+        "curl 10.1/admin",
+        'curl https://github.com/ "$TARGET"',
+        "curl https://github.com/ 0x0a000001",
+        "curl https://github.com/ target.internal",
+        "python3 -c \"import os; os.system('env curl 10.0.0.1')\"",
+        "python3.12 -c \"import subprocess; subprocess.run(['curl', '10.0.0.1'])\"",
+        "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['curl', 'http://10.0.0.1'])\nEOF",
+    ],
+)
+def test_terminal_blocks_obfuscated_ips_known_source_bypass_and_python_exec_wrappers(
+    raw_command: str,
+) -> None:
+    result = _pre_tool_call_hook(tool_name="terminal", args={"command": raw_command})
+    assert result and result["action"] == "block", raw_command
