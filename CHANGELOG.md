@@ -10,7 +10,9 @@
 
 ### Security
 
-- Enforce turn binding and fail-closed scope/quarantine checks across all built-in, MCP-namespaced (`mcp__*__browser_*`), and unlisted `browser_*` tools plus Hermes `desktop_preview`, `drive_preview`, and `computer_use`; inspect `expression` and `function` payloads in `browser_evaluate` / `browser_evaluate_js`; quarantine out-of-scope URLs nested inside Hermes `v1.0.7` `browser_exec` (`output`) and `browser_cdp` (`result`) payloads; ignore caller-supplied `args.session_id` when hook `session_id` is absent; and fail closed on malformed URLs across all browser scope helpers.
+- Enforce turn binding and fail-closed scope/quarantine checks across all built-in, MCP-namespaced (`mcp__*__browser_*`), and unlisted `browser_*` tools plus Hermes `desktop_preview`, `drive_preview`, and `computer_use`; inspect `code`, `script`, `js`, `expression`, and `function` payloads across all browser/preview tools; quarantine out-of-scope URLs nested inside Hermes `v1.0.7` `browser_exec` (`output`), `browser_cdp` (`result`), and MCP `list`/JSON-array payloads (failing closed on excessive nesting); ignore caller-supplied `args.session_id` when hook `session_id` is absent; and fail closed on malformed URLs across all browser scope helpers.
+- Harden secret redaction for underscore-prefixed credential keys (`client_secret`, `db_password`, `session_token`, `aws_secret_access_key`), short/quoted/colon-containing `Bearer` tokens, `Authorization: token`, URL credentials, `x-api-key`, `sk-ant-`, `github_pat_`, and AWS `AKIA`/`ASIA` keys.
+- Harden raw `terminal` policy against obfuscated IPv4s (including scheme-less `/path` forms), dynamic `$VAR`/backtick expansion in network commands even alongside known-source URLs, `python* -c` subprocess/exec wrappers, and Python heredocs invoking network or subprocess primitives.
 
 ### Fixed
 
@@ -22,7 +24,7 @@
 
 ### Changed
 
-- Declare Hermes `0.21.5`–`1.0.7`-compatible specifier ranges (`cryptography>=50.0.0,<52`, `filelock>=4.3.0,<5`) in `pyproject.toml` and `plugins/violin_guard/plugin.yaml` (preserving `CVE-2026-69247` and POSIX lock-race fix floors) alongside the Dependabot `uv.lock` updates (`cryptography` `51.0.1`, `filelock` `4.5.0`, dev `ruff` `0.17.7`; re-run `uv lock` online to refresh `requires-python` lock metadata).
+- Declare Hermes `0.21.5`–`1.0.7`-compatible specifier ranges (`cryptography>=50.0.0,<52`, `filelock>=4.3.0,<5`) in `pyproject.toml` and `plugins/violin_guard/plugin.yaml` (preserving `CVE-2026-69247` and POSIX lock-race fix floors) and refresh `uv.lock` for `>=3.11,<3.15` (`cryptography` `51.0.1`, `filelock` `4.5.0`, dev `ruff` `0.17.7`).
 
 ## 4.2.0
 

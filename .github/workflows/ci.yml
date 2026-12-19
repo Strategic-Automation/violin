@@ -24,7 +24,7 @@ jobs:
         with:
           enable-cache: true
       - name: Install development dependencies
-        run: uv sync --dev
+        run: uv sync --dev --locked
       - name: Ruff lint
         run: uv run ruff check .
       - name: Ruff format
