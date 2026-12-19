@@ -25,7 +25,10 @@ jobs:
           fi
 
   release-issues:
-    if: github.event.pull_request.base.ref == 'master'
+    if: >-
+      github.event.pull_request.base.ref == 'master' &&
+      github.event.pull_request.head.ref == 'dev' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
