@@ -264,9 +264,7 @@ def list_active_children(
     """List active child sessions, optionally scoped to one parent."""
 
     data, _ = _load(_path(eng_dir))
-    parent_filter = (
-        str(parent_session_id).strip() if parent_session_id is not None else None
-    )
+    parent_filter = str(parent_session_id).strip() if parent_session_id is not None else None
     children: list[dict[str, Any]] = []
     for entry in data["sessions"].values():
         if not isinstance(entry, dict):
