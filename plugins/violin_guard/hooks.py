@@ -17,9 +17,9 @@ from .core.skills.skill_receipts import (
 )
 from .engine import code_execution_audit
 from .gates.browser_scope import (
-    BROWSER_SCOPED_TOOLS,
     check_browser_post_result,
     check_browser_pre_call,
+    is_browser_scoped_tool,
 )
 from .gates.state_write_guard import check_state_file_patch, check_state_file_write
 from .gates.terminal_policy import block_terminal_command
@@ -170,11 +170,11 @@ def _pre_tool_call_hook(
         patch_block = check_state_file_patch(args)
         if patch_block:
             return {"action": "block", "message": patch_block}
-    if tool_name in _TARGET_TOOLS or tool_name in BROWSER_SCOPED_TOOLS:
+    if tool_name in _TARGET_TOOLS or is_browser_scoped_tool(tool_name):
         blocked = _check_turn_binding(tool_name or "", args, kwargs)
         if blocked:
             return {"action": "block", "message": blocked}
-    if tool_name in BROWSER_SCOPED_TOOLS:
+    if is_browser_scoped_tool(tool_name):
         browser_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
         browser_block = check_browser_pre_call(tool_name, args, browser_eng_dir)
         if browser_block:
@@ -318,7 +318,7 @@ def _transform_tool_result_hook(
     **kwargs: Any,
 ) -> str | None:
     """Quarantine out-of-scope browser output or audit-failed execute_code results."""
-    if tool_name in BROWSER_SCOPED_TOOLS:
+    if is_browser_scoped_tool(tool_name):
         browser_args = args if isinstance(args, dict) else {}
         session_id = str(kwargs.get("session_id") or "")
         browser_eng_dir = str(
