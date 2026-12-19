@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Violin Report Viewer — offline review</title>
+<meta name="description" content="Offline, read-only security report review dashboard. No network access.">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --ink: #14171c;
+    --muted: #5b6472;
+    --line: #d9dee6;
+    --accent: #1f6feb;
+    --sel: #e7f0ff;
+    --crit: #b42318;
+    --high: #c2410c;
+    --med: #b7791f;
+    --low: #2f855a;
+    --info: #475569;
+    --unknown: #6b7280;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --ink: #e6edf3;
+      --muted: #9aa4b2;
+      --line: #2a313c;
+      --accent: #58a6ff;
+      --sel: #1c2a41;
+      --crit: #ff7b72;
+      --high: #ffa657;
+      --med: #e3b341;
+      --low: #7ee787;
+      --info: #a5b0bd;
+      --unknown: #8b949e;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
+  body {
+    font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    padding: 1rem clamp(0.75rem, 3vw, 2rem) 3rem;
+  }
+  h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
+  h2 { font-size: 1.05rem; margin: 1rem 0 0.5rem; }
+  .sub { color: var(--muted); margin: 0 0 0.75rem; }
+  .header {
+    display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start;
+    justify-content: space-between; margin-bottom: 0.75rem;
+  }
+  .axes { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .chip {
+    border: 1px solid var(--line); border-radius: 999px; padding: 0.15rem 0.6rem;
+    font-size: 0.78rem; background: var(--panel);
+  }
+  .chip b { font-weight: 600; }
+  .import { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .import label {
+    cursor: pointer; border: 1px solid var(--accent); color: var(--accent);
+    border-radius: 6px; padding: 0.3rem 0.7rem; font-size: 0.85rem; background: transparent;
+  }
+  .import input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .toolbar {
+    display: grid; grid-template-columns: minmax(160px, 2fr) repeat(3, minmax(120px, 1fr));
+    gap: 0.5rem; margin: 0.75rem 0;
+  }
+  @media (max-width: 640px) { .toolbar { grid-template-columns: 1fr 1fr; } }
+  input[type="search"], select {
+    width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--line);
+    border-radius: 6px; background: var(--panel); color: var(--ink); font: inherit;
+  }
+  .count { color: var(--muted); font-size: 0.82rem; margin: 0 0 0.5rem; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; }
+  @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } }
+  .banner {
+    border: 1px solid var(--crit); color: var(--crit); background: var(--panel);
+    border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.25rem 0 0.75rem; font-size: 0.9rem;
+  }
+  .banner[hidden] { display: none; }
+  ul.findings { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+  .card {
+    border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px;
+    background: var(--panel); padding: 0.6rem 0.7rem; cursor: pointer;
+  }
+  .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .card[aria-selected="true"] { background: var(--sel); }
+  .card .top { display: flex; gap: 0.5rem; align-items: baseline; justify-content: space-between; }
+  .card .id { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.8rem; }
+  .card .title { font-weight: 600; }
+  .sev { font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; }
+  .sev-critical { color: var(--crit); }
+  .sev-high { color: var(--high); }
+  .sev-medium { color: var(--med); }
+  .sev-low { color: var(--low); }
+  .sev-info { color: var(--info); }
+  .sev-unknown { color: var(--unknown); }
+  .meta { color: var(--muted); font-size: 0.78rem; margin-top: 0.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .empty { color: var(--muted); padding: 1rem; text-align: center; }
+  .detail {
+    border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+    padding: 0.9rem 1rem; align-self: start;
+  }
+  .detail[hidden] { display: none; }
+  .detail dl { margin: 0.5rem 0; display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.8rem; font-size: 0.88rem; }
+  .detail dt { color: var(--muted); }
+  .detail dd { margin: 0; }
+  .detail .notes { margin: 0.4rem 0 0; padding-left: 1.1rem; }
+  .detail .notes li { margin-bottom: 0.25rem; }
+  .foot { color: var(--muted); font-size: 0.78rem; margin-top: 1.5rem; }
+  .close { float: right; border: 1px solid var(--line); background: transparent; color: var(--muted);
+    border-radius: 6px; cursor: pointer; font: inherit; padding: 0.1rem 0.5rem; }
+</style>
+</head>
+<body>
+<header class="header">
+  <div>
+    <h1 id="report-title">Violin Report Viewer</h1>
+    <p class="sub" id="report-sub">Offline, read-only review dashboard. Works from a local file with no network access.</p>
+  </div>
+  <div class="import">
+    <label for="import-file">Import report JSON</label>
+    <input id="import-file" type="file" accept="application/json,.json">
+    <button type="button" id="load-demo" class="chip">Load demo data</button>
+  </div>
+</header>
+
+<div class="banner" id="error-banner" role="alert" hidden></div>
+
+<div class="axes" id="axes" aria-label="Report status axes"></div>
+
+<section class="toolbar" aria-label="Filters">
+  <input id="search" type="search" placeholder="Search title, summary, evidence…  (press /)" aria-label="Search findings">
+  <select id="severity" aria-label="Filter by severity"><option value="">All severities</option></select>
+  <select id="review" aria-label="Filter by human review state"><option value="">All review states</option></select>
+  <select id="remediation" aria-label="Filter by remediation state"><option value="">All remediation states</option></select>
+</section>
+
+<p class="count" id="count"></p>
+
+<div class="layout">
+  <div>
+    <ul class="findings" id="findings" aria-label="Findings"></ul>
+    <p class="empty" id="empty" hidden>No findings match the current filters.</p>
+  </div>
+  <aside class="detail" id="detail" aria-live="polite" hidden></aside>
+</div>
+
+<p class="foot">
+  A valid execution receipt proves the command ran; it never marks a finding as human-approved.
+  Missing fields default to <b>unknown</b>. This page performs no network requests and does not modify imported files.
+</p>
+
+<script id="demo-data" type="application/json">
+{
+  "schema_version": 1,
+  "report": {
+    "title": "Security Assessment Report \u2014 http://127.0.0.1:18080",
+    "engagement": "demo-engagement",
+    "target": "http://127.0.0.1:18080",
+    "assessment_depth": "standard",
+    "generated_at": "2026-12-19T14:26:13.499292+00:00",
+    "summary": "This supervised assessment evaluated the pinned local loopback fixture violin-demo-fixture/1.0.0 (revision 2026-12-08-r1) at http://127.0.0.1:18080 under standard assessment depth. One confirmed Medium-severity security misconfiguration (FIND-001) was validated with an HMAC-SHA256 signed execution receipt and sealed HTTP response bytes, while unauthenticated private-note access on GET /api/v1/notes?id=2 was tested and confirmed enforced (HTTP 403 Forbidden).",
+    "limitations": "Isolated single-host loopback HTTP fixture (no external network); this deterministic demonstration exercises the Violin Guard evidence and closeout pipeline and is not a statistical benchmark score (see docs/BENCHMARKS.md).",
+    "methodology": [
+      {"gate": "information-gathering", "status": "tested", "note": "evidence/vuln-research/debug-config-probe.txt (H-001 validated)"},
+      {"gate": "configuration-deployment", "status": "tested", "note": "evidence/vuln-research/debug-config-probe.txt (H-001 validated)"},
+      {"gate": "authentication-session", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "authorization", "status": "tested", "note": "evidence/recon/notes-authz-probe.txt (HTTP 403 enforced)"},
+      {"gate": "input-validation", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "error-handling", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "cryptography", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "business-logic", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "client-side", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "api-testing", "status": "tested", "note": "evidence/vuln-research/debug-config-probe.txt (H-001 validated)"}
+    ],
+    "coverage": [
+      {"obligation": "get /api/v1/debug/config", "status": "tested", "disposition": "positive", "note": "evidence/vuln-research/debug-config-probe.txt (H-001: HTTP 200 unauthenticated debug config)"},
+      {"obligation": "get /api/v1/notes", "status": "tested", "disposition": "negative", "note": "evidence/recon/notes-authz-probe.txt (HTTP 403 Forbidden enforced)"}
+    ]
+  },
+  "human_review_status": "unknown",
+  "receipt_authenticity": "verified",
+  "evidence_completeness": "partial",
+  "findings": [
+    {
+      "id": "FIND-001",
+      "title": "Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)",
+      "severity": "Medium",
+      "human_review_status": "unknown",
+      "receipt_authenticity": "verified",
+      "evidence_completeness": "partial",
+      "remediation_state": "open",
+      "summary": "An unauthenticated GET request to /api/v1/debug/config on the pinned fixture (violin-demo-fixture/1.0.0) returned HTTP 200 OK exposing runtime debug configuration (debug_mode: true, strict_auth: false, allowed_origins: [\"*\"], synthetic_marker: \"DEMO_DEBUG_CONFIG_EXPOSED\"). Remediation: remove or restrict /api/v1/debug/config behind administrative authentication and disable debug diagnostics in runtime builds.",
+      "evidence_notes": [
+        "Authenticating receipt: evidence/executions/2026-12-19T142611-d721b7cb-debug-config-probe.json (receipt_validation=verified)",
+        "Declared evidence: evidence/vuln-research/debug-config-probe.txt (decisive HTTP 200 response bytes)",
+        "The declared evidence and the authenticating receipts are distinct sets: the receipts prove the command executed, while the declared evidence holds the decisive response bytes."
+      ]
+    }
+  ]
+}
+</script>
+
+<script id="viewer-core">
+"use strict";
+(function () {
+  var SEVERITIES = ["Critical", "High", "Medium", "Low", "Info"];
+  var REVIEW_STATUSES = ["unknown", "pending", "approved", "rejected"];
+  var REMEDIATION_STATES = ["open", "in_progress", "fixed", "accepted", "unknown"];
+  var SEVERITY_RANK = { Critical: 0, High: 1, Medium: 2, Low: 3, Info: 4 };
+
+  function asString(value) {
+    return typeof value === "string" ? value : "";
+  }
+
+  function normalizeSeverity(value) {
+    var text = asString(value).trim();
+    for (var i = 0; i < SEVERITIES.length; i++) {
+      if (SEVERITIES[i].toLowerCase() === text.toLowerCase() && text !== "") return SEVERITIES[i];
+    }
+    return "unknown";
+  }
+
+  function normalizeReview(value) {
+    var text = asString(value).trim().toLowerCase();
+    return REVIEW_STATUSES.indexOf(text) >= 0 && text !== "unknown" ? text : "unknown";
+  }
+
+  function normalizeRemediation(value) {
+    var text = asString(value).trim().toLowerCase();
+    return REMEDIATION_STATES.indexOf(text) >= 0 ? text : "unknown";
+  }
+
+  function normalizeAuthenticity(value) {
+    var text = asString(value).trim().toLowerCase();
+    return text === "verified" || text === "unverified" ? text : "unknown";
+  }
+
+  function normalizeCompleteness(value) {
+    var text = asString(value).trim().toLowerCase();
+    return text === "complete" || text === "partial" ? text : "unknown";
+  }
+
+  function noteList(value) {
+    if (!Array.isArray(value)) return [];
+    var out = [];
+    for (var i = 0; i < value.length; i++) {
+      var note = value[i];
+      if (typeof note === "string" && note.length) out.push(note);
+      else if (note && typeof note === "object") {
+        out.push(asString(note.text) || asString(note.note) || asString(note.summary));
+      }
+    }
+    return out.filter(Boolean);
+  }
+
+  function normalizeFinding(raw) {
+    var finding = raw && typeof raw === "object" ? raw : {};
+    return {
+      id: asString(finding.id) || asString(finding.finding_id) || "FIND-???",
+      title: asString(finding.title) || "(untitled finding)",
+      severity: normalizeSeverity(finding.severity),
+      human_review_status: normalizeReview(finding.human_review_status),
+      receipt_authenticity: normalizeAuthenticity(finding.receipt_authenticity),
+      evidence_completeness: normalizeCompleteness(finding.evidence_completeness),
+      remediation_state: normalizeRemediation(finding.remediation_state),
+      summary: asString(finding.summary),
+      evidence_notes: noteList(finding.evidence_notes || finding.notes || finding.evidence)
+    };
+  }
+
+  function normalizeReport(raw) {
+    var report = raw && typeof raw === "object" ? raw : {};
+    var meta = report.report && typeof report.report === "object" ? report.report : {};
+    var findings = Array.isArray(report.findings) ? report.findings.map(normalizeFinding) : [];
+    return {
+      schema_version: typeof report.schema_version === "number" ? report.schema_version : null,
+      report: {
+        title: asString(meta.title) || "Security report",
+        engagement: asString(meta.engagement) || asString(report.engagement),
+        target: asString(meta.target) || asString(report.target),
+        assessment_depth: asString(meta.assessment_depth),
+        generated_at: asString(meta.generated_at) || asString(report.created_at),
+        summary: asString(meta.summary),
+        limitations: asString(meta.limitations),
+        methodology: Array.isArray(meta.methodology) ? meta.methodology : [],
+        coverage: Array.isArray(meta.coverage) ? meta.coverage : []
+      },
+      human_review_status: normalizeReview(report.human_review_status),
+      receipt_authenticity: normalizeAuthenticity(report.receipt_authenticity),
+      evidence_completeness: normalizeCompleteness(report.evidence_completeness),
+      findings: findings
+    };
+  }
+
+  function parseReportText(text) {
+    if (typeof text !== "string" || !text.trim()) {
+      throw new Error("The imported file is empty.");
+    }
+    var data;
+    try {
+      data = JSON.parse(text);
+    } catch (err) {
+      throw new Error("The imported file is not valid JSON: " + (err && err.message ? err.message : "parse error"));
+    }
+    if (data === null || (typeof data !== "object")) {
+      throw new Error("The imported JSON must be an object or a list of findings.");
+    }
+    if (Array.isArray(data)) data = { findings: data };
+    return normalizeReport(data);
+  }
+
+  function severityRank(severity) {
+    return Object.prototype.hasOwnProperty.call(SEVERITY_RANK, severity) ? SEVERITY_RANK[severity] : 99;
+  }
+
+  function matchesFilters(finding, filters) {
+    var f = filters || {};
+    if (f.severity && finding.severity !== f.severity) return false;
+    if (f.review && finding.human_review_status !== f.review) return false;
+    if (f.remediation && finding.remediation_state !== f.remediation) return false;
+    var q = asString(f.search).trim().toLowerCase();
+    if (q) {
+      var haystack = [finding.id, finding.title, finding.summary, finding.severity]
+        .concat(finding.evidence_notes)
+        .join(" ")
+        .toLowerCase();
+      if (haystack.indexOf(q) === -1) return false;
+    }
+    return true;
+  }
+
+  function filterFindings(findings, filters) {
+    return (findings || []).filter(function (finding) {
+      return matchesFilters(finding, filters);
+    });
+  }
+
+  globalThis.ViewerCore = {
+    SEVERITIES: SEVERITIES,
+    REVIEW_STATUSES: REVIEW_STATUSES,
+    REMEDIATION_STATES: REMEDIATION_STATES,
+    normalizeFinding: normalizeFinding,
+    normalizeReport: normalizeReport,
+    parseReportText: parseReportText,
+    severityRank: severityRank,
+    matchesFilters: matchesFilters,
+    filterFindings: filterFindings
+  };
+})();
+</script>
+
+<script id="viewer-app">
+"use strict";
+(function () {
+  var Core = globalThis.ViewerCore;
+  if (!Core || typeof document === "undefined") return;
+
+  var els = {
+    title: document.getElementById("report-title"),
+    sub: document.getElementById("report-sub"),
+    axes: document.getElementById("axes"),
+    search: document.getElementById("search"),
+    severity: document.getElementById("severity"),
+    review: document.getElementById("review"),
+    remediation: document.getElementById("remediation"),
+    count: document.getElementById("count"),
+    list: document.getElementById("findings"),
+    empty: document.getElementById("empty"),
+    detail: document.getElementById("detail"),
+    banner: document.getElementById("error-banner"),
+    file: document.getElementById("import-file"),
+    demo: document.getElementById("load-demo")
+  };
+
+  var state = { report: null, filtered: [], selected: -1 };
+
+  function text(tag, value, className) {
+    var node = document.createElement(tag);
+    node.textContent = value == null ? "" : String(value);
+    if (className) node.className = className;
+    return node;
+  }
+
+  function labelize(value) {
+    return String(value).replace(/_/g, " ");
+  }
+
+  function fillSelect(select, values, allLabel) {
+    while (select.options.length > 1) select.remove(1);
+    values.forEach(function (value) {
+      var option = document.createElement("option");
+      option.value = value;
+      option.textContent = labelize(value);
+      select.appendChild(option);
+    });
+  }
+
+  function showError(message) {
+    els.banner.textContent = message;
+    els.banner.hidden = false;
+  }
+
+  function clearError() {
+    els.banner.textContent = "";
+    els.banner.hidden = true;
+  }
+
+  function addChip(label, value) {
+    var chip = document.createElement("span");
+    chip.className = "chip";
+    chip.appendChild(text("b", label + ": "));
+    chip.appendChild(document.createTextNode(labelize(value)));
+    els.axes.appendChild(chip);
+  }
+
+  function renderAxes(report) {
+    els.axes.textContent = "";
+    addChip("human review", report.human_review_status);
+    addChip("receipt authenticity", report.receipt_authenticity);
+    addChip("evidence completeness", report.evidence_completeness);
+    addChip("findings", report.findings.length);
+  }
+
+  function currentFilters() {
+    return {
+      search: els.search.value,
+      severity: els.severity.value,
+      review: els.review.value,
+      remediation: els.remediation.value
+    };
+  }
+
+  function renderList() {
+    els.list.textContent = "";
+    state.filtered.forEach(function (finding, index) {
+      var li = document.createElement("li");
+      li.className = "card sev-" + finding.severity.toLowerCase();
+      li.tabIndex = 0;
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", index === state.selected ? "true" : "false");
+      li.dataset.index = String(index);
+
+      var top = document.createElement("div");
+      top.className = "top";
+      var title = text("span", finding.title, "title");
+      var sev = text("span", finding.severity, "sev sev-" + finding.severity.toLowerCase());
+      top.appendChild(title);
+      top.appendChild(sev);
+      li.appendChild(top);
+
+      var meta = document.createElement("div");
+      meta.className = "meta";
+      meta.appendChild(text("span", finding.id, "id"));
+      meta.appendChild(text("span", labelize(finding.human_review_status).replace("unknown", "review: unknown")));
+      meta.appendChild(text("span", "remediation: " + labelize(finding.remediation_state)));
+      li.appendChild(meta);
+
+      li.addEventListener("click", function () {
+        state.selected = index;
+        renderList();
+        openDetail();
+      });
+      li.addEventListener("focus", function () {
+        state.selected = index;
+      });
+      els.list.appendChild(li);
+    });
+
+    els.empty.hidden = state.filtered.length !== 0;
+    els.count.textContent =
+      state.filtered.length + " of " + (state.report ? state.report.findings.length : 0) + " findings shown";
+  }
+
+  function row(term, value) {
+    var dt = document.createElement("dt");
+    dt.textContent = term;
+    var dd = document.createElement("dd");
+    dd.textContent = value;
+    return [dt, dd];
+  }
+
+  function openDetail() {
+    var finding = state.filtered[state.selected];
+    if (!finding) return;
+    els.detail.textContent = "";
+    els.detail.hidden = false;
+
+    var close = text("button", "Close", "close");
+    close.type = "button";
+    close.addEventListener("click", closeDetail);
+    els.detail.appendChild(close);
+
+    els.detail.appendChild(text("h2", finding.title));
+    var dl = document.createElement("dl");
+    [
+      ["ID", finding.id],
+      ["Severity", finding.severity],
+      ["Human review", labelize(finding.human_review_status)],
+      ["Receipt authenticity", labelize(finding.receipt_authenticity)],
+      ["Evidence completeness", labelize(finding.evidence_completeness)],
+      ["Remediation", labelize(finding.remediation_state)]
+    ].forEach(function (pair) {
+      row(pair[0], pair[1]).forEach(function (node) { dl.appendChild(node); });
+    });
+    els.detail.appendChild(dl);
+
+    els.detail.appendChild(text("h2", "Summary"));
+    els.detail.appendChild(text("p", finding.summary || "No summary provided."));
+
+    if (finding.evidence_notes.length) {
+      els.detail.appendChild(text("h2", "Evidence notes"));
+      var ul = document.createElement("ul");
+      ul.className = "notes";
+      finding.evidence_notes.forEach(function (note) {
+        ul.appendChild(text("li", note));
+      });
+      els.detail.appendChild(ul);
+    }
+  }
+
+  function closeDetail() {
+    els.detail.hidden = true;
+    els.detail.textContent = "";
+  }
+
+  function applyFilters() {
+    state.report = state.report;
+    state.filtered = Core.filterFindings(state.report.findings, currentFilters());
+    if (state.selected >= state.filtered.length) state.selected = state.filtered.length - 1;
+    renderList();
+    if (els.detail.hidden === false) openDetail();
+  }
+
+  function loadReport(report) {
+    state.report = report;
+    state.selected = report.findings.length ? 0 : -1;
+    els.title.textContent = report.report.title;
+    els.sub.textContent = [report.report.engagement, report.report.target, report.report.assessment_depth]
+      .filter(Boolean)
+      .join("  ·  ") || "Offline, read-only review dashboard.";
+    renderAxes(report);
+    applyFilters();
+    if (report.findings.length === 0) {
+      els.empty.hidden = false;
+      els.empty.textContent = "This report contains no findings.";
+    } else {
+      els.empty.textContent = "No findings match the current filters.";
+    }
+  }
+
+  function importText(textValue) {
+    try {
+      var report = Core.parseReportText(textValue);
+      clearError();
+      loadReport(report);
+    } catch (err) {
+      showError(err && err.message ? err.message : "Could not read the imported report.");
+    }
+  }
+
+  function move(delta) {
+    if (!state.filtered.length) return;
+    var next = state.selected + delta;
+    if (next < 0) next = 0;
+    if (next > state.filtered.length - 1) next = state.filtered.length - 1;
+    state.selected = next;
+    renderList();
+    var li = els.list.querySelector('[data-index="' + next + '"]');
+    if (li) li.focus();
+  }
+
+  document.addEventListener("keydown", function (event) {
+    var typing = event.target && /^(input|select|textarea)$/i.test(event.target.tagName || "");
+    if (event.key === "/" && !typing) {
+      event.preventDefault();
+      els.search.focus();
+      els.search.select();
+      return;
+    }
+    if (event.key === "Escape") {
+      if (!els.detail.hidden) closeDetail();
+      else if (els.search.value) { els.search.value = ""; applyFilters(); }
+      else if (typing) event.target.blur();
+      return;
+    }
+    if (typing) return;
+    if (event.key === "j" || event.key === "ArrowDown") { event.preventDefault(); move(1); }
+    else if (event.key === "k" || event.key === "ArrowUp") { event.preventDefault(); move(-1); }
+    else if (event.key === "Enter") { event.preventDefault(); openDetail(); }
+  });
+
+  ["search", "severity", "review", "remediation"].forEach(function (key) {
+    els[key].addEventListener("input", applyFilters);
+    els[key].addEventListener("change", applyFilters);
+  });
+
+  els.file.addEventListener("change", function () {
+    var file = els.file.files && els.file.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () { importText(String(reader.result)); };
+    reader.onerror = function () { showError("Could not read the selected file."); };
+    reader.readAsText(file);
+    els.file.value = "";
+  });
+
+  fillSelect(els.severity, Core.SEVERITIES, "All severities");
+  fillSelect(els.review, Core.REVIEW_STATUSES, "All review states");
+  fillSelect(els.remediation, Core.REMEDIATION_STATES, "All remediation states");
+
+  var demoNode = document.getElementById("demo-data");
+  try {
+    loadReport(Core.parseReportText(demoNode ? demoNode.textContent : "{}"));
+  } catch (err) {
+    showError("Embedded demo data could not be parsed.");
+  }
+
+  els.demo.addEventListener("click", function () {
+    clearError();
+    loadReport(Core.parseReportText(demoNode ? demoNode.textContent : "{}"));
+  });
+})();
+</script>
+</body>
+</html>
