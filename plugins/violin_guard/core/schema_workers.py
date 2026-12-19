@@ -33,6 +33,7 @@ WORKER_ROLES: tuple[str, ...] = tuple(ROLE_TOOLSETS)
 
 #: Toolsets that must never appear in any role allowlist.
 FORBIDDEN_TOOLSETS: frozenset[str] = frozenset({"terminal", "browser", "clarify", "delegation"})
+assert all(FORBIDDEN_TOOLSETS.isdisjoint(tools) for tools in ROLE_TOOLSETS.values())
 
 #: Default fan-out ceiling when ``scope.yaml`` names none.
 DEFAULT_MAX_CONCURRENT_WORKERS = 4

@@ -241,10 +241,7 @@ def _extract_js_targets(source: str) -> list[str]:
 def _scope_path_for(eng_dir: Path) -> Path:
     if eng_dir.is_file():
         return eng_dir
-    canonical = eng_dir / "scope" / "scope.yaml"
-    if canonical.exists():
-        return canonical
-    return canonical
+    return eng_dir / "scope" / "scope.yaml"
 
 
 def _load_scope_data(eng_dir: str | Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -332,6 +329,12 @@ def validate_browser_url(
     host = (parsed.host or "").lower().strip()
     if not host:
         return f"browser scope violation ({context}): URL {url!r} has no host"
+    if "%" in host or any(ord(ch) < 33 or ord(ch) == 127 for ch in host):
+        return _out_of_scope_message(
+            host,
+            context=context,
+            reason="encoded or control characters in host are rejected",
+        )
 
     port = parsed.port
     if port is not None and not (0 < int(port) < 65536):
@@ -589,6 +592,14 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
             if isinstance(value, str) and value.strip():
                 kind = "form" if key in {"action", "form_action"} else "navigation"
                 candidates.append((kind, value))
+        for key, text in _iter_nested_strings(args):
+            if leaf in {"browser_dialog", "desktop_preview", "drive_preview"} and key == "action":
+                continue
+            if key in {"url", "href", "target", "destination", "action", "form_action"}:
+                continue
+            if _scheme_of(text) in {"http", "https", "ws", "wss"}:
+                kind = "websocket" if _scheme_of(text) in {"ws", "wss"} else "navigation"
+                candidates.append((kind, text))
 
     websocket = args.get("websocket_url") or args.get("ws_url")
     if isinstance(websocket, str) and websocket.strip():
@@ -629,8 +640,7 @@ def check_browser_pre_call(
         if params is not None and not isinstance(params, dict):
             return "browser scope violation (cdp): params must be an object or JSON object"
         if (
-            method in _CDP_URL_METHODS
-            and method in {"page.navigate", "target.createtarget"}
+            method in {"page.navigate", "target.createtarget"}
             and not any(key in _CDP_URL_KEYS for key, _ in _iter_nested_strings(call_args))
         ):
             return f"browser scope violation (cdp): {method} requires an explicit in-scope URL"

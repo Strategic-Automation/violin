@@ -43,10 +43,14 @@ _DESTRUCTIVE_PATTERNS: list[tuple[str, str]] = [
         r"\brm\s+-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*\b",
         "destructive filesystem deletion (rm -fr) is blocked",
     ),
+    (
+        r"\brm\s+(?:[^\n]*\s)?(?:-r\b[^\n]*-f\b|-f\b[^\n]*-r\b|--recursive\b[^\n]*--force\b|--force\b[^\n]*--recursive\b)",
+        "destructive filesystem deletion (rm -r -f) is blocked",
+    ),
     (r"\bmkfs\.[a-z]+\b", "filesystem format (mkfs) is blocked"),
     (r"\bdd\b[^\n]*\bof=/dev/", "raw device overwrite (dd of=/dev/...) is blocked"),
     (r"\bwipefs\b", "filesystem wipe (wipefs) is blocked"),
-    (r"\bshred\b[^\n]*\b/dev/", "device shred is blocked"),
+    (r"\bshred\b[^\n]*\s/dev/", "device shred is blocked"),
     (r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", "fork bomb is blocked"),
     (r">\s*/dev/sd[a-z]", "overwriting a block device is blocked"),
     (r"\bchmod\s+-R\s+0", "recursive permission wipe (chmod -R 0...) is blocked"),
@@ -155,7 +159,7 @@ def check_skill_binding(
             "skill in THIS session (skill_view) so the binding is re-issued here, "
             "or pass the original session_id."
         )
-    # Generation is tracked per session (#347): compare the binding against the
+    # Generation is tracked per session: compare the binding against the
     # named session's own context entry, never the legacy global pointer, and
     # fail closed when that entry is absent or malformed.
     skills_doc = state.read_json(eng_dir / "state" / "skills.json")

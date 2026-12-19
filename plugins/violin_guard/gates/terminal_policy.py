@@ -469,7 +469,12 @@ def block_terminal_command(command: str) -> str | None:
         for name, _quote, value in _ASSIGNMENT_RE.findall(command)
         if _word_is_target_literal(value)
     }
-    for segment in parse_bash_segments(command):
+    segments = parse_bash_segments(command)
+    if any(seg.executable in {"xargs", "parallel"} for seg in segments) and any(
+        _has_target_literal_in_segment(seg) for seg in segments
+    ):
+        return _message("piped target host literal passed to xargs/parallel in raw terminal")
+    for segment in segments:
         if (
             tainted_variables
             and segment.executable not in _LOCAL_COMMANDS
