@@ -92,7 +92,14 @@ def check_child_write_protection(
     lane_id: str = "default",
 ) -> str | None:
     """Block delegated children from editing orchestrator files or another lane's evidence."""
-    if not is_child or tool_name not in {"write_file", "patch"}:
+    if not is_child or tool_name not in {
+        "write_file",
+        "patch",
+        "edit_file",
+        "str_replace",
+        "multi_edit",
+        "write",
+    }:
         return None
     if not isinstance(args, dict):
         return "delegated child write blocked: malformed tool arguments"
@@ -116,7 +123,7 @@ def check_child_write_protection(
             except ValueError:
                 rel = ""
             if rel:
-                rel_lower = rel.lower()
+                rel_lower = rel.split(":", 1)[0].lower()
                 if rel_lower in _PROTECTED_ORCHESTRATOR_RELPATHS or rel_lower.startswith(
                     "evidence/executions/"
                 ):
@@ -137,7 +144,7 @@ def check_child_write_protection(
                         f"another lane's evidence directory {parts[2]!r}"
                     )
                 continue
-        if os.path.normcase(resolved.name) in _PROTECTED_ORCHESTRATOR_BASENAMES:
+        if os.path.normcase(resolved.name.split(":", 1)[0]) in _PROTECTED_ORCHESTRATOR_BASENAMES:
             return (
                 f"delegated child write blocked for protected file {resolved.name!r}; "
                 f"use the matching violin_* tool or write under evidence/<phase>/{lane_id}/"
