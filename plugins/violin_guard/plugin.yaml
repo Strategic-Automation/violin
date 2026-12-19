@@ -1,5 +1,5 @@
 name: violin_guard
-version: 4.2.0
+version: 4.3.0
 manifest_version: 2
 api_version: 1
 requires_hermes: '>=0.21.5'
@@ -15,7 +15,7 @@ tags:
 kind: standalone
 python_dependencies:
   - bashlex>=0.18,<1
-  - cryptography>=45,<51
+  - cryptography>=50.0.0,<52
   - filelock>=4.3.0,<5
   - pydantic>=2.0,<3
   - psutil>=6.0.0,<9
