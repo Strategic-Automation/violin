@@ -1,4 +1,4 @@
-"""Contracts for the offline report viewer and its sanitized demo fixture (#404).
+"""Contracts for the offline report viewer and its sanitized demo fixture.
 
 The viewer ships as a single file that must work from ``file://`` with no network
 access. These checks pin that promise: no external resources, no dangerous DOM
