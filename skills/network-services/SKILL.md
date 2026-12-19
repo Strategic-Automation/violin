@@ -6,6 +6,7 @@ author: Violin
 license: MIT
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, network, services, tcp, udp, tls, enumeration, nmap]
     related_skills: [pentest, web-app, api-testing, identity-auth, misconfig]
 ---

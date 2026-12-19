@@ -6,6 +6,7 @@ author: Violin
 license: MIT
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, business-logic, workflow, race-condition, state]
     related_skills: [pentest, api-testing, identity-auth]
 ---

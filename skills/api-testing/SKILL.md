@@ -6,6 +6,7 @@ author: Violin
 license: MIT
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, api, graphql, websocket, rest, soap]
     related_skills: [pentest, identity-auth, web-app, business-logic, llm-security]
 ---
