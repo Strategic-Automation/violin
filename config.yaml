@@ -190,3 +190,7 @@ plugins:
 known_plugin_toolsets:
   cli:
     - violin_guard
+
+tools:
+  tool_search:
+    enabled: "off"
