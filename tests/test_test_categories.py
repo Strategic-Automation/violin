@@ -1,4 +1,4 @@
-"""Contracts for the test-category classifier (#396).
+"""Contracts for the test-category classifier.
 
 ``scripts/test_categories.py`` splits the suite into ``behavioural`` and
 ``release_contract`` files and reports the revision, environment, category
