@@ -184,6 +184,10 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
                 reduced["evidence_path"] = rel_str
                 reduced_outputs.append(reduced)
             extra["reduced_outputs"] = reduced_outputs
+        pending_sync = state.get_pending_sync(args["eng_dir"])
+        if pending_sync:
+            extra.setdefault("pending_batch_id", pending_sync.get("batch_id"))
+            extra.setdefault("pending_command_count", len(pending_sync.get("commands") or ()))
         return _json(
             "ok",
             execution_status=execution_status,
