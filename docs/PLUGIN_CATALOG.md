@@ -58,4 +58,6 @@ capabilities:
     - pre_llm_call
     - on_session_reset
     - on_session_finalize
+    - subagent_start
+    - subagent_stop
 ```
