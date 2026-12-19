@@ -25,9 +25,7 @@ _METHOD_PATH_RE = re.compile(
     r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^\s\"'<>\]\)]+)",
     re.IGNORECASE,
 )
-_BARE_PATH_RE = re.compile(
-    r"(?:^|[\s(\[\"'])(/[a-zA-Z0-9._~/%{}:-]+(?:\?[a-zA-Z0-9._~=&%-]+)?)"
-)
+_BARE_PATH_RE = re.compile(r"(?:^|[\s(\[\"'])(/[a-zA-Z0-9._~/%{}:-]+(?:\?[a-zA-Z0-9._~=&%-]+)?)")
 _PARAM_RE = re.compile(
     r"\b(?:param(?:eter)?|field|query\s+param(?:eter)?)\s*(?:=|:|\s+)\s*"
     r"[\"'`]?([a-zA-Z_][a-zA-Z0-9_.-]{0,63})[\"'`]?",
@@ -48,10 +46,24 @@ _CLASS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("open_redirect", re.compile(r"\b(?:open\s+redirect|cwe[-_\s]*601)\b", re.I)),
     ("path_traversal", re.compile(r"\b(?:path\s+traversal|lfi|cwe[-_\s]*22)\b", re.I)),
     ("mass_assignment", re.compile(r"\b(?:mass\s+assign(?:ment)?|cwe[-_\s]*915)\b", re.I)),
-    ("rce", re.compile(r"\b(?:remote\s+code\s+exec(?:ution)?|command\s+injection|rce|cwe[-_\s]*78)\b", re.I)),
+    (
+        "rce",
+        re.compile(
+            r"\b(?:remote\s+code\s+exec(?:ution)?|command\s+injection|rce|cwe[-_\s]*78)\b", re.I
+        ),
+    ),
     ("rate_limit", re.compile(r"\b(?:rate\s+limit(?:ing)?|cwe[-_\s]*770|cwe[-_\s]*307)\b", re.I)),
-    ("broken_access_control", re.compile(r"\b(?:broken\s+access\s+control|missing\s+auth(?:orization)?|cwe[-_\s]*862|cwe[-_\s]*863)\b", re.I)),
-    ("user_enumeration", re.compile(r"\b(?:user\s+enumeration|account\s+enumeration|cwe[-_\s]*204)\b", re.I)),
+    (
+        "broken_access_control",
+        re.compile(
+            r"\b(?:broken\s+access\s+control|missing\s+auth(?:orization)?|cwe[-_\s]*862|cwe[-_\s]*863)\b",
+            re.I,
+        ),
+    ),
+    (
+        "user_enumeration",
+        re.compile(r"\b(?:user\s+enumeration|account\s+enumeration|cwe[-_\s]*204)\b", re.I),
+    ),
 )
 
 
@@ -75,7 +87,9 @@ def _normalize_path(path: str) -> str:
 def _sorted_query_params(raw_query: str) -> list[str]:
     if not raw_query.strip():
         return []
-    names = {k.strip().lower() for k, _ in parse_qsl(raw_query, keep_blank_values=True) if k.strip()}
+    names = {
+        k.strip().lower() for k, _ in parse_qsl(raw_query, keep_blank_values=True) if k.strip()
+    }
     return sorted(names)
 
 
@@ -197,9 +211,7 @@ def compute_finding_fingerprint(
     endpoint_key = _canonical_endpoint_key(corpus, endpoint=endpoint, parameter=parameter)
     if not endpoint_key:
         return ""
-    digest = hashlib.sha256(
-        f"{class_key}\x00{asset_key}\x00{endpoint_key}".encode()
-    ).hexdigest()
+    digest = hashlib.sha256(f"{class_key}\x00{asset_key}\x00{endpoint_key}".encode()).hexdigest()
     return f"fp:{digest[:32]}"
 
 
