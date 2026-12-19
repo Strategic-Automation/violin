@@ -144,6 +144,7 @@ def check_child_write_protection(
             )
     return None
 
+
 # Canonical PTT task rows are the first cell of a pipe-table row, e.g.
 # ``| PT-001 | [ ] | Task | Notes |``. Prose references to ``PT-XXX`` are not
 # rows and must not be read as records.

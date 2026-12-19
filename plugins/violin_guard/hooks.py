@@ -56,6 +56,7 @@ def _is_delegated_child(eng_dir: str, session_id: str) -> bool:
             return sessions.is_child_session(eng_dir, session_id)
     return False
 
+
 _SESSION_ENGAGEMENTS: dict[str, str] = {}
 _SESSION_ENGAGEMENTS_LOCK = threading.Lock()
 _MAX_SESSION_ENGAGEMENTS = 256
