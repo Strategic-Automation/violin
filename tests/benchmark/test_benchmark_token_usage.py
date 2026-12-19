@@ -3,7 +3,7 @@
 The harness has no other view of the agent's tokens: the CLI writes them to the
 profile's ``state.db`` (``session_model_usage``) and every run artifact carries only
 wall-clock. Because that store accumulates rows for *every* session the profile has
-ever run, the read must be scoped to the sessions this run created (#399) — summing
+ever run, the read must be scoped to the sessions this run created — summing
 the whole table charges a run for earlier sessions. These tests pin the before/after
 diff, the ambiguity handling, the per-finding arithmetic, and the report rows.
 """

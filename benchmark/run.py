@@ -272,8 +272,8 @@ def _session_usage_baseline() -> frozenset[str] | None:
     """Session ids that already exist *before* a run, or None when the store is unreadable.
 
     ``session_model_usage`` accumulates a row per model per task for every session
-    the profile has ever run, so a whole-table sum charges this run for earlier ones
-    (#399). Snapshotting the ids present before the CLI starts lets us diff down to
+    the profile has ever run, so a whole-table sum charges this run for earlier ones.
+    Snapshotting the ids present before the CLI starts lets us diff down to
     the sessions this run actually created. An absent store means no prior sessions
     (an empty baseline); a present-but-unreadable store returns None so the caller
     treats usage as unavailable rather than inventing a baseline.
@@ -428,7 +428,7 @@ def _profile_usage(
     eng_dir: Path | None = None,
     since: float | None = None,
 ) -> dict[str, Any] | None:
-    """Run-scoped token usage for this run, or None when it cannot be attributed (#399)."""
+    """Run-scoped token usage for this run, or None when it cannot be attributed."""
     usage, _reason = _attribute_run_usage(baseline=baseline, eng_dir=eng_dir, since=since)
     return usage
 
