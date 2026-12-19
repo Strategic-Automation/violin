@@ -56,7 +56,7 @@ def _evidence_lines(record: dict[str, Any]) -> list[str]:
     finding rests on. Both sets are rendered, the difference between them is
     stated when they are not identical (rather than dropping either), and a
     finding with no declared evidence is visibly marked under the
-    ``evidence_complete`` semantics of #124.
+    ``evidence_complete`` semantics.
     """
     receipts = list(record.get("receipt_paths") or [])
     evidence = list(record.get("evidence_paths") or [])
