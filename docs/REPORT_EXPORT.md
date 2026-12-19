@@ -2,7 +2,7 @@
 
 `scripts/export_report_package.py` ships a report as a **self-contained, redacted,
 self-verifying package** so a recipient can review it offline with zero workspace
-access. It mirrors the two-phase split of ARTEX's `artex-evidence-verify`:
+access. It separates package production from offline verification:
 
 * **`export`** builds a portable ZIP (or directory) holding the approved report,
   the attachments you *explicitly* select, and a `manifest.json` recording each

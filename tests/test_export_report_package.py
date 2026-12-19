@@ -1,4 +1,4 @@
-"""Contracts for the redacted offline report package export and verifier (#402).
+"""Contracts for the redacted offline report package export and verifier.
 
 These checks pin the load-bearing guarantees of ``scripts/export_report_package.py``:
 redaction removes credentials and absolute local paths without mutating inputs,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Redacted offline report package export and self-verifying receipt.
 
-Two subcommands model the ARTEX ``artex-evidence-verify`` split between producing
+Two subcommands separate producing a portable package from verifying it offline
 a portable package and verifying it without trusting the sender:
 
 ``export``  Build a self-contained ZIP (or directory) holding an approved report
