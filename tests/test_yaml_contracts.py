@@ -97,4 +97,31 @@ def test_config_yaml_removes_retired_and_unknown_hermes_keys() -> None:
     assert "session_reset" not in config
     assert "verbose" not in config["agent"]
     assert "flush_min_turns" not in config["memory"]
+    assert "web_search" not in config
+    assert config["web"]["search_backend"] == "ddgs"
     assert int(config["_config_version"]) >= 46
+
+
+def test_config_yaml_disables_hermes_v107_non_pentest_bundled_skills() -> None:
+    config = yaml.safe_load((REPO_ROOT / "config.yaml").read_text(encoding="utf-8"))
+    disabled = set(config["skills"]["disabled"])
+    expected_v107_non_pentest = {
+        "apple-notes",
+        "apple-reminders",
+        "blocked-page-recovery",
+        "competitor-news-monitor",
+        "document-to-action-items",
+        "email-inbox-triage",
+        "findmy",
+        "github",
+        "grounded-citations",
+        "imessage",
+        "meeting-action-items",
+        "microsoft-office",
+        "pdf",
+        "product-price-monitor",
+        "sdlc-review",
+        "weekly-review-planning",
+        "xurl",
+    }
+    assert expected_v107_non_pentest <= disabled

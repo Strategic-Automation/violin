@@ -8,16 +8,21 @@
 - Deepen the `deep` assessment-depth profile with generic `depth:input:parameter-injection-matrix`, `depth:logic:business-rule-abuse`, and `depth:client:stored-sink-verification` obligations (with matching rules-of-engagement forbidden-action mappings), and add `--assessment-depth` to the benchmark harness (`#390`).
 - Record run token usage in the benchmark runner and report `tokens_per_confirmed_finding` per finding (`#389`).
 
+### Security
+
+- Enforce turn binding across all `BROWSER_SCOPED_TOOLS` (closing 17 tools including `browser_evaluate`, `browser_new_tab`, `browser_tab`, `browser_get_html`, and `browser_get_network`), ignore caller-supplied `args.session_id` when hook `session_id` is absent, and fail closed on malformed destination URLs in `check_browser_transition`.
+
 ### Fixed
 
 - Remove `platforms: [linux]` from all eight bundled skills so discovery works across supported hosts, tighten `pentest` and `misconfig` descriptions within `skills.index_desc_limit` (`#393`), and require the `violin_guard` toolset in bundled skill front matter.
 - Block malformed `write_file` calls and undecodable task-tree overwrites in `state_write_guard`, and recognize state file aliases via `os.path.normcase` and path resolution (including symlinks).
 - Tighten `docs/BENCHMARKS.md` comparison protocol and token-cost reporting guidance.
 - Keep `plugins/violin_guard/plugin.yaml` dependency pins synchronized with `pyproject.toml`.
+- Align Violin with Hermes Agent `v1.0.7` (`364f6582025d`, Python `3.14`): pin `Dockerfile` to `v1.0.7` / Python `3.14` / `ddgs>=9.0.0,<10`, widen `requires-python` to `>=3.11,<3.15`, replace retired `web_search.provider: duckduckgo` with `web.search_backend: ddgs`, and disable the 17 new non-pentest bundled skills in `config.yaml`.
 
 ### Changed
 
-- Bump `cryptography` to `>=51.0.1,<52`, `filelock` to `>=4.5.0,<5`, and dev dependency `ruff` to `>=0.17.7,<0.18`.
+- Lock `uv.lock` to `cryptography` `51.0.1`, `filelock` `4.5.0`, and dev dependency `ruff` `0.17.7` while declaring Hermes `v1.0.7`-compatible specifier ranges (`cryptography>=50.0.2,<52`, `filelock>=4.3.0,<5`) in `pyproject.toml` and `plugins/violin_guard/plugin.yaml`.
 
 ## 4.2.0
 

@@ -65,32 +65,41 @@ skills:
   write_approval: true
   guard_agent_created: true
   creation_nudge_interval: 0
-  # Hermes v0.21.5/v2026.9.24 has no bundled-skill allowlist, so unwanted
+  # Hermes v0.21.5–v1.0.7 has no bundled-skill allowlist, so unwanted
   # bundled skills are excluded via disabled below.
   disabled:
     - airtable
+    - apple-notes
+    - apple-reminders
     - architecture-diagram
     - arxiv
     - ascii-art
     - ascii-video
     - baoyu-infographic
+    - blocked-page-recovery
     - blogwatcher
     - claude-code
     - claude-design
     - codebase-inspection
     - codex
     - comfyui
+    - competitor-news-monitor
     - computer-use
     - design-md
+    - document-to-action-items
     - dogfood
+    - email-inbox-triage
     - excalidraw
+    - findmy
     - gif-search
+    - github
     - github-auth
     - github-code-review
     - github-issues
     - github-pr-workflow
     - github-repo-management
     - google-workspace
+    - grounded-citations
     - heartmula
     - hermes-agent
     - hermes-agent-skill-authoring
@@ -98,11 +107,14 @@ skills:
     - himalaya
     - huggingface-hub
     - humanizer
+    - imessage
     - jupyter-live-kernel
     - llama-cpp
     - llm-wiki
     - manim-video
     - maps
+    - meeting-action-items
+    - microsoft-office
     - nano-pdf
     - node-inspect-debugger
     - notion
@@ -111,13 +123,16 @@ skills:
     - opencode
     - openhue
     - p5js
+    - pdf
     - petdex
     - plan
     - polymarket
     - popular-web-designs
     - powerpoint
     - pretext
+    - product-price-monitor
     - requesting-code-review
+    - sdlc-review
     - segment-anything-model
     - simplify-code
     - sketch
@@ -128,7 +143,9 @@ skills:
     - teams-meeting-pipeline
     - test-driven-development
     - touchdesigner-mcp
+    - weekly-review-planning
     - weights-and-biases
+    - xurl
     - youtube-content
     - yuanbao
 
@@ -157,8 +174,8 @@ approvals:
 security:
   redact_secrets: true
 
-web_search:
-  provider: duckduckgo
+web:
+  search_backend: ddgs
 
 
 updates:

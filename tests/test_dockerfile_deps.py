@@ -17,17 +17,20 @@ def test_dockerfile_installs_plugin_python_dependencies_with_specifiers() -> Non
 
     assert "COPY plugins/violin_guard/plugin.yaml /tmp/violin_guard_plugin.yaml" in dockerfile
     assert "python_dependencies" in dockerfile
+    assert "ARG HERMES_TAG=v1.0.7" in dockerfile
+    assert "ARG HERMES_COMMIT=364f6582025d4c9c85690e1030924699f175b02d" in dockerfile
+    assert "uv venv /opt/hermes --python 3.14" in dockerfile
     assert (
         "uv pip install --python /opt/hermes/bin/python -r /tmp/violin_guard_reqs.txt" in dockerfile
     )
-    assert '"duckduckgo-search>=6.0.0"' in dockerfile
+    assert '"ddgs>=9.0.0,<10"' in dockerfile
     assert "rm -f /tmp/violin_guard_plugin.yaml /tmp/violin_guard_reqs.txt" in dockerfile
 
 
 def test_dockerfile_does_not_install_unpinned_guard_dependencies() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-    for pkg in ("filelock", "bashlex", "netaddr", "yarl", "duckduckgo-search"):
+    for pkg in ("filelock", "bashlex", "netaddr", "yarl", "ddgs"):
         assert not re.search(rf"^\s*{re.escape(pkg)}\s*\\?$", dockerfile, re.MULTILINE), (
             f"Dockerfile must not install unpinned bare {pkg}"
         )
@@ -45,5 +48,7 @@ def test_plugin_manifest_python_dependencies_have_version_floors() -> None:
         assert pkg in by_name
         assert str(by_name[pkg].specifier), f"{pkg} must declare a version specifier"
 
-    assert "filelock>=4.5.0,<5" in deps
-    assert by_name["filelock"].specifier == SpecifierSet(">=4.5.0,<5")
+    assert "filelock>=4.3.0,<5" in deps
+    assert by_name["filelock"].specifier == SpecifierSet(">=4.3.0,<5")
+    assert "cryptography>=50.0.2,<52" in deps
+    assert by_name["cryptography"].specifier == SpecifierSet(">=50.0.2,<52")

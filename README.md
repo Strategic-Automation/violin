@@ -117,7 +117,7 @@ Run an authorized penetration test against example.com.
 
 ### Requirements
 
-- [Hermes Agent](https://hermes-agent.nousresearch.com/) 0.21.5 or newer (container pins the `v2026.9.24` release commit)
+- [Hermes Agent](https://hermes-agent.nousresearch.com/) 0.21.5 or newer (container pins `v1.0.7` on Python 3.14)
 - Python 3.11 and `uv` for local development
 - Kali Linux or Parrot OS for the expected security-tool environment
 - Written authorization and an approved scope

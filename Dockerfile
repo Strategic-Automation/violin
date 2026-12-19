@@ -56,23 +56,23 @@ RUN mkdir -p /root/.local/bin \
 # and the cost and tool exposure are measured.
 
 
-# Install uv and pinned Hermes v0.21.5 into a Python 3.13 environment.
-# The upstream project declares requires-python >=3.11,<3.14; keep the CLI
-# runtime inside that supported range and install the immutable audited source.
+# Install uv and pinned Hermes v1.0.7 into a Python 3.14 environment.
+# Hermes v1.0.7 declares requires-python >=3.11,<3.15 and gates its core
+# dependencies on python_version >= '3.14'; keep the CLI runtime on 3.14.
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
     && ln -sf /root/.local/bin/uv /usr/local/bin/uv \
     && ln -sf /root/.local/bin/uvx /usr/local/bin/uvx
 ENV PATH="/root/.local/bin:/root/.cargo/bin:/opt/hermes/bin:${PATH}"
 ENV HOME="/root"
-ARG HERMES_TAG=v2026.9.24
-ARG HERMES_COMMIT=f97608f178d1ffeca59860195ab7da295f7c8e5f
+ARG HERMES_TAG=v1.0.7
+ARG HERMES_COMMIT=364f6582025d4c9c85690e1030924699f175b02d
 COPY plugins/violin_guard/plugin.yaml /tmp/violin_guard_plugin.yaml
 RUN git clone --depth 1 --branch "$HERMES_TAG" https://github.com/NousResearch/hermes-agent.git /opt/hermes-agent \
     && test "$(git -C /opt/hermes-agent rev-parse HEAD)" = "$HERMES_COMMIT" \
-    && uv venv /opt/hermes --python 3.13 \
+    && uv venv /opt/hermes --python 3.14 \
     && uv pip install --python /opt/hermes/bin/python --editable /opt/hermes-agent \
     && /opt/hermes/bin/python -c "import yaml; data = yaml.safe_load(open('/tmp/violin_guard_plugin.yaml', encoding='utf-8')); print('\n'.join(data['python_dependencies']))" > /tmp/violin_guard_reqs.txt \
-    && uv pip install --python /opt/hermes/bin/python -r /tmp/violin_guard_reqs.txt "duckduckgo-search>=6.0.0" \
+    && uv pip install --python /opt/hermes/bin/python -r /tmp/violin_guard_reqs.txt "ddgs>=9.0.0,<10" \
     && rm -f /tmp/violin_guard_plugin.yaml /tmp/violin_guard_reqs.txt
 
 
