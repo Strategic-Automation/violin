@@ -612,3 +612,54 @@ def test_module_documents_owner_first_request_and_limitations() -> None:
     # Enforcement owners named.
     assert "check_browser_pre_call" in doc
     assert "check_browser_post_result" in doc
+
+
+def test_all_scoped_browser_tools_require_turn_binding_and_ignore_spoofed_session_id(
+    eng: Path,
+) -> None:
+    from plugins.violin_guard import hooks
+
+    hooks._record_session_engagement("real-session", eng)
+    for tool_name in (
+        "browser_evaluate",
+        "browser_evaluate_js",
+        "browser_new_tab",
+        "browser_tab",
+        "browser_get_html",
+        "browser_get_network",
+        "browser_go_back",
+        "browser_go_forward",
+        "browser_forward",
+    ):
+        decision = hooks._pre_tool_call_hook(
+            tool_name,
+            {"url": IN_SCOPE, "session_id": "real-session"},
+        )
+        assert decision is not None and decision["action"] == "block", tool_name
+        assert "associated" in decision["message"].lower(), decision["message"]
+
+    # Even with an explicit eng_dir and active task, missing hook session_id must fail closed.
+    from plugins.violin_guard.core.engagement import bootstrap
+
+    bootstrap.init_engagement(eng, host="allowed.example")
+    ptt_path = eng / "state" / "ptt.md"
+    ptt_path.write_text(
+        ptt_path.read_text(encoding="utf-8").replace("| PT-010 | [ ] |", "| PT-010 | [~] |"),
+        encoding="utf-8",
+    )
+    decision = hooks._pre_tool_call_hook(
+        "browser_evaluate",
+        {"eng_dir": str(eng), "session_id": "real-session", "expression": "1+1"},
+    )
+    assert decision is not None and decision["action"] == "block"
+    assert "runtime session identity is unavailable" in decision["message"]
+
+
+def test_malformed_transition_url_fails_closed(eng: Path) -> None:
+    _assert_blocked(
+        check_browser_transition(eng, destination_url="http://[::1", kind="redirect"),
+        "invalid",
+        "unparsable",
+        "malformed",
+        "url",
+    )

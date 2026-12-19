@@ -75,28 +75,6 @@ _TARGET_TOOLS = {
     "violin_exec",
     "violin_exec_burst",
 }
-_BROWSER_TARGET_TOOLS = {
-    "browser_exec",
-    "browser_cdp",
-    "browser_dialog",
-    "browser_vault",
-    "browser_vault_list",
-    "browser_vault_unlock",
-    "browser_vault_fill",
-    "browser_vault_save_login",
-    "browser_vault_enter_code",
-    "browser_navigate",
-    "browser_click",
-    "browser_type",
-    "browser_select",
-    "browser_scroll",
-    "browser_press",
-    "browser_vision",
-    "browser_console",
-    "browser_back",
-    "browser_snapshot",
-    "browser_get_images",
-}
 
 
 def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, Any]) -> str | None:
@@ -106,7 +84,7 @@ def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, An
     # violin_status.skill.session_id; when the hook cannot vouch for it, target
     # activity is blocked rather than bound against an echoed id.
     hook_session = str(hook.get("session_id") or "")
-    session_id = hook_session or str(args.get("session_id") or "")
+    session_id = hook_session
     eng_dir = str(
         args.get("eng_dir")
         or _get_session_engagement(session_id, hook.get("conversation_id"))
@@ -180,7 +158,6 @@ def _pre_tool_call_hook(
     # the skill-binding session used by later gates.
     hook_session_id = str(kwargs.get("session_id") or "")
     hook_conversation_id = str(kwargs.get("conversation_id") or "")
-    session_id = hook_session_id or str(args.get("session_id") or "")
     eng_dir = str(args.get("eng_dir") or "")
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
@@ -193,12 +170,12 @@ def _pre_tool_call_hook(
         patch_block = check_state_file_patch(args)
         if patch_block:
             return {"action": "block", "message": patch_block}
-    if tool_name in _TARGET_TOOLS or tool_name in _BROWSER_TARGET_TOOLS:
+    if tool_name in _TARGET_TOOLS or tool_name in BROWSER_SCOPED_TOOLS:
         blocked = _check_turn_binding(tool_name or "", args, kwargs)
         if blocked:
             return {"action": "block", "message": blocked}
     if tool_name in BROWSER_SCOPED_TOOLS:
-        browser_eng_dir = eng_dir or _get_session_engagement(session_id, hook_conversation_id)
+        browser_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
         browser_block = check_browser_pre_call(tool_name, args, browser_eng_dir)
         if browser_block:
             return {"action": "block", "message": browser_block}
@@ -219,7 +196,7 @@ def _pre_tool_call_hook(
                 metadata, receipt = code_execution_audit.prepare_execution(args.get("code"))
             except Exception as exc:
                 return {"action": "block", "message": str(exc)}
-            receipt_session = session_id or metadata["session_id"]
+            receipt_session = hook_session_id or metadata["session_id"]
             _EXECUTE_CODE_RECEIPTS[tool_call_id] = (receipt_session, str(receipt))
         return None
     if tool_name != "terminal":

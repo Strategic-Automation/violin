@@ -359,13 +359,16 @@ def _resolve_destination(destination_url: str, origin_url: str | None) -> str | 
     if not isinstance(destination_url, str) or not destination_url.strip():
         return None
     candidate = destination_url.strip()
-    if URL(candidate).scheme:
+    parsed = _parse_url(candidate)
+    if parsed is None:
+        return None
+    if parsed.scheme:
         return candidate
     if origin_url:
         with_origin = _parse_url(origin_url)
         if with_origin is not None and with_origin.scheme:
             try:
-                return str(with_origin.join(URL(candidate)))
+                return str(with_origin.join(parsed))
             except Exception:
                 return None
     return None
