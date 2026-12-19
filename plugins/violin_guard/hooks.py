@@ -29,25 +29,42 @@ _SESSION_ENGAGEMENTS_LOCK = threading.Lock()
 _MAX_SESSION_ENGAGEMENTS = 256
 
 
-def _record_session_engagement(session_id: object, eng_dir: object) -> None:
-    sid = str(session_id or "").strip()
+def _engagement_keys(session_id: object, conversation_id: object = None) -> tuple[str, ...]:
+    """Return engagement lookup keys, most rotation-stable first.
+
+    A runtime-supplied ``conversation_id`` outlives a ``session_id`` rotation, so it
+    is the preferred key; the session id stays a key so single-session behaviour and
+    the absent-conversation fallback are unchanged. Callers must source
+    ``conversation_id`` from the runtime context — never from tool arguments, which
+    the model can echo — exactly as ``session_id`` is sourced today.
+    """
+    ordered = (str(conversation_id or "").strip(), str(session_id or "").strip())
+    return tuple(dict.fromkeys(key for key in ordered if key))
+
+
+def _record_session_engagement(
+    session_id: object, eng_dir: object, conversation_id: object = None
+) -> None:
     ed = str(eng_dir or "").strip()
-    if not sid or not ed:
+    keys = _engagement_keys(session_id, conversation_id)
+    if not keys or not ed:
         return
     with _SESSION_ENGAGEMENTS_LOCK:
-        if len(_SESSION_ENGAGEMENTS) >= _MAX_SESSION_ENGAGEMENTS:
-            prune_count = max(1, len(_SESSION_ENGAGEMENTS) - _MAX_SESSION_ENGAGEMENTS + 1)
+        if len(_SESSION_ENGAGEMENTS) + len(keys) > _MAX_SESSION_ENGAGEMENTS:
+            prune_count = max(1, len(_SESSION_ENGAGEMENTS) + len(keys) - _MAX_SESSION_ENGAGEMENTS)
             for key in list(_SESSION_ENGAGEMENTS.keys())[:prune_count]:
                 _SESSION_ENGAGEMENTS.pop(key, None)
-        _SESSION_ENGAGEMENTS[sid] = ed
+        for key in keys:
+            _SESSION_ENGAGEMENTS[key] = ed
 
 
-def _get_session_engagement(session_id: object) -> str:
-    sid = str(session_id or "").strip()
-    if not sid:
-        return ""
-    with _SESSION_ENGAGEMENTS_LOCK:
-        return _SESSION_ENGAGEMENTS.get(sid, "")
+def _get_session_engagement(session_id: object, conversation_id: object = None) -> str:
+    for key in _engagement_keys(session_id, conversation_id):
+        with _SESSION_ENGAGEMENTS_LOCK:
+            hit = _SESSION_ENGAGEMENTS.get(key, "")
+        if hit:
+            return hit
+    return ""
 
 
 _EXECUTE_CODE_RECEIPTS: dict[str, tuple[str, str]] = {}
@@ -90,7 +107,11 @@ def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, An
     # activity is blocked rather than bound against an echoed id.
     hook_session = str(hook.get("session_id") or "")
     session_id = hook_session or str(args.get("session_id") or "")
-    eng_dir = str(args.get("eng_dir") or _get_session_engagement(session_id) or "")
+    eng_dir = str(
+        args.get("eng_dir")
+        or _get_session_engagement(session_id, hook.get("conversation_id"))
+        or ""
+    )
     if not eng_dir:
         return (
             f"{tool_name} needs an engagement associated through violin_status or a Violin tool "
@@ -158,10 +179,11 @@ def _pre_tool_call_hook(
     # record a caller-only args.session_id: an echoed value must not vouch for
     # the skill-binding session used by later gates.
     hook_session_id = str(kwargs.get("session_id") or "")
+    hook_conversation_id = str(kwargs.get("conversation_id") or "")
     session_id = hook_session_id or str(args.get("session_id") or "")
     eng_dir = str(args.get("eng_dir") or "")
     if hook_session_id and eng_dir:
-        _record_session_engagement(hook_session_id, eng_dir)
+        _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
         state.record_session_id(eng_dir, hook_session_id)
     if tool_name == "write_file":
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
@@ -176,7 +198,7 @@ def _pre_tool_call_hook(
         if blocked:
             return {"action": "block", "message": blocked}
     if tool_name in BROWSER_SCOPED_TOOLS:
-        browser_eng_dir = eng_dir or _get_session_engagement(session_id)
+        browser_eng_dir = eng_dir or _get_session_engagement(session_id, hook_conversation_id)
         browser_block = check_browser_pre_call(tool_name, args, browser_eng_dir)
         if browser_block:
             return {"action": "block", "message": browser_block}
@@ -273,7 +295,7 @@ def _post_tool_call_hook(
         _finalize_execute_code(args, result, duration_ms, kwargs)
     if tool_name in {"web_search", "web_extract"}:
         session_id = str(kwargs.get("session_id") or "")
-        eng_dir = _get_session_engagement(session_id)
+        eng_dir = _get_session_engagement(session_id, kwargs.get("conversation_id"))
         if eng_dir:
             with contextlib.suppress(Exception):
                 state.record_research_attempt(eng_dir, tool_name, not bool(result is None))
@@ -322,7 +344,10 @@ def _transform_tool_result_hook(
     if tool_name in BROWSER_SCOPED_TOOLS:
         browser_args = args if isinstance(args, dict) else {}
         session_id = str(kwargs.get("session_id") or "")
-        browser_eng_dir = str(browser_args.get("eng_dir") or _get_session_engagement(session_id))
+        browser_eng_dir = str(
+            browser_args.get("eng_dir")
+            or _get_session_engagement(session_id, kwargs.get("conversation_id"))
+        )
         quarantine = check_browser_post_result(tool_name, result, browser_eng_dir)
         if quarantine:
             return json.dumps(
@@ -371,13 +396,13 @@ def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: An
             state.tick_message(str(eng_dir))
             state.record_session_id(str(eng_dir), session_id)
             if session_id:
-                _record_session_engagement(session_id, eng_dir)
+                _record_session_engagement(session_id, eng_dir, kwargs.get("conversation_id"))
 
 
 def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
     """Hook: session reset (context compression, /goal set, etc.)."""
     _abandon_execute_code_receipts(session_id, "session reset before tool completion")
-    eng_dir = eng_dir or _get_session_engagement(session_id)
+    eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
         with contextlib.suppress(Exception):
             state.tick_message(str(eng_dir))
@@ -387,7 +412,7 @@ def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs
 def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
     """Hook: session finalize."""
     _abandon_execute_code_receipts(session_id, "session finalized before tool completion")
-    eng_dir = eng_dir or _get_session_engagement(session_id)
+    eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
         with contextlib.suppress(Exception):
             pending = state.has_pending_sync(str(eng_dir))
