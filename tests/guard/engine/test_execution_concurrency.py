@@ -1,4 +1,4 @@
-"""#351: engagement-wide target execution concurrency limiter."""
+"""Engagement-wide target execution concurrency limiter."""
 
 from __future__ import annotations
 
