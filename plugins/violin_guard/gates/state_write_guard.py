@@ -29,7 +29,121 @@ from typing import Any
 
 from ..core.engagement import hypotheses
 
-__all__ = ["check_state_file_patch", "check_state_file_write"]
+__all__ = [
+    "check_child_write_protection",
+    "check_state_file_patch",
+    "check_state_file_write",
+]
+
+# Orchestrator-owned engagement files a delegated child may never write or patch directly.
+_PROTECTED_ORCHESTRATOR_RELPATHS = frozenset(
+    {
+        "hypotheses.md",
+        "scope/scope.yaml",
+        "reporting/report.md",
+        "evidence/findings.jsonl",
+        "state/coverage-matrix.yaml",
+        "state/methodology-gates.yaml",
+        "state/phase-summary.md",
+        "state/checkpoint.json",
+        "state/ptt.md",
+        "state/runtime.json",
+        "state/skills.json",
+        "state/sessions.json",
+        "state/target-slots.json",
+    }
+)
+_PROTECTED_ORCHESTRATOR_BASENAMES = frozenset(
+    Path(rel).name for rel in _PROTECTED_ORCHESTRATOR_RELPATHS
+)
+
+
+def _child_target_paths(tool_name: str, args: dict[str, Any]) -> list[str]:
+    if tool_name == "write_file":
+        raw = args.get("path")
+        return [str(raw)] if isinstance(raw, str) and raw.strip() else []
+    targets: list[str] = []
+    for key in ("path", "file_path", "target", "file"):
+        raw = args.get(key)
+        if isinstance(raw, str) and raw.strip():
+            targets.append(raw.strip())
+    files_val = args.get("files")
+    for item in files_val if isinstance(files_val, list) else ():
+        if isinstance(item, str) and item.strip():
+            targets.append(item.strip())
+        elif isinstance(item, dict):
+            nested = item.get("path") or item.get("file_path")
+            if isinstance(nested, str) and nested.strip():
+                targets.append(nested.strip())
+    for key in ("patch", "diff", "content", "input"):
+        raw = args.get(key)
+        if isinstance(raw, str):
+            for match in _PATCH_FILE_HEADER_RE.finditer(raw):
+                targets.extend(g.strip() for g in match.groups() if g and g.strip())
+    return targets
+
+
+def check_child_write_protection(
+    tool_name: str,
+    args: Any,
+    *,
+    is_child: bool,
+    eng_dir: str | Path = "",
+    lane_id: str = "default",
+) -> str | None:
+    """Block delegated children from editing orchestrator files or another lane's evidence."""
+    if not is_child or tool_name not in {"write_file", "patch"}:
+        return None
+    if not isinstance(args, dict):
+        return "delegated child write blocked: malformed tool arguments"
+    eng_root = Path(eng_dir).resolve() if str(eng_dir or "").strip() else None
+    for raw_target in _child_target_paths(tool_name, args):
+        cleaned = raw_target.strip().strip("\"'").replace("\\", "/")
+        if not cleaned or cleaned == "/dev/null":
+            continue
+        candidate = Path(cleaned)
+        try:
+            resolved = (
+                (eng_root / candidate).resolve()
+                if eng_root is not None and not candidate.is_absolute()
+                else candidate.resolve()
+            )
+        except (OSError, RuntimeError, ValueError):
+            return "delegated child write blocked: destination path could not be resolved"
+        if eng_root is not None:
+            try:
+                rel = resolved.relative_to(eng_root).as_posix()
+            except ValueError:
+                rel = ""
+            if rel:
+                rel_lower = rel.lower()
+                if rel_lower in _PROTECTED_ORCHESTRATOR_RELPATHS or rel_lower.startswith(
+                    "evidence/executions/"
+                ):
+                    return (
+                        f"delegated child write blocked for orchestrator-owned file {rel!r}; "
+                        f"use the matching violin_* tool or write under evidence/<phase>/{lane_id}/"
+                    )
+                parts = rel.split("/")
+                if (
+                    len(parts) >= 3
+                    and parts[0].lower() == "evidence"
+                    and lane_id
+                    and lane_id != "default"
+                    and parts[2] != lane_id
+                ):
+                    return (
+                        f"delegated child write blocked: lane {lane_id!r} cannot write into "
+                        f"another lane's evidence directory {parts[2]!r}"
+                    )
+                continue
+        if os.path.normcase(resolved.name) in _PROTECTED_ORCHESTRATOR_BASENAMES:
+            return (
+                f"delegated child write blocked for protected file {resolved.name!r}; "
+                f"use the matching violin_* tool or write under evidence/<phase>/{lane_id}/"
+            )
+    return None
+
 
 # Canonical PTT task rows are the first cell of a pipe-table row, e.g.
 # ``| PT-001 | [ ] | Task | Notes |``. Prose references to ``PT-XXX`` are not

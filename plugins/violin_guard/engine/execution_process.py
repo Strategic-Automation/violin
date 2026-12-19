@@ -17,6 +17,7 @@ import psutil
 from ..core.commands.http_proof import normalize_http_proof_flags
 from ..core.engagement import state
 from ..engine.runtime_backend import resolve_backend
+from . import execution_concurrency
 from .execution_lifecycle import (
     _commit_started_command,
     _finalize_execution,
@@ -168,6 +169,8 @@ def _execute(
     ready_host: Any = "127.0.0.1",
     ready_timeout_seconds: Any = DEFAULT_READY_TIMEOUT,
     sync_reservation: str | None = None,
+    target: str = "",
+    lane_id: str = "default",
     resolved_engagement: Path,
     declared_outputs: list[str],
     output_locks: _EvidenceOutputLocks,
@@ -189,55 +192,70 @@ def _execute(
     await_readiness = background and (startup_window > 0 or port is not None)
     resolution = resolve_backend(backend, engagement, container=docker_container)
     execution_id = str(uuid.uuid4())
-    started_at = _utc_now()
-    stem = f"{started_at[:19].replace(':', '')}-{execution_id[:8]}-{_label(label)}"
-    evidence_dir = engagement / "evidence" / "executions"
-    stdout_path = evidence_dir / f"{stem}.stdout.txt"
-    stderr_path = evidence_dir / f"{stem}.stderr.txt"
-    manifest_path = evidence_dir / f"{stem}.json"
-    rel_manifest = manifest_path.relative_to(engagement).as_posix()
-    rel_stdout = stdout_path.relative_to(engagement).as_posix()
-    rel_stderr = stderr_path.relative_to(engagement).as_posix()
+    # Reserve an engagement-wide target slot before any process is spawned. A
+    # SlotLimitError propagates untouched (no manifest written, no subprocess,
+    # no sync credit consumed) so the caller can surface a clean limit status.
+    slot_limit = execution_concurrency.read_max_concurrent_target_execs(engagement)
+    execution_concurrency.acquire_slot(
+        engagement,
+        execution_id=execution_id,
+        target=target or command,
+        lane_id=lane_id,
+        limit=slot_limit,
+    )
+    try:
+        started_at = _utc_now()
+        stem = f"{started_at[:19].replace(':', '')}-{execution_id[:8]}-{_label(label)}"
+        evidence_dir = engagement / "evidence" / "executions"
+        stdout_path = evidence_dir / f"{stem}.stdout.txt"
+        stderr_path = evidence_dir / f"{stem}.stderr.txt"
+        manifest_path = evidence_dir / f"{stem}.json"
+        rel_manifest = manifest_path.relative_to(engagement).as_posix()
+        rel_stdout = stdout_path.relative_to(engagement).as_posix()
+        rel_stderr = stderr_path.relative_to(engagement).as_posix()
 
-    state.ensure_dir(evidence_dir)
+        state.ensure_dir(evidence_dir)
 
-    record: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "execution_id": execution_id,
-        "status": "starting",
-        "backend": resolution.resolved,
-        "runtime": resolution.to_dict(),
-        "command": command,
-        "phase": phase,
-        "cwd": str(workdir),
-        "started_at": started_at,
-        "intent_at": started_at,
-        "ptt_task_id": ptt_task_id,
-        "sync_reservation": sync_reservation,
-        "pid": None,
-        "background": background,
-        "timeout_seconds": timeout,
-        "evidence_paths": {
-            "manifest": rel_manifest,
-            "stdout": rel_stdout,
-            "stderr": rel_stderr,
-        },
-        "requested_evidence_outputs": list(declared_outputs),
-        "declared_evidence_outputs": list(declared_outputs),
-        "declared_outputs_before": _evidence_snapshot(engagement, declared_outputs),
-    }
-    if background and startup_window > 0:
-        record["startup_window_seconds"] = startup_window
-    if background and port is not None:
-        record["ready_host"] = host
-        record["ready_port"] = port
-        record["ready_timeout_seconds"] = ready_timeout
-    if command != requested_command:
-        # The probe was rewritten to capture its status line. Keep the command the
-        # caller asked for so the receipt explains the flag that was injected.
-        record["requested_command"] = requested_command
-        record["command_note"] = "status capture injected for HTTP proof"
-    state.atomic_json(manifest_path, record)
+        record: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "execution_id": execution_id,
+            "status": "starting",
+            "backend": resolution.resolved,
+            "runtime": resolution.to_dict(),
+            "command": command,
+            "phase": phase,
+            "cwd": str(workdir),
+            "started_at": started_at,
+            "intent_at": started_at,
+            "ptt_task_id": ptt_task_id,
+            "sync_reservation": sync_reservation,
+            "pid": None,
+            "background": background,
+            "timeout_seconds": timeout,
+            "evidence_paths": {
+                "manifest": rel_manifest,
+                "stdout": rel_stdout,
+                "stderr": rel_stderr,
+            },
+            "requested_evidence_outputs": list(declared_outputs),
+            "declared_evidence_outputs": list(declared_outputs),
+            "declared_outputs_before": _evidence_snapshot(engagement, declared_outputs),
+        }
+        if background and startup_window > 0:
+            record["startup_window_seconds"] = startup_window
+        if background and port is not None:
+            record["ready_host"] = host
+            record["ready_port"] = port
+            record["ready_timeout_seconds"] = ready_timeout
+        if command != requested_command:
+            # The probe was rewritten to capture its status line. Keep the command the
+            # caller asked for so the receipt explains the flag that was injected.
+            record["requested_command"] = requested_command
+            record["command_note"] = "status capture injected for HTTP proof"
+        state.atomic_json(manifest_path, record)
+    except BaseException:
+        execution_concurrency.release_slot(engagement, execution_id)
+        raise
 
     timed_out = False
     output_limited = False
@@ -271,6 +289,12 @@ def _execute(
             if created is None:
                 _terminate_process(proc)
                 raise RuntimeError("could not record process creation time")
+            execution_concurrency.attach_slot_process(
+                engagement,
+                execution_id=execution_id,
+                pid=proc.pid,
+                pid_create_time=created,
+            )
             deadline_at = datetime.now(UTC) + timedelta(seconds=timeout)
             record.update(
                 status="starting" if await_readiness else "running",
@@ -470,6 +494,8 @@ def execute(
     ready_host: Any = "127.0.0.1",
     ready_timeout_seconds: Any = DEFAULT_READY_TIMEOUT,
     sync_reservation: str | None = None,
+    target: str = "",
+    lane_id: str = "default",
 ) -> dict[str, Any]:
     """Execute with exclusive ownership of each declared output until finalization."""
     engagement = _resolve_engagement(eng_dir)
@@ -492,6 +518,8 @@ def execute(
             ready_host=ready_host,
             ready_timeout_seconds=ready_timeout_seconds,
             sync_reservation=sync_reservation,
+            target=target,
+            lane_id=lane_id,
             resolved_engagement=engagement,
             declared_outputs=declared_outputs,
             output_locks=output_locks,

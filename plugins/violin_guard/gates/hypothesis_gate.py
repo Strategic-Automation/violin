@@ -155,8 +155,18 @@ def check_skill_binding(
             "skill in THIS session (skill_view) so the binding is re-issued here, "
             "or pass the original session_id."
         )
-    current = state.read_json(eng_dir / "state" / "skills.json").get("context", {})
-    if binding.get("context_generation") != current.get("generation"):
+    # Generation is tracked per session (#347): compare the binding against the
+    # named session's own context entry, never the legacy global pointer, and
+    # fail closed when that entry is absent or malformed.
+    skills_doc = state.read_json(eng_dir / "state" / "skills.json")
+    contexts = skills_doc.get("contexts")
+    entry = contexts.get(session_id) if isinstance(contexts, dict) else None
+    if not isinstance(entry, dict):
+        result.add_error(
+            "skill context is missing for this session — prepare the selected "
+            "skill again so a per-session context generation exists."
+        )
+    elif binding.get("context_generation") != entry.get("generation"):
         result.add_error(
             "skill receipt binding is stale after context reset — re-view the "
             "required skill via skill_view to refresh the binding for the current "
@@ -310,25 +320,22 @@ def check_hypothesis_freshness(
         Phase.PRIVESC,
         Phase.FLAGS,
     }:
-        if is_operational_task and not relevant and not hypothesis_id:
-            pass
-        else:
-            any_research = any(
-                hypothesis.cve_research.strip() and hypothesis.exploit_research.strip()
-                for hypothesis in relevant
+        any_research = any(
+            hypothesis.cve_research.strip() and hypothesis.exploit_research.strip()
+            for hypothesis in relevant
+        )
+        if not any_research:
+            example = relevant[0]
+            result.add_hint(
+                "hint: no CVE/Exploit research recorded yet — before writing a "
+                "custom exploit, try a web search for prior work (CVE databases, "
+                "ExploitDB, GitHub PoCs). Record the outcome via "
+                "violin_record_hypothesis "
+                f"id=H-{example.id} "
+                "cve_research='...' exploit_research='...' — 'no results', "
+                "'not applicable', or 'source unavailable' are valid truthful "
+                "outcomes. This is a hint, not a block: execution may proceed."
             )
-            if not any_research:
-                example = relevant[0] if relevant else None
-                result.add_hint(
-                    "hint: no CVE/Exploit research recorded yet — before writing a "
-                    "custom exploit, try a web search for prior work (CVE databases, "
-                    "ExploitDB, GitHub PoCs). Record the outcome via "
-                    "violin_record_hypothesis "
-                    f"id=H-{example.id if example else '00N'} "
-                    "cve_research='...' exploit_research='...' — 'no results', "
-                    "'not applicable', or 'source unavailable' are valid truthful "
-                    "outcomes. This is a hint, not a block: execution may proceed."
-                )
 
     # Check for stale hypotheses (no update in 48h)
     stale = 0
@@ -379,12 +386,7 @@ def check_hypothesis_freshness(
                 "Updated). This is a hint, not a block."
             )
 
-    if relevant:
-        result.add_info("relevant active hypothesis found")
-    else:
-        result.add_info(
-            f"operational check under {task_id} in EXPLOITATION: hypothesis binding optional"
-        )
+    result.add_info("relevant active hypothesis found")
     return result
 
 

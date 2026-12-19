@@ -16,6 +16,7 @@ from ...core.engagement import state
 from ...core.evidence import receipt_integrity
 from ..results import GuardResult
 from . import finding_reports
+from .finding_fingerprint import compute_finding_fingerprint
 
 FINDINGS_PATH = Path("evidence/findings.jsonl")
 
@@ -32,12 +33,36 @@ def _store_path(engagement: Path) -> Path:
 
 
 def _identity(title: str) -> str:
-    """One finding per vulnerability: a claim's title is its identity.
+    """Fallback finding identity when a deterministic fingerprint is unavailable.
 
     The evidence set is deliberately not part of the identity, so attaching a
     stronger proof to a claim updates that claim instead of filing a second one.
     """
     return title.strip().casefold()
+
+
+def _record_fingerprint(title: str, summary: str, stored_fp: str = "") -> str:
+    if stored_fp:
+        return stored_fp
+    return compute_finding_fingerprint(title=title, summary=summary)
+
+
+def _matches_existing(
+    existing: dict[str, Any],
+    *,
+    title: str,
+    fingerprint: str,
+) -> bool:
+    if _identity(str(existing.get("title") or "")) == _identity(title):
+        return True
+    if not fingerprint:
+        return False
+    existing_fp = _record_fingerprint(
+        str(existing.get("title") or ""),
+        str(existing.get("summary") or ""),
+        str(existing.get("fingerprint") or ""),
+    )
+    return bool(existing_fp and existing_fp == fingerprint)
 
 
 def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
@@ -60,9 +85,16 @@ def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
         except ValueError as exc:
             raise ValueError(f"{FINDINGS_PATH}:{line_number}: invalid finding record") from exc
         identity = _identity(str(record.get("title") or ""))
-        if identity in seen:
+        fp = _record_fingerprint(
+            str(record.get("title") or ""),
+            str(record.get("summary") or ""),
+            str(record.get("fingerprint") or ""),
+        )
+        if identity in seen or (fp and fp in seen):
             continue  # a duplicate written before the store became one record per vulnerability
         seen.add(identity)
+        if fp:
+            seen.add(fp)
         records.append(record)
     return records
 
@@ -279,11 +311,12 @@ def submit_finding(
     store = _store_path(engagement)
     with state.workflow_lock(engagement), state.lock_file(store):
         records = load_findings(engagement)
+        fingerprint = compute_finding_fingerprint(title=title, summary=summary)
         index = next(
             (
                 position
                 for position, stored in enumerate(records)
-                if _identity(str(stored.get("title") or "")) == _identity(title)
+                if _matches_existing(stored, title=title, fingerprint=fingerprint)
             ),
             None,
         )
@@ -306,6 +339,7 @@ def submit_finding(
             ),
             "created_at": previous.get("created_at") or datetime.now(UTC).isoformat(),
             "engagement_id": engagement.name,
+            "fingerprint": previous.get("fingerprint") or fingerprint,
         }
         record = schemas.FindingRecordModel.model_validate(record).model_dump()
         if index is None:

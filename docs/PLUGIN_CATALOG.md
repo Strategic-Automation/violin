@@ -53,6 +53,11 @@ capabilities:
     - violin_status
     - violin_record_checkpoint
     - violin_manage_deferred
+    - violin_worker_spawn
+    - violin_worker_status
+    - violin_worker_steer
+    - violin_worker_cancel
+    - violin_worker_collect
   provides_hooks:
     - pre_tool_call
     - post_tool_call
@@ -60,4 +65,6 @@ capabilities:
     - pre_llm_call
     - on_session_reset
     - on_session_finalize
+    - subagent_start
+    - subagent_stop
 ```

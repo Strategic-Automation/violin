@@ -17,7 +17,10 @@ from .hooks import (
     _post_tool_call_hook,
     _pre_llm_call_hook,
     _pre_tool_call_hook,
+    _subagent_start_hook,
+    _subagent_stop_hook,
     _transform_tool_result_hook,
+    set_in_delegated_child_resolver,
 )
 
 
@@ -141,6 +144,41 @@ TOOL_DEFINITIONS = (
         handlers.handle_manage_deferred,
         "⏳",
     ),
+    ToolDefinition(
+        "violin_worker_spawn",
+        schemas.WorkerSpawnArgsModel,
+        schemas.WORKER_SPAWN_SCHEMA,
+        handlers.handle_worker_spawn,
+        "🧵",
+    ),
+    ToolDefinition(
+        "violin_worker_status",
+        schemas.WorkerStatusArgsModel,
+        schemas.WORKER_STATUS_SCHEMA,
+        handlers.handle_worker_status,
+        "📡",
+    ),
+    ToolDefinition(
+        "violin_worker_steer",
+        schemas.WorkerSteerArgsModel,
+        schemas.WORKER_STEER_SCHEMA,
+        handlers.handle_worker_steer,
+        "🧭",
+    ),
+    ToolDefinition(
+        "violin_worker_cancel",
+        schemas.WorkerCancelArgsModel,
+        schemas.WORKER_CANCEL_SCHEMA,
+        handlers.handle_worker_cancel,
+        "🛑",
+    ),
+    ToolDefinition(
+        "violin_worker_collect",
+        schemas.WorkerCollectArgsModel,
+        schemas.WORKER_COLLECT_SCHEMA,
+        handlers.handle_worker_collect,
+        "📥",
+    ),
 )
 
 REGISTERED_TOOLS = [definition.name for definition in TOOL_DEFINITIONS]
@@ -172,6 +210,8 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
 
 def register(ctx: Any) -> None:
     """Called once by the plugin loader during discovery."""
+    handlers.set_subagent_lifecycle_resolver(lambda: getattr(ctx, "subagent_lifecycle", None))
+    set_in_delegated_child_resolver(getattr(ctx, "in_delegated_child", None))
     for definition in TOOL_DEFINITIONS:
         ctx.register_tool(
             name=definition.name,
@@ -187,6 +227,8 @@ def register(ctx: Any) -> None:
     ctx.register_hook("pre_llm_call", _pre_llm_call_hook)
     ctx.register_hook("on_session_reset", _on_session_reset_hook)
     ctx.register_hook("on_session_finalize", _on_session_finalize_hook)
+    ctx.register_hook("subagent_start", _subagent_start_hook)
+    ctx.register_hook("subagent_stop", _subagent_stop_hook)
 
 
 __all__ = [

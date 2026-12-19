@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .core.engagement import ptt, state
+from .core.engagement import ptt, sessions, state
 from .core.skills.skill_receipts import (
     advance_context_generation,
     binding_readiness,
@@ -21,8 +21,41 @@ from .gates.browser_scope import (
     check_browser_pre_call,
     is_browser_scoped_tool,
 )
-from .gates.state_write_guard import check_state_file_patch, check_state_file_write
+from .gates.state_write_guard import (
+    check_child_write_protection,
+    check_state_file_patch,
+    check_state_file_write,
+)
 from .gates.terminal_policy import block_terminal_command
+from .gates.untrusted_boundary import UNTRUSTED_EXTERNAL_TOOLS, wrap_untrusted_text
+
+_IN_DELEGATED_CHILD_RESOLVER: Any = None
+
+
+def set_in_delegated_child_resolver(resolver: Any) -> None:
+    """Bind Hermes ``ctx.in_delegated_child`` for plugins running under isolation: host."""
+    global _IN_DELEGATED_CHILD_RESOLVER
+    _IN_DELEGATED_CHILD_RESOLVER = resolver
+
+
+def _is_delegated_child(eng_dir: str, session_id: str) -> bool:
+    """Detect delegated child via ctx helper (isolation: host), module helper, or lineage store."""
+    if callable(_IN_DELEGATED_CHILD_RESOLVER):
+        with contextlib.suppress(Exception):
+            if _IN_DELEGATED_CHILD_RESOLVER():
+                return True
+    try:
+        from hermes_cli.plugin_session import in_delegated_child
+
+        if in_delegated_child():
+            return True
+    except Exception:
+        pass
+    if eng_dir and session_id:
+        with contextlib.suppress(Exception):
+            return sessions.is_child_session(eng_dir, session_id)
+    return False
+
 
 _SESSION_ENGAGEMENTS: dict[str, str] = {}
 _SESSION_ENGAGEMENTS_LOCK = threading.Lock()
@@ -69,6 +102,7 @@ def _get_session_engagement(session_id: object, conversation_id: object = None) 
 
 _EXECUTE_CODE_RECEIPTS: dict[str, tuple[str, str]] = {}
 _EXECUTE_CODE_RECEIPTS_LOCK = threading.Lock()
+_MAX_EXECUTE_CODE_RECEIPTS = 256
 _EXECUTE_CODE_AUDIT_FAILURES: dict[str, str] = {}
 _MAX_EXECUTE_CODE_AUDIT_FAILURES = 256
 _TARGET_TOOLS = {
@@ -162,6 +196,19 @@ def _pre_tool_call_hook(
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
         state.record_session_id(eng_dir, hook_session_id)
+    resolved_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
+    if tool_name in {"write_file", "patch"} and _is_delegated_child(
+        resolved_eng_dir, hook_session_id
+    ):
+        lane_id = "default"
+        if resolved_eng_dir and hook_session_id:
+            with contextlib.suppress(Exception):
+                lane_id = sessions.lane_for_session(resolved_eng_dir, hook_session_id)
+        child_block = check_child_write_protection(
+            tool_name, args, is_child=True, eng_dir=resolved_eng_dir, lane_id=lane_id
+        )
+        if child_block:
+            return {"action": "block", "message": child_block}
     if tool_name == "write_file":
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
         if write_block:
@@ -197,6 +244,10 @@ def _pre_tool_call_hook(
             except Exception as exc:
                 return {"action": "block", "message": str(exc)}
             receipt_session = hook_session_id or metadata["session_id"]
+            if len(_EXECUTE_CODE_RECEIPTS) >= _MAX_EXECUTE_CODE_RECEIPTS:
+                oldest = next(iter(_EXECUTE_CODE_RECEIPTS), None)
+                if oldest is not None:
+                    _EXECUTE_CODE_RECEIPTS.pop(oldest, None)
             _EXECUTE_CODE_RECEIPTS[tool_call_id] = (receipt_session, str(receipt))
         return None
     if tool_name != "terminal":
@@ -363,7 +414,59 @@ def _transform_tool_result_hook(
                         },
                         ensure_ascii=False,
                     )
+    if tool_name in UNTRUSTED_EXTERNAL_TOOLS and isinstance(result, str) and result:
+        return wrap_untrusted_text(result, tool_name=tool_name)
     return None
+
+
+def _subagent_start_hook(
+    parent_session_id: Any = None,
+    child_session_id: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Associate a delegated child session with its parent engagement and lineage."""
+    parent = str(parent_session_id or "").strip()
+    child = str(child_session_id or "").strip()
+    if not parent or not child:
+        return
+    eng_dir = str(kwargs.get("eng_dir") or "") or _get_session_engagement(
+        parent, kwargs.get("conversation_id")
+    )
+    if not eng_dir:
+        return
+    _record_session_engagement(child, eng_dir, kwargs.get("conversation_id"))
+    with contextlib.suppress(Exception):
+        sessions.register_child_session(
+            eng_dir,
+            parent_session_id=parent,
+            child_session_id=child,
+            role=str(kwargs.get("child_role") or "") or None,
+            child_subagent_id=str(kwargs.get("child_subagent_id") or "") or None,
+        )
+
+
+def _subagent_stop_hook(
+    parent_session_id: Any = None,
+    child_session_id: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Mark a delegated child terminal under lock without crashing on missing lineage."""
+    child = str(child_session_id or "").strip()
+    parent = str(parent_session_id or "").strip()
+    if not child:
+        return
+    _abandon_execute_code_receipts(child, "subagent stopped before tool completion")
+    eng_dir = (
+        str(kwargs.get("eng_dir") or "")
+        or _get_session_engagement(child, kwargs.get("conversation_id"))
+        or _get_session_engagement(parent, kwargs.get("conversation_id"))
+    )
+    if not eng_dir:
+        return
+    with contextlib.suppress(Exception):
+        sessions.mark_session_stopped(
+            eng_dir, child, reason=str(kwargs.get("child_status") or "stopped")
+        )
 
 
 def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
@@ -382,6 +485,8 @@ def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs
     eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
         with contextlib.suppress(Exception):
+            if session_id and sessions.is_child_session(str(eng_dir), str(session_id)):
+                return
             state.tick_message(str(eng_dir))
             advance_context_generation(str(eng_dir), str(session_id or "reset"))
 
@@ -392,6 +497,9 @@ def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwa
     eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
         with contextlib.suppress(Exception):
+            if session_id and sessions.is_child_session(str(eng_dir), str(session_id)):
+                sessions.mark_session_stopped(str(eng_dir), str(session_id), reason="finalized")
+                return
             pending = state.has_pending_sync(str(eng_dir))
             if pending:
                 state.set_heartbeat_pending(
@@ -406,5 +514,8 @@ __all__ = [
     "_post_tool_call_hook",
     "_pre_llm_call_hook",
     "_pre_tool_call_hook",
+    "_subagent_start_hook",
+    "_subagent_stop_hook",
     "_transform_tool_result_hook",
+    "set_in_delegated_child_resolver",
 ]
