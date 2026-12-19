@@ -47,24 +47,6 @@ def _record_fingerprint(title: str, summary: str, stored_fp: str = "") -> str:
     return compute_finding_fingerprint(title=title, summary=summary)
 
 
-def _matches_existing(
-    existing: dict[str, Any],
-    *,
-    title: str,
-    fingerprint: str,
-) -> bool:
-    if _identity(str(existing.get("title") or "")) == _identity(title):
-        return True
-    if not fingerprint:
-        return False
-    existing_fp = _record_fingerprint(
-        str(existing.get("title") or ""),
-        str(existing.get("summary") or ""),
-        str(existing.get("fingerprint") or ""),
-    )
-    return bool(existing_fp and existing_fp == fingerprint)
-
-
 def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
     """Load one canonical record per vulnerability for an engagement."""
     engagement = state.resolve_eng_dir(eng_dir)
@@ -318,14 +300,20 @@ def submit_finding(
     with state.workflow_lock(engagement), state.lock_file(store):
         records = load_findings(engagement)
         fingerprint = compute_finding_fingerprint(title=title, summary=summary)
-        index = next(
-            (
-                position
-                for position, stored in enumerate(records)
-                if _matches_existing(stored, title=title, fingerprint=fingerprint)
-            ),
-            None,
-        )
+        match_basis = ""
+        index = None
+        for position, stored in enumerate(records):
+            if _identity(str(stored.get("title") or "")) == _identity(title):
+                index, match_basis = position, "title"
+                break
+            stored_fp = _record_fingerprint(
+                str(stored.get("title") or ""),
+                str(stored.get("summary") or ""),
+                str(stored.get("fingerprint") or ""),
+            )
+            if fingerprint and stored_fp == fingerprint:
+                index, match_basis = position, "fingerprint"
+                break
         previous = records[index] if index is not None else {}
         record = {
             "schema_version": 1,
@@ -362,6 +350,8 @@ def submit_finding(
         return {
             **record,
             "duplicate": index is not None,
+            "match_basis": match_basis,
+            "previous_title": str(previous.get("title") or "") if index is not None else "",
             "receipt_validation": "verified",
             # Sealed files a cited receipt can no longer vouch for (bytes changed,
             # removed, or replaced). Authentication is per file, so these never

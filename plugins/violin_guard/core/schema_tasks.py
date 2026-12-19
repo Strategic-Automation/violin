@@ -305,7 +305,7 @@ class RecordHypothesisArgsModel(HypothesisBatchItemModel):
 
 
 class ReviewBatchArgsModel(BaseModel):
-    """Review a completed batch and release its sync lock. Submit findings separately."""
+    """Review a completed batch and release its sync lock. Use `next_technique` (there is no `technique` field). Submit findings separately."""
 
     model_config = ConfigDict(extra="forbid")
 

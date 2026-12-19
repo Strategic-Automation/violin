@@ -45,3 +45,24 @@ def test_verified_evidence_files_reports_all_unbound_paths(tmp_path: Path) -> No
 
     with pytest.raises(ValueError, match="evidence/a.txt.*evidence/b.txt"):
         _verified_evidence_files(tmp_path, ["evidence/a.txt", "evidence/b.txt"], set())
+
+
+def test_fingerprint_prefers_title_endpoint_over_summary_url() -> None:
+    from plugins.violin_guard.core.evidence.finding_fingerprint import compute_finding_fingerprint
+
+    fp_fetch = compute_finding_fingerprint(
+        title="SSRF via GET /api/v1/uploads/fetch-url",
+        summary="Hits internal service at https://target.example/api/v1/uploads/fetch-url",
+    )
+    fp_import = compute_finding_fingerprint(
+        title="SSRF via POST /api/v1/uploads/import-from-url",
+        summary="Similar to https://target.example/api/v1/uploads/fetch-url SSRF.",
+    )
+    assert fp_fetch and fp_import and fp_fetch != fp_import
+
+
+def test_review_batch_docstring_names_next_technique() -> None:
+    from plugins.violin_guard.core.schema_tasks import ReviewBatchArgsModel
+
+    doc = ReviewBatchArgsModel.__doc__ or ""
+    assert "next_technique" in doc and "no `technique`" in doc

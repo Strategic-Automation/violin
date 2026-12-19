@@ -28,6 +28,8 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         claim_validation="not_assessed",
         duplicate=result["duplicate"],
         updated_existing=bool(result["duplicate"]),
+        match_basis=result.get("match_basis") or "",
+        previous_title=result.get("previous_title") or "",
         receipt_validation=result["receipt_validation"],
         stale_evidence=stale_evidence,
         stale_evidence_count=len(stale_evidence),
