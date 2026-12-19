@@ -45,5 +45,5 @@ def test_plugin_manifest_python_dependencies_have_version_floors() -> None:
         assert pkg in by_name
         assert str(by_name[pkg].specifier), f"{pkg} must declare a version specifier"
 
-    assert "filelock>=4.3.0,<5" in deps
-    assert by_name["filelock"].specifier == SpecifierSet(">=4.3.0,<5")
+    assert "filelock>=4.5.0,<5" in deps
+    assert by_name["filelock"].specifier == SpecifierSet(">=4.5.0,<5")
