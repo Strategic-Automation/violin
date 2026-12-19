@@ -35,7 +35,7 @@ PRIVATE_KEY_RE = re.compile(
 )
 
 AUTHORIZATION_RE = re.compile(
-    r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*)(?!\s*(?:bearer|token)\b)"
+    r"(?i)([\"']?\bauthorization\b[\"']?[ \t]*[:=][ \t]*)(?![ \t]*(?:bearer|token)\b)"
     r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,;}]+)"
 )
 
