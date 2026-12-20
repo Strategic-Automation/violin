@@ -257,7 +257,7 @@ Content-Type: application/xml
 ## Stop Conditions
 - Generic baseline — see `references/shared-safety.md` §Generic Stop Conditions (pause on unexpected behavior, scope breach, or WAF/IDS trip).
 
-## Blocked / Out of Scope
+## Blocked Actions
 
 The following actions are **prohibited** during testing:
 

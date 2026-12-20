@@ -63,25 +63,21 @@ def _valid_entry(session_id: str, entry: Any) -> bool:
 
 
 def _load(path: Path) -> tuple[dict[str, Any], bool]:
-    """Load valid lineage state; recover malformed documents fail-closed.
-
-    A malformed or incompatible document recovers to an empty schema-v1 registry
-    rather than crashing the hook path.
-    """
+    """Load valid lineage state; fail closed on malformed or incompatible documents."""
 
     if not path.exists():
         return _empty(), False
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return _empty(), True
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"session lineage store is unreadable or corrupt: {path}") from exc
     if not isinstance(raw, dict) or raw.get("schema_version") != _SCHEMA_VERSION:
-        return _empty(), True
+        raise ValueError(f"session lineage store has invalid schema_version: {path}")
     sessions = raw.get("sessions")
     if not isinstance(sessions, dict):
-        return _empty(), True
+        raise ValueError(f"session lineage store is missing sessions mapping: {path}")
     if not all(_valid_entry(session_id, entry) for session_id, entry in sessions.items()):
-        return _empty(), True
+        raise ValueError(f"session lineage store contains malformed session entries: {path}")
     return raw, False
 
 

