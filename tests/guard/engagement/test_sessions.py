@@ -122,22 +122,20 @@ def test_list_active_children_filters_status_and_parent(tmp_path: Path) -> None:
     assert under_p1 == {"c-1"}
 
 
-def test_malformed_document_recovers_to_empty_registry(tmp_path: Path) -> None:
+def test_malformed_document_fails_closed(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     (state_dir / "sessions.json").write_text("{broken", encoding="utf-8")
 
-    assert sessions.load_sessions(tmp_path) == {}
-    assert sessions.get_session(tmp_path, "child-1") is None
-
-    entry = _register(tmp_path, child_session_id="child-1")
-    assert entry["status"] == "active"
-    data = json.loads((state_dir / "sessions.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == 1
-    assert data["recovered_at"]
+    with pytest.raises(ValueError, match="unreadable or corrupt"):
+        sessions.load_sessions(tmp_path)
+    with pytest.raises(ValueError, match="unreadable or corrupt"):
+        sessions.get_session(tmp_path, "child-1")
+    with pytest.raises(ValueError, match="unreadable or corrupt"):
+        _register(tmp_path, child_session_id="child-1")
 
 
-def test_incompatible_schema_recovers_fail_closed(tmp_path: Path) -> None:
+def test_incompatible_schema_fails_closed(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     (state_dir / "sessions.json").write_text(
@@ -145,10 +143,11 @@ def test_incompatible_schema_recovers_fail_closed(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    assert sessions.load_sessions(tmp_path) == {}
+    with pytest.raises(ValueError, match="invalid schema_version"):
+        sessions.load_sessions(tmp_path)
 
 
-def test_corrupt_entry_recovers_fail_closed(tmp_path: Path) -> None:
+def test_corrupt_entry_fails_closed(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     (state_dir / "sessions.json").write_text(
@@ -156,7 +155,8 @@ def test_corrupt_entry_recovers_fail_closed(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    assert sessions.load_sessions(tmp_path) == {}
+    with pytest.raises(ValueError, match="malformed session entries"):
+        sessions.load_sessions(tmp_path)
 
 
 def test_concurrent_registrations_are_all_recorded(tmp_path: Path) -> None:
