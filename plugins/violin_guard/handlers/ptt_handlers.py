@@ -171,8 +171,8 @@ def _validate_record_ptt_inputs(
     if pending:
         raise ValueError(
             f"target batch {pending.get('batch_id')} is pending; call "
-            f"violin_review_batch(eng_dir=..., id={pending.get('ptt_task_id')!r}, "
-            f"batch_id={pending.get('batch_id')!r}, ...) instead of violin_record_ptt"
+            f"violin_review_batch(eng_dir=..., id={pending.get('ptt_task_id')!r}, ...) "
+            "instead of violin_record_ptt"
         )
 
     hypothesis_id = str(args.get("hypothesis_id") or "").strip()
