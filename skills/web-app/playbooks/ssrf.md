@@ -130,7 +130,7 @@ Store in `$ENG_DIR/evidence/exploitation/ssrf/` with a descriptive filename:
 ## Stop Conditions
 - Payload causes unexpected server behavior (crash, timeout, full response change) → pause and assess
 - Access to sensitive data discovered that exceeds scope → stop and notify
-- Exploitation attempt triggers WAF/IDS alert → note and attempt bypass or escalate
+- Exploitation attempt triggers WAF/IDS alert → note, pause, and escalate (do not attempt bypass without explicit written approval)
 
 ## Blocked Actions
 - **Do NOT** extract or save cloud metadata credentials (e.g., IAM keys, tokens)
