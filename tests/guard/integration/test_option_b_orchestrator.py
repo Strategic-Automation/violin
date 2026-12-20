@@ -113,15 +113,29 @@ def test_check_turn_binding_uses_lane_owned_task_id(tmp_path: Path) -> None:
     assert msg is not None and "no delivered skill binding" in msg
 
 
-def test_http_proof_skips_header_injection_on_redirected_json_and_terminal_allows_closeout_script() -> None:
-    rewritten = normalize_http_proof_flags("curl -sS https://example.test/openapi.json > openapi.json")
+def test_http_proof_skips_header_injection_on_redirected_json_and_terminal_allows_closeout_script() -> (
+    None
+):
+    rewritten = normalize_http_proof_flags(
+        "curl -sS https://example.test/openapi.json > openapi.json"
+    )
     assert " -i" not in rewritten and "stderr" in rewritten
     rewritten_txt = normalize_http_proof_flags("curl -sS https://example.test/a -o proof.txt")
     assert " -i " in rewritten_txt
     rewritten_json = normalize_http_proof_flags("curl -sS https://example.test/a -o out.json")
     assert " -w " in rewritten_json and " -i " not in rewritten_json
-    assert block_terminal_command("python scripts/generate-closeout.py --eng-dir eng --target https://example.test") is None
-    assert block_terminal_command("python scripts/violin_guard.py check-bootstrap --eng-dir eng --host example.test") is None
+    assert (
+        block_terminal_command(
+            "python scripts/generate-closeout.py --eng-dir eng --target https://example.test"
+        )
+        is None
+    )
+    assert (
+        block_terminal_command(
+            "python scripts/violin_guard.py check-bootstrap --eng-dir eng --host example.test"
+        )
+        is None
+    )
 
 
 def test_vuln_research_close_flags_untested_openapi_families(tmp_path: Path) -> None:
@@ -139,7 +153,9 @@ def test_vuln_research_close_flags_untested_openapi_families(tmp_path: Path) -> 
     recon = eng / "evidence" / "recon"
     recon.mkdir(parents=True, exist_ok=True)
     (recon / "openapi.json").write_text(
-        json.dumps({"paths": {"/api/v1/admin/users": {"get": {}}, "/api/v1/uploads/file": {"post": {}}}}),
+        json.dumps(
+            {"paths": {"/api/v1/admin/users": {"get": {}}, "/api/v1/uploads/file": {"post": {}}}}
+        ),
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="OWASP API9 inventory gap"):
