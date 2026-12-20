@@ -56,6 +56,27 @@ jobs:
             --repo "$REPOSITORY" \
             --head origin/dev
 
+  branch-name:
+    if: >-
+      github.event.pull_request.base.ref != 'master' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check branch follows standard naming convention
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if ! printf '%s' "$HEAD_REF" | grep -qE '^(feat|feature|fix|bug|hotfix|refactor|perf|test|docs|chore|ci|style|revert|build|release)/[a-z0-9]+([._-][a-z0-9]+)*$'; then
+            echo "::error::Branch name \"$HEAD_REF\" does not follow standard naming conventions."
+            echo "Expected: <type>/<lowercase-slug> (no agent/tool prefixes such as codex/)"
+            echo "Types: feat feature fix bug hotfix refactor perf test docs chore ci style revert build release"
+            echo "Examples: fix/state-file-writes"
+            echo "          feat/async-workers"
+            echo "          bug/token-attribution"
+            echo "          release/v4.3.0-prep"
+            exit 1
+          fi
+
   pr-title:
     runs-on: ubuntu-latest
     steps:
