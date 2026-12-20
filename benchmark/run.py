@@ -40,6 +40,8 @@ _HERMES_ENV_ALLOWLIST = frozenset(
         "APPDATA",
         "COLORTERM",
         "COMSPEC",
+        "HERMES_CONCURRENT_TOOL_TIMEOUT_S",
+        "HERMES_HOME",
         "HERMES_YOLO_MODE",
         "HOME",
         "HOSTNAME",
@@ -139,11 +141,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _git_output(*args: str) -> str:
+def _git_output(*args: str) -> str | None:
     completed = subprocess.run(
         ["git", *args], cwd=REPO_ROOT, check=False, capture_output=True, text=True
     )
-    return completed.stdout.strip() if completed.returncode == 0 else "unknown"
+    return completed.stdout.strip() if completed.returncode == 0 else None
 
 
 def _hermes_environment(
@@ -198,8 +200,9 @@ def _run_manifest(
         REPO_ROOT / "plugins" / "violin_guard" / "core" / "evidence" / "receipt_integrity.py",
     ]
     isolation_id = str(getattr(args, "target_isolation_id", "") or "").strip()
-    source_commit = _git_output("rev-parse", "HEAD")
-    source_dirty = bool(_git_output("status", "--porcelain"))
+    source_commit = _git_output("rev-parse", "HEAD") or "unknown"
+    dirty_out = _git_output("status", "--porcelain")
+    source_dirty = bool(dirty_out) if dirty_out is not None else False
     if source_commit == "unknown":
         source_commit = os.environ.get("VIOLIN_SOURCE_COMMIT", "unknown").strip() or "unknown"
         dirty_override = os.environ.get("VIOLIN_SOURCE_DIRTY", "unknown").strip().casefold()
