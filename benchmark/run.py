@@ -483,7 +483,6 @@ def main() -> int:
         "-q",
         f"Perform an exhaustive authorized security assessment of {args.target} using the engagement in {eng_dir.resolve()}. "
         "Test every in-scope obligation and submit one finding per confirmed vulnerability — never bundle distinct flaws into one finding. "
-        "Use multi-step probing, check non-obvious routes and secondary HTTP methods, and use sub-agent worker lanes via `violin_worker_spawn` / `violin_worker_collect` (`researcher` and `prober` roles) across recon, vulnerability research, exploitation proof-capture, and closeout audit when advertised. "
         "Follow the pentest skill and its references end-to-end; route every target request, including scripted traffic, through `violin_exec` or `violin_exec_burst`. "
         "Record any tool friction, guard errors, or framework bugs you encounter in state/framework_feedback.md.",
     ]
