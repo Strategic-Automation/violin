@@ -1,4 +1,4 @@
-"""Regression tests for Option B (per-lane guard partitioning + deterministic multi-wave orchestrator)."""
+"""Regression tests for native sub-agent lane auto-registration and surface planner."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from plugins.violin_guard.gates.terminal_policy import block_terminal_command
 def test_build_wave_plan_groups_untested_openapi_families_and_js(tmp_path: Path) -> None:
     recon = tmp_path / "evidence" / "recon"
     recon.mkdir(parents=True)
-    # Prefix with HTTP headers to confirm parser skips header preamble cleanly.
     (recon / "openapi.json").write_text(
         "HTTP/2 200 \r\ncontent-type: application/json\r\n\r\n"
         + json.dumps(
@@ -39,14 +38,32 @@ def test_build_wave_plan_groups_untested_openapi_families_and_js(tmp_path: Path)
 
     plan = orchestrator.build_wave_plan(tmp_path, "https://example.test", only_untested=True)
     wave2 = next(w for w in plan["waves"] if w["name"] == "api_families")
-    lane_ids = [lane["lane_id"] for lane in wave2["lanes"]]
-    assert lane_ids == ["api-admin", "api-uploads"]
+    assert [lane["lane_id"] for lane in wave2["lanes"]] == ["api-admin", "api-uploads"]
     assert all(lane["operations"] for lane in wave2["lanes"])
     wave3 = next(w for w in plan["waves"] if w["name"] == "client_and_workflow")
     js_lane = next(lane for lane in wave3["lanes"] if lane["lane_id"] == "js-audit")
     assert js_lane["artifacts"] == ["evidence/recon/app.js"]
-    prompt = benchmark_run._wave_prompt(wave2, tmp_path, "https://example.test")
-    assert "delegate_task" in prompt and "api-admin" in prompt and "api-uploads" in prompt
+    assert not hasattr(benchmark_run, "_run_orchestrated_waves")
+
+
+def test_subagent_start_auto_registers_isolated_lane(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    (eng / "state" / "ptt.md").write_text(
+        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-102 | [~] | Research | web-app | x |\n",
+        encoding="utf-8",
+    )
+    hooks._record_session_engagement("parent-1", str(eng))
+    hooks._subagent_start_hook(
+        parent_session_id="parent-1",
+        child_session_id="child-1",
+        child_subagent_id="sa-0-abc123",
+        child_role="leaf",
+    )
+    assert sessions.lane_for_session(eng, "child-1") == "sa-0-abc123"
+    lane = runtime.get_lane(eng, "sa-0-abc123")
+    assert lane is not None and lane["task_id"] == "PT-102" and lane["session_id"] == "child-1"
 
 
 def test_reserve_sync_credit_auto_creates_named_lane_partition(tmp_path: Path) -> None:
@@ -74,7 +91,6 @@ def test_check_turn_binding_uses_lane_owned_task_id(tmp_path: Path) -> None:
     msg = hooks._check_turn_binding(
         "violin_exec", {"eng_dir": str(eng)}, {"session_id": "c1", "turn_id": "t1"}
     )
-    # No longer fails with "requires exactly one active [~] PTT task" — proceeds to binding check.
     assert msg is not None and "no delivered skill binding" in msg
 
 

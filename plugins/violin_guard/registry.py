@@ -245,12 +245,15 @@ def register(ctx: Any) -> None:
         register_system_prompt_section(
             "violin_orchestration",
             (
-                "Violin multi-wave workflow: (1) complete exhaustive RECON in state/ptt.md "
-                "(status='[ ]' for planned sweeps); (2) fan out independent API families, JS/schema "
-                "analysis, and workflow probes in parallel via delegate_task under violin_guard "
-                "(direct curl -isS, never opaque wrapper scripts); (3) submit one atomic "
-                "violin_submit_finding per distinct flaw; (4) run a pre-closeout audit covering "
-                "every Validated hypothesis and untested schema operation."
+                "Violin native parallel workflow: (1) complete exhaustive RECON in state/ptt.md "
+                "(status='[ ]' for planned sweeps); (2) in VULN_RESEARCH, call violin_status to "
+                "read untested_schema_ops.recommended_lanes and immediately dispatch independent "
+                "endpoint families, JS/schema audit, and workflow probes in parallel batches of up "
+                "to 4 via native delegate_task (guarded violin_exec/violin_exec_burst in child "
+                "sessions is already supported — no canary test needed; each child gets its own "
+                "isolated lane automatically); (3) use direct curl -isS, never opaque wrapper "
+                "scripts, and submit one atomic violin_submit_finding per distinct flaw; (4) run "
+                "a pre-closeout audit covering every Validated hypothesis and untested operation."
             ),
             position="after_memory",
         )

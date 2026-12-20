@@ -425,11 +425,14 @@ def handle_status(args, **kwargs):
 
     active_lanes = state.list_active_lanes(eng_dir)
     lanes_dir = Path(eng_dir) / "state" / "lanes"
-    worker_lane_count = sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0
+    worker_lane_count = len(active_lanes) or (
+        sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0
+    )
     orchestration_hint = (
-        "No sub-agent lanes recorded yet; Hermes native `delegate_task` (or optional "
-        "`violin_worker_spawn`/`violin_worker_collect`) works under violin_guard and "
-        "inherits the active task skill binding read-only — see references/platform-delegation.md."
+        "Parallel native `delegate_task` under violin_guard is supported (no canary needed; "
+        "children auto-receive isolated lanes). Dispatch independent endpoint families from "
+        "untested_schema_ops.recommended_lanes, JS/schema review, and workflow probes in parallel "
+        "batches of up to 4 — see references/platform-delegation.md."
         if current_phase in {"RECON", "VULN_RESEARCH", "EXPLOITATION"} and worker_lane_count == 0
         else ""
     )

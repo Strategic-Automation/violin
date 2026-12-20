@@ -517,13 +517,25 @@ def _subagent_start_hook(
         )
         return
     _record_session_engagement(child, eng_dir, kwargs.get("conversation_id"))
+    subagent_id = str(kwargs.get("child_subagent_id") or "") or None
+    role = str(kwargs.get("child_role") or "") or None
+    lane_id = str(kwargs.get("lane_id") or subagent_id or child).strip()
     try:
         sessions.register_child_session(
             eng_dir,
             parent_session_id=parent,
             child_session_id=child,
-            role=str(kwargs.get("child_role") or "") or None,
-            child_subagent_id=str(kwargs.get("child_subagent_id") or "") or None,
+            role=role,
+            lane_id=lane_id,
+            child_subagent_id=subagent_id,
+        )
+        active = ptt.find_active_task(ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md"))
+        state.register_lane(
+            eng_dir,
+            lane_id=lane_id,
+            session_id=child,
+            task_id=active.id if active else None,
+            role=role or "worker",
         )
     except Exception:
         _LOGGER.warning("subagent_start lineage registration failed", exc_info=True)
