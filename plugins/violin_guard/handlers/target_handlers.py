@@ -450,19 +450,19 @@ def handle_status(args, **kwargs):
         with contextlib.suppress(Exception):
             untested_schema_ops = _untested_schema_operations(Path(eng_dir))
             if untested_schema_ops:
-                from ..orchestrator import build_wave_plan
+                from ..orchestrator import discover_schema_families
 
-                plan = build_wave_plan(Path(eng_dir), "")
-                wave2 = next((w for w in plan["waves"] if w["name"] == "api_families"), None)
-                if wave2 and wave2["lanes"]:
-                    untested_schema_ops["recommended_lanes"] = [
-                        {
-                            "lane_id": lane["lane_id"],
-                            "skill": lane["skill"],
-                            "op_count": len(lane.get("operations") or []),
-                        }
-                        for lane in wave2["lanes"]
-                    ]
+                lanes = [
+                    {
+                        "lane_id": f"api-{fam['family']}",
+                        "skill": fam["skill"],
+                        "op_count": len(fam["untested_ops"]),
+                    }
+                    for fam in discover_schema_families(Path(eng_dir))
+                    if fam["untested_ops"]
+                ]
+                if lanes:
+                    untested_schema_ops["recommended_lanes"] = lanes
     payload: dict[str, object] = {
         "engagement": str(eng_dir),
         "assessment_depth": assessment_depth,

@@ -12,7 +12,7 @@ from plugins.violin_guard.core.engagement import bootstrap, runtime, sessions, s
 from plugins.violin_guard.gates.terminal_policy import block_terminal_command
 
 
-def test_build_wave_plan_groups_untested_openapi_families_and_js(tmp_path: Path) -> None:
+def test_discover_schema_families_groups_untested_openapi_ops(tmp_path: Path) -> None:
     recon = tmp_path / "evidence" / "recon"
     recon.mkdir(parents=True)
     (recon / "openapi.json").write_text(
@@ -28,7 +28,6 @@ def test_build_wave_plan_groups_untested_openapi_families_and_js(tmp_path: Path)
         ),
         encoding="utf-8",
     )
-    (recon / "app.js").write_text("// bundle", encoding="utf-8")
     exec_dir = tmp_path / "evidence" / "executions"
     exec_dir.mkdir(parents=True)
     (exec_dir / "r1.json").write_text(
@@ -36,13 +35,9 @@ def test_build_wave_plan_groups_untested_openapi_families_and_js(tmp_path: Path)
         encoding="utf-8",
     )
 
-    plan = orchestrator.build_wave_plan(tmp_path, "https://example.test", only_untested=True)
-    wave2 = next(w for w in plan["waves"] if w["name"] == "api_families")
-    assert [lane["lane_id"] for lane in wave2["lanes"]] == ["api-admin", "api-uploads"]
-    assert all(lane["operations"] for lane in wave2["lanes"])
-    wave3 = next(w for w in plan["waves"] if w["name"] == "client_and_workflow")
-    js_lane = next(lane for lane in wave3["lanes"] if lane["lane_id"] == "js-audit")
-    assert js_lane["artifacts"] == ["evidence/recon/app.js"]
+    families = [f for f in orchestrator.discover_schema_families(tmp_path) if f["untested_ops"]]
+    assert [f["family"] for f in families] == ["admin", "uploads"]
+    assert not hasattr(orchestrator, "build_wave_plan")
     assert not hasattr(benchmark_run, "_run_orchestrated_waves")
 
 
