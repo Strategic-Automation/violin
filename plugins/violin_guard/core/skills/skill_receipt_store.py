@@ -84,7 +84,7 @@ def _load(path: Path) -> tuple[dict[str, Any], bool]:
         return _empty(), False
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except json.JSONDecodeError:
         return _empty(), True
     if not isinstance(raw, dict) or raw.get("schema_version") != _SCHEMA_VERSION:
         return _empty(), True

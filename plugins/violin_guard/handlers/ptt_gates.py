@@ -21,6 +21,7 @@ from ..core.engagement.disposition_policy import (
 from ..core.engagement.service_inventory import credential_obligations
 from ..core.evidence import findings, history
 from ..core.evidence.redaction import redact_single_line
+from ..gates import scope_gate
 
 # A REPORTING close is satisfied by a command that produced authenticated proof of
 # impact: one executed in an exploitation/later phase, or one executed under VULN_RESEARCH
@@ -56,9 +57,7 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
 
     if phase.value == "VULN_RESEARCH":
         scope_path = engagement / "scope" / "scope.yaml"
-        scope_data = (
-            yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
-        )
+        scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
         close_errors: list[str] = []
         expansion: DepthExpansionResult | None = None
         if isinstance(scope_data, dict):
@@ -213,7 +212,7 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 proof_paths: set[Path] = set()
                 for receipt_path in record["receipt_paths"]:
                     try:
-                        _, evidence = findings._verified_receipt(engagement, receipt_path)
+                        _, evidence = findings.verified_receipt(engagement, receipt_path)
                     except ValueError as exc:
                         raise ValueError(
                             f"finding {record['finding_id']} cites a receipt that does not "
@@ -254,28 +253,20 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     "runtime-evidence path."
                 )
         scope_path = engagement / "scope" / "scope.yaml"
-        scope_data = (
-            yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
-        )
+        scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
         if isinstance(scope_data, dict) and (
             (scope_data.get("engagement") or {}).get("audit_mode") is True
         ):
-            history_path = engagement / "state" / "history.md"
             proof_commands: list[str] = []
             unreceipted: list[str] = []
-            if history_path.is_file():
-                for line in history_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                    match = re.search(r"phase=([a-zA-Z_-]+)", line)
-                    if match is None:
-                        continue
-                    phase = match.group(1).strip().lower()
-                    receipt_backed = " | receipt=" in line
-                    if phase in _LATER_PROOF_PHASES or (
-                        phase in _VULN_RESEARCH_PHASES and receipt_backed
-                    ):
-                        proof_commands.append(history._recorded_command(line) or "")
-                    elif phase in _VULN_RESEARCH_PHASES:
-                        unreceipted.append(history._recorded_command(line) or "")
+            for entry in history.load_history(engagement):
+                entry_phase = entry.phase.strip().lower()
+                if entry_phase in _LATER_PROOF_PHASES or (
+                    entry_phase in _VULN_RESEARCH_PHASES and bool(entry.receipt)
+                ):
+                    proof_commands.append(entry.command)
+                elif entry_phase in _VULN_RESEARCH_PHASES:
+                    unreceipted.append(entry.command)
             if not proof_commands:
                 if unreceipted:
                     command = unreceipted[-1]

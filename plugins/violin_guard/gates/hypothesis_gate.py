@@ -310,25 +310,22 @@ def check_hypothesis_freshness(
         Phase.PRIVESC,
         Phase.FLAGS,
     }:
-        if is_operational_task and not relevant and not hypothesis_id:
-            pass
-        else:
-            any_research = any(
-                hypothesis.cve_research.strip() and hypothesis.exploit_research.strip()
-                for hypothesis in relevant
+        any_research = any(
+            hypothesis.cve_research.strip() and hypothesis.exploit_research.strip()
+            for hypothesis in relevant
+        )
+        if not any_research:
+            example = relevant[0] if relevant else None
+            result.add_hint(
+                "hint: no CVE/Exploit research recorded yet — before writing a "
+                "custom exploit, try a web search for prior work (CVE databases, "
+                "ExploitDB, GitHub PoCs). Record the outcome via "
+                "violin_record_hypothesis "
+                f"id=H-{example.id if example else '00N'} "
+                "cve_research='...' exploit_research='...' — 'no results', "
+                "'not applicable', or 'source unavailable' are valid truthful "
+                "outcomes. This is a hint, not a block: execution may proceed."
             )
-            if not any_research:
-                example = relevant[0] if relevant else None
-                result.add_hint(
-                    "hint: no CVE/Exploit research recorded yet — before writing a "
-                    "custom exploit, try a web search for prior work (CVE databases, "
-                    "ExploitDB, GitHub PoCs). Record the outcome via "
-                    "violin_record_hypothesis "
-                    f"id=H-{example.id if example else '00N'} "
-                    "cve_research='...' exploit_research='...' — 'no results', "
-                    "'not applicable', or 'source unavailable' are valid truthful "
-                    "outcomes. This is a hint, not a block: execution may proceed."
-                )
 
     # Check for stale hypotheses (no update in 48h)
     stale = 0

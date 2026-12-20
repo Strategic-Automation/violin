@@ -331,9 +331,8 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
             skill = str(args.get("skill") or "").strip()
             binding_skill = str(binding.get("skill") or "")
             if skill and skill != "fp-check" and skill != binding_skill:
-                # The delivered skill binding is the task-specific source of truth and
-                # always wins over an explicitly passed skill (which may be the phase
-                # default, e.g. 'pentest'). Default to the delivered binding skill.
+                # Intentional anti-deadlock invariant: the delivered task binding wins
+                # over a phase-default or conflicting skill argument.
                 skill = ""
             review_skill = skill or binding_skill
             args = {

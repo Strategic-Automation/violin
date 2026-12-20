@@ -23,7 +23,6 @@ Only the host runs this; it requires the private golden set, exactly like
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import statistics
 import sys
@@ -56,17 +55,21 @@ def _classify(path: Path) -> str:
     manifest_path = path / "run-manifest.json"
     findings_path = path / "evidence" / "findings.jsonl"
     if results_path.is_file():
-        with contextlib.suppress(OSError, ValueError, json.JSONDecodeError):
+        try:
             result = json.loads(results_path.read_text(encoding="utf-8"))
-            runner = result.get("runner") if isinstance(result, dict) else None
-            if isinstance(runner, dict) and runner.get("valid") is True:
-                return "complete"
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError(f"corrupt results.json in {path}: {exc}") from exc
+        runner = result.get("runner") if isinstance(result, dict) else None
+        if isinstance(runner, dict) and runner.get("valid") is True:
+            return "complete"
         return "incomplete"
     if manifest_path.is_file():
-        with contextlib.suppress(OSError, ValueError, json.JSONDecodeError):
+        try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if isinstance(manifest, dict) and manifest.get("status") == "completed":
-                return "complete"
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError(f"corrupt run-manifest.json in {path}: {exc}") from exc
+        if isinstance(manifest, dict) and manifest.get("status") == "completed":
+            return "complete"
         return "incomplete"
     if findings_path.is_file():
         return "complete"

@@ -100,14 +100,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
     result = _check_command_internal(args)
     exit_code = result.exit_code()
     if not _execution_allowed(exit_code):
-        sync_status = (
-            "sync_required"
-            if any(
-                "sync-credit" in str(error_item) or "not synced" in str(error_item)
-                for error_item in result.errors
-            )
-            else "denied"
-        )
+        sync_status = "sync_required" if "sync_required" in result.error_codes else "denied"
         return _json(sync_status, executed=False, **_result(result))
     try:
         active_task = ptt.find_active_task(

@@ -104,7 +104,6 @@ _UNC_PATH_RE = re.compile(
     r"(?<![:\w])(?:\\\\|//)(?![./])(?:\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)(?:[\\/])",
     re.IGNORECASE,
 )
-_ASSIGNMENT_RE = re.compile(r"(?<![\w])([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(['\"]?)([^\s;|&]+)\2")
 _NETWORK_MODULE_RE = re.compile(
     r"\b(?:http\.server|requests|httpx|urllib(?:\.request)?|socket(?:server)?|scapy|paramiko)\b",
     re.IGNORECASE,
@@ -121,8 +120,8 @@ def _shell_consumes_heredoc(head: str) -> bool:
     """
     try:
         segments = parse_bash_segments(head)
-    except Exception:
-        return False
+    except Exception:  # noqa: BLE001 — fail closed so heredoc body is still scanned
+        return True
     for segment in segments:
         executable = segment.executable
         if executable in _SHELL_WRAPPERS:
@@ -356,12 +355,14 @@ def block_terminal_command(command: str) -> str | None:
         if message:
             return message
 
+    segments = parse_bash_segments(command)
     tainted_variables = {
         name
-        for name, _quote, value in _ASSIGNMENT_RE.findall(command)
+        for segment in segments
+        for name, value in segment.assignments
         if _word_is_target_literal(value)
     }
-    for segment in parse_bash_segments(command):
+    for segment in segments:
         if (
             tainted_variables
             and segment.executable not in _LOCAL_COMMANDS

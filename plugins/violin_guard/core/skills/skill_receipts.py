@@ -153,7 +153,9 @@ def complete_delivery(
             raise ValueError("only the reservation owner may complete delivery")
         if entry.get("owner_token") != reservation.owner_token:
             raise ValueError("delivery reservation owner is stale; prepare a new delivery")
-        content_digest = skill_content_digest(result.content) if result.ready else None
+        content_digest = (
+            skill_content_digest(result.content) if result.ready else reservation.content_digest
+        )
         if entry.get("content_digest") != reservation.content_digest:
             raise ValueError("delivery content digest does not match its reservation")
         if result.ready and content_digest != reservation.content_digest:

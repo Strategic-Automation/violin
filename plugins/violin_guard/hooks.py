@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
+import logging
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,8 @@ from .gates.browser_scope import (
 from .gates.state_write_guard import check_state_file_patch, check_state_file_write
 from .gates.terminal_policy import block_terminal_command
 
-_SESSION_ENGAGEMENTS: dict[str, str] = {}
+_LOGGER = logging.getLogger(__name__)
+_SESSION_ENGAGEMENTS: OrderedDict[str, str] = OrderedDict()
 _SESSION_ENGAGEMENTS_LOCK = threading.Lock()
 _MAX_SESSION_ENGAGEMENTS = 256
 
@@ -50,20 +52,20 @@ def _record_session_engagement(
     if not keys or not ed:
         return
     with _SESSION_ENGAGEMENTS_LOCK:
-        if len(_SESSION_ENGAGEMENTS) + len(keys) > _MAX_SESSION_ENGAGEMENTS:
-            prune_count = max(1, len(_SESSION_ENGAGEMENTS) + len(keys) - _MAX_SESSION_ENGAGEMENTS)
-            for key in list(_SESSION_ENGAGEMENTS.keys())[:prune_count]:
-                _SESSION_ENGAGEMENTS.pop(key, None)
         for key in keys:
             _SESSION_ENGAGEMENTS[key] = ed
+            _SESSION_ENGAGEMENTS.move_to_end(key)
+        while len(_SESSION_ENGAGEMENTS) > _MAX_SESSION_ENGAGEMENTS:
+            _SESSION_ENGAGEMENTS.popitem(last=False)
 
 
 def _get_session_engagement(session_id: object, conversation_id: object = None) -> str:
     for key in _engagement_keys(session_id, conversation_id):
         with _SESSION_ENGAGEMENTS_LOCK:
             hit = _SESSION_ENGAGEMENTS.get(key, "")
-        if hit:
-            return hit
+            if hit:
+                _SESSION_ENGAGEMENTS.move_to_end(key)
+                return hit
     return ""
 
 
@@ -75,28 +77,7 @@ _TARGET_TOOLS = {
     "violin_exec",
     "violin_exec_burst",
 }
-_BROWSER_TARGET_TOOLS = {
-    "browser_exec",
-    "browser_cdp",
-    "browser_dialog",
-    "browser_vault",
-    "browser_vault_list",
-    "browser_vault_unlock",
-    "browser_vault_fill",
-    "browser_vault_save_login",
-    "browser_vault_enter_code",
-    "browser_navigate",
-    "browser_click",
-    "browser_type",
-    "browser_select",
-    "browser_scroll",
-    "browser_press",
-    "browser_vision",
-    "browser_console",
-    "browser_back",
-    "browser_snapshot",
-    "browser_get_images",
-}
+_BROWSER_TARGET_TOOLS = BROWSER_SCOPED_TOOLS
 
 
 def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, Any]) -> str | None:
@@ -166,8 +147,10 @@ def _abandon_execute_code_receipts(session_id: object, reason: str) -> None:
                 _EXECUTE_CODE_RECEIPTS.pop(key)
                 abandoned.append(receipt)
     for receipt in abandoned:
-        with contextlib.suppress(Exception):
+        try:
             code_execution_audit.abandon_execution(receipt, reason)
+        except Exception:
+            _LOGGER.warning("failed to abandon execute_code receipt %s", receipt, exc_info=True)
 
 
 def _pre_tool_call_hook(
@@ -219,7 +202,7 @@ def _pre_tool_call_hook(
                 metadata, receipt = code_execution_audit.prepare_execution(args.get("code"))
             except Exception as exc:
                 return {"action": "block", "message": str(exc)}
-            receipt_session = session_id or metadata["session_id"]
+            receipt_session = hook_session_id or metadata["session_id"]
             _EXECUTE_CODE_RECEIPTS[tool_call_id] = (receipt_session, str(receipt))
         return None
     if tool_name != "terminal":
@@ -297,8 +280,12 @@ def _post_tool_call_hook(
         session_id = str(kwargs.get("session_id") or "")
         eng_dir = _get_session_engagement(session_id, kwargs.get("conversation_id"))
         if eng_dir:
-            with contextlib.suppress(Exception):
+            try:
                 state.record_research_attempt(eng_dir, tool_name, not bool(result is None))
+            except Exception:
+                _LOGGER.warning(
+                    "failed to record research attempt for %s", tool_name, exc_info=True
+                )
 
     if tool_name != "violin_record_ptt":
         return
@@ -329,7 +316,8 @@ def _post_tool_call_hook(
                 turn_id=turn_id,
                 api_request_id=api_request_id,
             )
-    except Exception:
+    except (json.JSONDecodeError, OSError, ValueError) as exc:
+        _LOGGER.warning("failed to record turn binding from violin_record_ptt: %s", exc)
         return
 
 
@@ -392,11 +380,13 @@ def _transform_tool_result_hook(
 def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
     """Lifecycle heartbeat: tick the message counter before each LLM call."""
     if eng_dir:
-        with contextlib.suppress(Exception):
+        try:
             state.tick_message(str(eng_dir))
             state.record_session_id(str(eng_dir), session_id)
             if session_id:
                 _record_session_engagement(session_id, eng_dir, kwargs.get("conversation_id"))
+        except Exception:
+            _LOGGER.warning("pre_llm_call lifecycle update failed", exc_info=True)
 
 
 def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
@@ -404,9 +394,11 @@ def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs
     _abandon_execute_code_receipts(session_id, "session reset before tool completion")
     eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
-        with contextlib.suppress(Exception):
+        try:
             state.tick_message(str(eng_dir))
             advance_context_generation(str(eng_dir), str(session_id or "reset"))
+        except Exception:
+            _LOGGER.warning("on_session_reset lifecycle update failed", exc_info=True)
 
 
 def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
@@ -414,13 +406,15 @@ def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwa
     _abandon_execute_code_receipts(session_id, "session finalized before tool completion")
     eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
-        with contextlib.suppress(Exception):
+        try:
             pending = state.has_pending_sync(str(eng_dir))
             if pending:
                 state.set_heartbeat_pending(
                     str(eng_dir),
                     "session finalized with a pending sync lock; run violin_review_batch",
                 )
+        except Exception:
+            _LOGGER.warning("on_session_finalize lifecycle update failed", exc_info=True)
 
 
 __all__ = [

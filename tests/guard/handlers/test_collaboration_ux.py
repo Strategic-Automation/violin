@@ -249,6 +249,7 @@ def test_invalid_review_batch_leaves_sync_lock_active(
         "note": "Review receipt",
     }
     if mutation == "history":
+        (eng / "state" / "history.jsonl").unlink(missing_ok=True)
         (eng / "state" / "history.md").write_text("# History\n", encoding="utf-8")
     elif mutation == "task":
         args["id"] = "PT-011"

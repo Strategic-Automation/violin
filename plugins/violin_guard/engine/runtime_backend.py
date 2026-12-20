@@ -6,6 +6,7 @@ import copy
 import ctypes
 import importlib.metadata
 import importlib.util
+import json
 import os
 import platform
 import re
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
@@ -205,7 +207,13 @@ def _docker_container_ready(
     expected = f"/engagements/{engagement.name}"
     if running.strip().lower() != "true":
         return False, f"Docker container {container!r} is not running"
-    if expected not in mounts:
+    try:
+        parsed_mounts = json.loads(mounts)
+    except json.JSONDecodeError:
+        return False, f"Docker container {container!r} returned unreadable mounts metadata"
+    if not isinstance(parsed_mounts, list) or not any(
+        isinstance(mount, dict) and mount.get("Destination") == expected for mount in parsed_mounts
+    ):
         return False, f"Docker container {container!r} does not mount {expected}"
     return True, expected
 
@@ -246,6 +254,15 @@ def resolve_backend(
     return BackendResolution(choice, "local", host, fallback_reason=detail)
 
 
+def _probe_cache_key(probe: Callable) -> object:
+    if probe is _docker_container_ready:
+        return "default"
+    try:
+        return weakref.ref(probe)
+    except TypeError:
+        return probe
+
+
 def _cached_docker_probe(
     probe: Callable,
     container: str,
@@ -254,18 +271,30 @@ def _cached_docker_probe(
 ) -> tuple[bool, str]:
     """Run the docker probe at most once per ``ttl`` per (probe, container, eng)."""
     now = time.monotonic()
-    key = (id(probe), container, str(engagement.resolve()))
-    entry = _BACKEND_CACHE.get(key)
-    if entry is not None and (now - entry[0]) < ttl:
-        return entry[1]
+    probe_key = _probe_cache_key(probe)
+    key = (probe_key, container, str(engagement.resolve()))
+    with _BACKEND_CACHE_LOCK:
+        stale_keys = [
+            existing_key
+            for existing_key, (stamp, _) in _BACKEND_CACHE.items()
+            if (now - stamp) >= ttl
+            or (isinstance(existing_key[0], weakref.ReferenceType) and existing_key[0]() is None)
+        ]
+        for stale_key in stale_keys:
+            _BACKEND_CACHE.pop(stale_key, None)
+        entry = _BACKEND_CACHE.get(key)
+        if entry is not None and (now - entry[0]) < ttl:
+            return entry[1]
     result = probe(container, engagement)
-    _BACKEND_CACHE[key] = (now, result)
+    with _BACKEND_CACHE_LOCK:
+        _BACKEND_CACHE[key] = (now, result)
     return result
 
 
-_BACKEND_CACHE: dict[tuple[int, str, str], tuple[float, tuple[bool, str]]] = {}
+_BACKEND_CACHE_LOCK = threading.Lock()
+_BACKEND_CACHE: dict[tuple[object, str, str], tuple[float, tuple[bool, str]]] = {}
 _PREFLIGHT_CACHE_LOCK = threading.Lock()
-_PREFLIGHT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_PREFLIGHT_CACHE: dict[object, tuple[float, dict[str, Any]]] = {}
 _DEFAULT_PROBES = PreflightProbes()
 _VALID_PROBE_FIELDS = frozenset(field.name for field in fields(PreflightProbes))
 
@@ -944,6 +973,27 @@ def _run_preflight_probes(probe_set: PreflightProbes, *, cache_ttl: float) -> di
     }
 
 
+def _preflight_cache_key(probes: PreflightProbes | Mapping[str, Any] | None) -> object:
+    if probes is None:
+        return "default"
+    if isinstance(probes, PreflightProbes):
+        return (
+            "custom",
+            tuple(getattr(probes, field.name) for field in fields(PreflightProbes)),
+        )
+    return ("mapping", tuple(sorted(probes.items())))
+
+
+def _adapt_preflight_docker_probe(
+    docker_probe: Callable[[str], Mapping[str, Any]],
+) -> Callable[[str, Path], tuple[bool, str]]:
+    def _probe(container: str, _engagement: Path) -> tuple[bool, str]:
+        result = docker_probe(container)
+        return bool(result.get("ready")), str(result.get("detail") or "")
+
+    return _probe
+
+
 def collect_preflight_diagnostics(
     *,
     probes: PreflightProbes | Mapping[str, Any] | None = None,
@@ -957,10 +1007,21 @@ def collect_preflight_diagnostics(
     probe overrides) to inject deterministic probes in tests.
     """
     probe_set = _coerce_probes(probes)
-    cache_key = "default" if probes is None else f"custom:{id(probes)}"
+    try:
+        cache_key = _preflight_cache_key(probes)
+        hash(cache_key)
+    except TypeError:
+        cache_key = None
     now = probe_set.monotonic()
-    if use_cache:
+    if use_cache and cache_key is not None:
         with _PREFLIGHT_CACHE_LOCK:
+            stale = [
+                existing_key
+                for existing_key, (stamp, _) in _PREFLIGHT_CACHE.items()
+                if (now - stamp) >= cache_ttl
+            ]
+            for existing_key in stale:
+                _PREFLIGHT_CACHE.pop(existing_key, None)
             entry = _PREFLIGHT_CACHE.get(cache_key)
             if entry is not None and (now - entry[0]) < cache_ttl:
                 cached_payload = copy.deepcopy(entry[1])
@@ -968,8 +1029,16 @@ def collect_preflight_diagnostics(
                 return cached_payload
 
     payload = _run_preflight_probes(probe_set, cache_ttl=cache_ttl)
-    with _PREFLIGHT_CACHE_LOCK:
-        _PREFLIGHT_CACHE[cache_key] = (now, copy.deepcopy(payload))
+    if cache_key is not None:
+        with _PREFLIGHT_CACHE_LOCK:
+            stale = [
+                existing_key
+                for existing_key, (stamp, _) in _PREFLIGHT_CACHE.items()
+                if (now - stamp) >= cache_ttl
+            ]
+            for existing_key in stale:
+                _PREFLIGHT_CACHE.pop(existing_key, None)
+            _PREFLIGHT_CACHE[cache_key] = (now, copy.deepcopy(payload))
     return payload
 
 
@@ -983,7 +1052,17 @@ def runtime_readiness(
     probe_set = _coerce_probes(probes)
     env = probe_set.env()
     which = _resolve_which_fn(probe_set, env)
-    resolution = resolve_backend("auto", engagement, native_probe=probe_set.native_probe)
+    backend_docker_probe = (
+        _adapt_preflight_docker_probe(probe_set.docker_probe)
+        if probe_set.docker_probe is not None
+        else None
+    )
+    resolution = resolve_backend(
+        "auto",
+        engagement,
+        docker_probe=backend_docker_probe,
+        native_probe=probe_set.native_probe,
+    )
     return {
         "native_kali_or_parrot": bool(probe_set.native_probe()),
         "docker_executable": bool(which("docker")),

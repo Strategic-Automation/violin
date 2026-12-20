@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -153,7 +154,10 @@ def _recorded_findings(eng_dir: Path) -> int:
 
     try:
         return len(findings.load_findings(eng_dir))
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError) as exc:
+        logging.getLogger(__name__).warning(
+            "failed to load findings for progress count in %s: %s", eng_dir, exc
+        )
         return 0
 
 

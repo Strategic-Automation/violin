@@ -11,7 +11,6 @@ Heavy checks (ruff/pytest) are gated behind VIOLIN_CHECK_RELEASE_SKIP_HEAVY=1
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -25,7 +24,6 @@ from pathlib import Path
 
 import yaml
 
-from ..core import schemas
 from ..core.engagement.handoffs import validate_handoff_graph
 from ..core.results import GuardResult
 from ..core.skills.skill_catalog import catalog_snapshot, validate_catalog
@@ -167,79 +165,89 @@ def _check_isolated_import_and_tools(
     result: ReleaseCheckResult,
     provides_hooks: list[str] | None = None,
 ) -> None:
-    """Verify isolated plugin import and manifest vs registered tools/hooks match."""
-    module_name = "violin_guard_release_check"
-    old_module = sys.modules.get(module_name)
-    mod = None
-    try:
-        sys.path.insert(0, str(root.parent))
-        spec = importlib.util.spec_from_file_location(
-            module_name,
-            root / "__init__.py",
-            submodule_search_locations=[str(root)],
+    """Verify isolated plugin import in a clean subprocess and manifest/registry parity."""
+    probe = """import importlib.util, json, sys
+root, parent = sys.argv[1], sys.argv[2]
+sys.path.insert(0, parent)
+spec = importlib.util.spec_from_file_location(
+    "violin_guard_release_check", root + "/__init__.py", submodule_search_locations=[root]
+)
+mod = importlib.util.module_from_spec(spec)
+sys.modules["violin_guard_release_check"] = mod
+spec.loader.exec_module(mod)
+from violin_guard_release_check.core import schemas
+defs = list(getattr(mod, "TOOL_DEFINITIONS", []) or [])
+drift = [
+    d.name for d in defs
+    if d.schema.get("parameters") != schemas.to_tool_schema(d.model)["parameters"]
+]
+ctx_tools, ctx_hooks = [], []
+class Ctx:
+    def register_tool(self, name, *a, **k):
+        ctx_tools.append(str(name))
+    def register_hook(self, hook_name, cb):
+        ctx_hooks.append(str(hook_name))
+reg = getattr(mod, "register", None)
+has_reg = callable(reg)
+if has_reg:
+    reg(Ctx())
+print(json.dumps({
+    "registered": sorted(getattr(mod, "REGISTERED_TOOLS", []) or []),
+    "def_count": len(defs),
+    "schema_drift": drift,
+    "has_register": has_reg,
+    "ctx_tools": sorted(ctx_tools),
+    "ctx_hooks": sorted(ctx_hooks),
+}))
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", probe, str(root), str(root.parent)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        result.add_error(
+            f"plugin import failed: {detail[-1] if detail else f'exit {proc.returncode}'}"
         )
-        if spec is None or spec.loader is None:
-            raise ImportError("could not build plugin import specification")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = mod
-        spec.loader.exec_module(mod)
-        result.add_info("isolated plugin import OK")
-    except Exception as exc:  # noqa: BLE001
-        result.add_error(f"plugin import failed: {type(exc).__name__}: {exc}")
-    finally:
-        sys.path.pop(0)
-        if old_module is None:
-            sys.modules.pop(module_name, None)
+        return
+    try:
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError) as exc:
+        result.add_error(f"plugin import probe returned invalid output: {exc}")
+        return
+    result.add_info("isolated plugin import OK")
+    registered = sorted(payload["registered"])
+    if not registered:
+        result.add_warning("plugin exposes no REGISTERED_TOOLS list")
+    elif sorted(provides_tools) != registered:
+        result.add_error(
+            f"provides_tools mismatch: manifest={sorted(provides_tools)} registered={registered}"
+        )
+    else:
+        result.add_info("provides_tools matches registered tools")
+    for name in payload["schema_drift"]:
+        result.add_error(f"tool schema drift for {name}")
+    if payload["def_count"] == len(registered):
+        result.add_info("tool registry models and exported schemas are consistent")
+    if provides_hooks is not None:
+        if not payload["has_register"]:
+            result.add_error("plugin exposes no callable register(ctx)")
         else:
-            sys.modules[module_name] = old_module
-
-    if mod is not None:
-        registered = sorted(getattr(mod, "REGISTERED_TOOLS", []) or [])
-        if not registered:
-            result.add_warning("plugin exposes no REGISTERED_TOOLS list")
-        elif sorted(provides_tools) != registered:
-            result.add_error(
-                "provides_tools mismatch: manifest="
-                f"{sorted(provides_tools)} registered={registered}"
-            )
-        else:
-            result.add_info("provides_tools matches registered tools")
-        definitions = list(getattr(mod, "TOOL_DEFINITIONS", []) or [])
-        for definition in definitions:
-            expected = schemas.to_tool_schema(definition.model)["parameters"]
-            if definition.schema.get("parameters") != expected:
-                result.add_error(f"tool schema drift for {definition.name}")
-        if len(definitions) == len(registered):
-            result.add_info("tool registry models and exported schemas are consistent")
-
-        if provides_hooks is not None:
-            registered_tools_via_ctx: list[str] = []
-            registered_hooks_via_ctx: list[str] = []
-
-            class _ProbeContext:
-                def register_tool(self, name: str, *args: object, **kwargs: object) -> None:
-                    registered_tools_via_ctx.append(str(name))
-
-                def register_hook(self, hook_name: str, callback: object) -> None:
-                    registered_hooks_via_ctx.append(str(hook_name))
-
-            register_fn = getattr(mod, "register", None)
-            if not callable(register_fn):
-                result.add_error("plugin exposes no callable register(ctx)")
+            if sorted(provides_hooks) != sorted(payload["ctx_hooks"]):
+                result.add_error(
+                    "provides_hooks mismatch: manifest="
+                    f"{sorted(provides_hooks)} registered={sorted(payload['ctx_hooks'])}"
+                )
             else:
-                register_fn(_ProbeContext())
-                if sorted(provides_hooks) != sorted(registered_hooks_via_ctx):
-                    result.add_error(
-                        "provides_hooks mismatch: manifest="
-                        f"{sorted(provides_hooks)} registered={sorted(registered_hooks_via_ctx)}"
-                    )
-                else:
-                    result.add_info("provides_hooks matches registered hooks")
-                if sorted(provides_tools) != sorted(registered_tools_via_ctx):
-                    result.add_error(
-                        "register(ctx) tools mismatch: manifest="
-                        f"{sorted(provides_tools)} ctx={sorted(registered_tools_via_ctx)}"
-                    )
+                result.add_info("provides_hooks matches registered hooks")
+            if sorted(provides_tools) != sorted(payload["ctx_tools"]):
+                result.add_error(
+                    "register(ctx) tools mismatch: manifest="
+                    f"{sorted(provides_tools)} ctx={sorted(payload['ctx_tools'])}"
+                )
 
 
 def _check_skill_snapshot(root: Path, result: ReleaseCheckResult) -> None:
@@ -366,7 +374,8 @@ def _check_stale_skill_docs(root: Path, result: ReleaseCheckResult) -> None:
     for doc in docs:
         try:
             text = doc.read_text(encoding="utf-8")
-        except Exception:
+        except (OSError, UnicodeDecodeError) as exc:
+            result.add_error(f"unreadable skill doc {doc.relative_to(profile_root)}: {exc}")
             continue
         for token, reason in forbidden.items():
             if token in text:
@@ -382,7 +391,8 @@ def _check_active_documentation_contracts(root: Path, result: ReleaseCheckResult
     repo = root.parent.parent
     docs = [repo / "README.md", *sorted((repo / "skills").rglob("*.md"))]
     stale_credit = re.compile(
-        r"(?:Recon|RECON):?\s*5|(?:Exploitation|EXPLOITATION):?\s*10", re.IGNORECASE
+        r"\b(?:Recon|RECON):?\s*5\s*(?:credits?|commands?|sync)|\b(?:Exploitation|EXPLOITATION):?\s*10\s*(?:credits?|commands?|sync)",
+        re.IGNORECASE,
     )
     for path in docs:
         text = path.read_text(encoding="utf-8")

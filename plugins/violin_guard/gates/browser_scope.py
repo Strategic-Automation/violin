@@ -240,10 +240,7 @@ def _extract_js_targets(source: str) -> list[str]:
 def _scope_path_for(eng_dir: Path) -> Path:
     if eng_dir.is_file():
         return eng_dir
-    canonical = eng_dir / "scope" / "scope.yaml"
-    if canonical.exists():
-        return canonical
-    return canonical
+    return eng_dir / "scope" / "scope.yaml"
 
 
 def _load_scope_data(eng_dir: str | Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -280,8 +277,13 @@ def _load_scope_data(eng_dir: str | Path) -> tuple[dict[str, Any] | None, str | 
 def _parse_url(candidate: str) -> URL | None:
     try:
         return URL(candidate)
-    except Exception:
+    except (ValueError, TypeError):
         return None
+
+
+def _url_scheme(candidate: str) -> str:
+    parsed = _parse_url(candidate)
+    return (parsed.scheme or "").lower() if parsed is not None else ""
 
 
 def _out_of_scope_message(host: str, *, context: str, reason: str) -> str:
@@ -359,14 +361,15 @@ def _resolve_destination(destination_url: str, origin_url: str | None) -> str | 
     if not isinstance(destination_url, str) or not destination_url.strip():
         return None
     candidate = destination_url.strip()
-    if URL(candidate).scheme:
+    if _url_scheme(candidate):
         return candidate
     if origin_url:
         with_origin = _parse_url(origin_url)
-        if with_origin is not None and with_origin.scheme:
+        relative = _parse_url(candidate)
+        if with_origin is not None and with_origin.scheme and relative is not None:
             try:
-                return str(with_origin.join(URL(candidate)))
-            except Exception:
+                return str(with_origin.join(relative))
+            except (ValueError, TypeError):
                 return None
     return None
 
@@ -490,8 +493,9 @@ _VAULT_URL_KEYS = frozenset({"url", "origin"})
 def _validate_host_or_url_candidate(
     eng_dir: str | Path, raw_value: str, *, context: str
 ) -> str | None:
-    if URL(raw_value).scheme:
-        kind = "websocket" if URL(raw_value).scheme in {"ws", "wss"} else "navigation"
+    scheme = _url_scheme(raw_value)
+    if scheme:
+        kind = "websocket" if scheme in {"ws", "wss"} else "navigation"
         return check_browser_transition(eng_dir, destination_url=raw_value, kind=kind)
     return validate_browser_url(eng_dir, f"https://{raw_value}", context=context)
 
@@ -516,7 +520,7 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
         ) or ""
         if isinstance(source, str) and source.strip():
             for target in _extract_js_targets(source):
-                kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
+                kind = "websocket" if _url_scheme(target) in {"ws", "wss"} else "js_navigation"
                 candidates.append((kind, target))
 
     if tool_name in _VAULT_TOOLS:
@@ -525,7 +529,7 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
         # fields here (host/domain/site are checked via _VAULT_HOST_KEYS).
         for key, text in _iter_nested_strings(args):
             if key in _VAULT_URL_KEYS:
-                kind = "websocket" if URL(text).scheme in {"ws", "wss"} else "navigation"
+                kind = "websocket" if _url_scheme(text) in {"ws", "wss"} else "navigation"
                 candidates.append((kind, text))
     else:
         if tool_name in {"browser_cdp", "browser_dialog"}:
@@ -535,15 +539,15 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
                 if key in _CDP_JS_KEYS or key in {"prompt_text", "message", "text"}:
                     for target in _extract_js_targets(text):
                         kind = (
-                            "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
+                            "websocket" if _url_scheme(target) in {"ws", "wss"} else "js_navigation"
                         )
                         candidates.append((kind, target))
                 elif key in _CDP_URL_KEYS:
-                    kind = "websocket" if URL(text).scheme in {"ws", "wss"} else "navigation"
+                    kind = "websocket" if _url_scheme(text) in {"ws", "wss"} else "navigation"
                     candidates.append((kind, text))
                 else:
                     for target in _extract_js_targets(text):
-                        kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "navigation"
+                        kind = "websocket" if _url_scheme(target) in {"ws", "wss"} else "navigation"
                         candidates.append((kind, target))
 
         for key in ("url", "href", "target", "destination", "action", "form_action"):

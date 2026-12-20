@@ -637,10 +637,9 @@ def discover_credential_obligations(engagement: str | Path) -> tuple[str, ...]:
     scope_path = Path(engagement) / "scope" / "scope.yaml"
     if not scope_path.is_file():
         return ()
-    try:
-        loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return ()
+    loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
+    if loaded is not None and not isinstance(loaded, Mapping):
+        raise ValueError(f"scope.yaml at {scope_path} must be a YAML mapping")
     return credential_obligations(loaded if isinstance(loaded, Mapping) else None)
 
 

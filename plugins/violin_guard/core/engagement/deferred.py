@@ -9,14 +9,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
-from yarl import URL
 
 from ...core.commands.targets import (
     _host_in_scope_data,
     _host_is_excluded,
     _is_ip_network,
     _valid_hostname,
-    _values,
+    is_excluded_url_or_path,
     normalize_target,
 )
 from ...core.evidence.redaction import redact_single_line, redact_text
@@ -287,34 +286,7 @@ def _extract_url_or_path_from_coverage_key(coverage_key: str) -> str | None:
     return None
 
 
-def _is_excluded_url_or_path(scope_data: dict[str, Any], candidate: str) -> bool:
-    exclusions = scope_data.get("exclusions") or {}
-    if not isinstance(exclusions, dict):
-        return False
-    excluded_urls = {str(u).strip() for u in _values(exclusions.get("urls", [])) if str(u).strip()}
-    excluded_paths = {
-        str(p).strip() for p in _values(exclusions.get("paths", [])) if str(p).strip()
-    }
-    for url in excluded_urls:
-        if url and url in candidate:
-            return True
-    for path in excluded_paths:
-        if not path:
-            continue
-        if candidate == path:
-            return True
-        if "://" in candidate or candidate.startswith("/"):
-            try:
-                cand_url = URL(
-                    candidate if "://" in candidate else f"http://dummy.local{candidate}"
-                )
-                cpath = cand_url.path
-                norm_ex = path.rstrip("/")
-                if cpath in (path, norm_ex) or cpath.startswith(norm_ex + "/"):
-                    return True
-            except Exception:
-                continue
-    return False
+_is_excluded_url_or_path = is_excluded_url_or_path
 
 
 def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[bool, bool, str, str]:

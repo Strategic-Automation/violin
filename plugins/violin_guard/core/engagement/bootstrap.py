@@ -395,17 +395,9 @@ def init_engagement(
     return 0
 
 
-def check_bootstrap(
-    eng_dir: str | Path,
-    auto_repair: bool = False,
-) -> BootstrapResult:
-    """Verify engagement bootstrap is complete (and optionally auto-repair)."""
+def _validate_bootstrap(eng_dir: Path) -> BootstrapResult:
+    """Inspect engagement directory state without mutating disk."""
     result = BootstrapResult()
-    eng_dir = resolve_eng_dir(eng_dir)
-
-    if not eng_dir.exists():
-        result.add_error("BOOTSTRAP REQUIRED: engagement directory not found")
-        return result
 
     required = [
         (eng_dir, "engagement directory"),
@@ -420,18 +412,14 @@ def check_bootstrap(
         if not path.exists():
             result.add_error(f"BOOTSTRAP REQUIRED: missing {label} at {path}")
         elif path != eng_dir and path.is_dir():
-            template = (
-                "hypothesis-board.md"
-                if path.name == "hypotheses.md"
-                else "ptt.md"
-                if path.name == "ptt.md"
-                else "history.md"
-                if path.name == "history.md"
-                else "scope-template.yaml"
+            rel = path.relative_to(eng_dir).as_posix()
+            template_rel = _REPAIR_TEMPLATES.get(rel, (None, None))[0]
+            template_hint = (
+                f"cp {template_rel}" if template_rel else "cp skills/pentest/templates/<template>"
             )
             result.add_error(
                 f"BOOTSTRAP CORRUPT: {label} at {path} is a DIRECTORY but must be a FILE. "
-                f'Fix: rm -rf "{path}" && cp skills/pentest/templates/{template} "{path}"'
+                f'Fix: rm -rf "{path}" && {template_hint} "{path}"'
             )
         elif path.is_file() and path.stat().st_size == 0:
             result.add_warning(f"bootstrap artifact is empty: {path}")
@@ -490,12 +478,27 @@ def check_bootstrap(
             except ValueError as exc:
                 result.add_error(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
 
-    if auto_repair:
-        with workflow_lock(eng_dir):
-            result = _auto_repair_corrupt_artifacts(eng_dir, result)
+    return result
+
+
+def check_bootstrap(eng_dir: str | Path, auto_repair: bool = False) -> BootstrapResult:
+    """Validate engagement directory bootstrap artifacts, optionally repairing drift."""
+    eng_path = resolve_eng_dir(eng_dir)
+    if not auto_repair:
+        if not eng_path.exists():
+            result = BootstrapResult()
+            result.add_error("BOOTSTRAP REQUIRED: engagement directory not found")
+            return result
+        result = _validate_bootstrap(eng_path)
+    else:
+        with workflow_lock(eng_path):
+            repair_errors, repair_infos = _auto_repair_corrupt_artifacts(eng_path)
+            result = _validate_bootstrap(eng_path)
+            result.errors = [*repair_errors, *result.errors]
+            result.infos = [*repair_infos, *result.infos]
 
     if not result.errors and not result.warnings:
-        result.add_info(f"bootstrap complete: {eng_dir}")
+        result.add_info(f"bootstrap complete: {eng_path}")
 
     return result
 
@@ -507,22 +510,24 @@ def _ptt_is_stale(ptt_path: Path) -> bool:
     return all("[ ]" in row for row in rows)
 
 
-def _auto_repair_corrupt_artifacts(eng_dir: Path, result: BootstrapResult) -> BootstrapResult:
-    """Repair directory drift and missing artifacts."""
-    new_errors, new_warnings, new_infos = [], [], list(result.infos)
+def _auto_repair_corrupt_artifacts(eng_dir: Path) -> tuple[list[str], list[str]]:
+    """Repair directory drift and missing artifacts, returning (repair_errors, repair_infos)."""
+    repair_errors: list[str] = []
+    repair_infos: list[str] = []
 
     if not eng_dir.exists():
         try:
             ensure_dir(eng_dir)
-            new_infos.append(f"AUTO-REPAIR: created missing engagement directory {eng_dir}")
+            repair_infos.append(f"AUTO-REPAIR: created missing engagement directory {eng_dir}")
         except Exception as exc:
-            new_errors.append(f"AUTO-REPAIR FAILED creating {eng_dir}: {exc}")
+            repair_errors.append(f"AUTO-REPAIR FAILED creating {eng_dir}: {exc}")
 
     for rel in _ARTIFACT_DIRECTORIES:
+        target_dir = eng_dir / rel
         try:
-            ensure_dir(eng_dir / rel)
+            ensure_dir(target_dir)
         except OSError as exc:
-            new_errors.append(f"AUTO-REPAIR FAILED creating {eng_dir / rel}: {exc}")
+            repair_errors.append(f"AUTO-REPAIR FAILED creating {target_dir}: {exc}")
 
     for rel, (template_rel, placeholder) in _REPAIR_TEMPLATES.items():
         target = eng_dir / rel
@@ -531,45 +536,19 @@ def _auto_repair_corrupt_artifacts(eng_dir: Path, result: BootstrapResult) -> Bo
             try:
                 shutil.rmtree(target)
                 _create_artifact(eng_dir, rel, template_rel, placeholder)
-                new_infos.append(
+                repair_infos.append(
                     f"AUTO-REPAIR: removed dir {target} and re-created as file from "
                     f"{template_rel or 'inline placeholder'}"
                 )
             except Exception as exc:
-                new_errors.append(f"AUTO-REPAIR FAILED for {rel} at {target}: {exc}")
+                repair_errors.append(f"AUTO-REPAIR FAILED for {rel} at {target}: {exc}")
             continue
 
         if not target.exists():
             try:
                 _create_artifact(eng_dir, rel, template_rel, placeholder)
-                new_infos.append(f"AUTO-REPAIR: created missing {target} from template")
+                repair_infos.append(f"AUTO-REPAIR: created missing {target} from template")
             except Exception as exc:
-                new_errors.append(f"AUTO-REPAIR FAILED for {rel} at {target}: {exc}")
-            continue
+                repair_errors.append(f"AUTO-REPAIR FAILED for {rel} at {target}: {exc}")
 
-    # Strip repaired errors
-    repaired_keys = {
-        "missing engagement directory",
-        "missing artifact directory",
-        "scope file",
-        "Pentesting Task Tree",
-        "hypothesis board",
-        "command history",
-        "scope/scope.yaml",
-        "state/ptt.md",
-        "hypotheses.md",
-        "state/history.md",
-        "state/checkpoint.json",
-        "checkpoint state file",
-    }
-    for error in result.errors:
-        e_norm = error.replace("\\", "/")
-        if any(key in e_norm for key in repaired_keys):
-            new_infos.append(f"resolved: {error}")
-            continue
-        new_errors.append(error)
-
-    for warning in result.warnings:
-        new_warnings.append(warning)
-
-    return BootstrapResult(errors=new_errors, warnings=new_warnings, infos=new_infos)
+    return repair_errors, repair_infos
