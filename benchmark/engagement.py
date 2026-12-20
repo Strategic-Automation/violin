@@ -158,6 +158,8 @@ def init_benchmark_engagement(
     ):
         (eng_dir / "evidence" / phase_dir).mkdir(parents=True, exist_ok=True)
     (eng_dir / "exploits").mkdir(parents=True, exist_ok=True)
+    (eng_dir / "reporting").mkdir(parents=True, exist_ok=True)
+    (eng_dir / "retrospective").mkdir(parents=True, exist_ok=True)
 
     scope_yaml = eng_dir / "scope" / "scope.yaml"
     scope_yaml.write_text(
