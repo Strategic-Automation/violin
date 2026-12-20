@@ -274,6 +274,12 @@ def handle_worker_spawn(args: dict, **kwargs: Any):
             raise ValueError("invalid scope.yaml: " + "; ".join(scope_result.errors))
         scope_data = scope_result.scope_data or {}
 
+        caller_session_id = str(kwargs.get("session_id") or "")
+        if caller_session_id and sessions.is_child_session(str(eng), caller_session_id):
+            raise ValueError(
+                "delegated child worker lanes cannot spawn nested workers via violin_worker_spawn"
+            )
+
         tasks = ptt.parse_ptt(eng / "state" / "ptt.md")
         task = next((item for item in tasks if item.id == task_id), None)
         if task is None:
