@@ -219,12 +219,17 @@ def _pre_tool_call_hook(
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
         with contextlib.suppress(Exception):
-            if not sessions.is_child_session(eng_dir, hook_session_id):
+            if not _is_delegated_child(eng_dir, hook_session_id):
                 state.record_session_id(eng_dir, hook_session_id)
     resolved_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
-    if tool_name in {"write_file", "patch"} and _is_delegated_child(
-        resolved_eng_dir, hook_session_id
-    ):
+    if tool_name in {
+        "write_file",
+        "patch",
+        "edit_file",
+        "str_replace",
+        "multi_edit",
+        "write",
+    } and _is_delegated_child(resolved_eng_dir, hook_session_id):
         lane_id = "default"
         if resolved_eng_dir and hook_session_id:
             with contextlib.suppress(Exception):
