@@ -21,9 +21,41 @@ from .gates.browser_scope import (
     check_browser_post_result,
     check_browser_pre_call,
 )
-from .gates.state_write_guard import check_state_file_patch, check_state_file_write
+from .gates.state_write_guard import (
+    check_child_write_protection,
+    check_state_file_patch,
+    check_state_file_write,
+)
 from .gates.terminal_policy import block_terminal_command
 from .gates.untrusted_boundary import UNTRUSTED_EXTERNAL_TOOLS, wrap_untrusted_text
+
+_IN_DELEGATED_CHILD_RESOLVER: Any = None
+
+
+def set_in_delegated_child_resolver(resolver: Any) -> None:
+    """Bind Hermes ``ctx.in_delegated_child`` for plugins running under isolation: host."""
+    global _IN_DELEGATED_CHILD_RESOLVER
+    _IN_DELEGATED_CHILD_RESOLVER = resolver
+
+
+def _is_delegated_child(eng_dir: str, session_id: str) -> bool:
+    """Detect delegated child via ctx helper (isolation: host), module helper, or lineage store."""
+    if callable(_IN_DELEGATED_CHILD_RESOLVER):
+        with contextlib.suppress(Exception):
+            if _IN_DELEGATED_CHILD_RESOLVER():
+                return True
+    try:
+        from hermes_cli.plugin_session import in_delegated_child
+
+        if in_delegated_child():
+            return True
+    except Exception:
+        pass
+    if eng_dir and session_id:
+        with contextlib.suppress(Exception):
+            return sessions.is_child_session(eng_dir, session_id)
+    return False
+
 
 _SESSION_ENGAGEMENTS: dict[str, str] = {}
 _SESSION_ENGAGEMENTS_LOCK = threading.Lock()
@@ -187,8 +219,26 @@ def _pre_tool_call_hook(
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
         with contextlib.suppress(Exception):
-            if not sessions.is_child_session(eng_dir, hook_session_id):
+            if not _is_delegated_child(eng_dir, hook_session_id):
                 state.record_session_id(eng_dir, hook_session_id)
+    resolved_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
+    if tool_name in {
+        "write_file",
+        "patch",
+        "edit_file",
+        "str_replace",
+        "multi_edit",
+        "write",
+    } and _is_delegated_child(resolved_eng_dir, hook_session_id):
+        lane_id = "default"
+        if resolved_eng_dir and hook_session_id:
+            with contextlib.suppress(Exception):
+                lane_id = sessions.lane_for_session(resolved_eng_dir, hook_session_id)
+        child_block = check_child_write_protection(
+            tool_name, args, is_child=True, eng_dir=resolved_eng_dir, lane_id=lane_id
+        )
+        if child_block:
+            return {"action": "block", "message": child_block}
     if tool_name == "write_file":
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
         if write_block:
