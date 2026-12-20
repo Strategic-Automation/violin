@@ -137,7 +137,8 @@ def reserve_sync_credit(
                 else ""
             )
             raise ValueError(
-                f"insufficient sync credit for burst: need {count}, have {credit}{hint}"
+                f"insufficient sync credit for burst: need {count}, have {credit} "
+                f"(can run <= {credit} command(s) now){hint}"
             )
         if sync.reservations:
             raise ValueError(

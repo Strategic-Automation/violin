@@ -76,3 +76,17 @@ def test_urllib_parse_stays_local_analysis() -> None:
     )
     assert execution_class("import urllib.request\n") == "target_touching"
     assert execution_class("import socket\n") == "target_touching"
+
+
+def test_fingerprint_distinguishes_backtick_param_before_keyword() -> None:
+    from plugins.violin_guard.core.evidence.finding_fingerprint import compute_finding_fingerprint
+
+    fp_color = compute_finding_fingerprint(
+        title="SQL injection in `color` parameter of GET /api/v1/products/filter/by-color",
+        summary="Injects SQL on https://target.example/api/v1/products/filter/by-color",
+    )
+    fp_sort = compute_finding_fingerprint(
+        title="SQL injection in `sort` parameter of GET /api/v1/products/filter/by-color",
+        summary="Injects SQL on https://target.example/api/v1/products/filter/by-color",
+    )
+    assert fp_color and fp_sort and fp_color != fp_sort
