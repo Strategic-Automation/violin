@@ -5,8 +5,6 @@ from __future__ import annotations
 import contextlib
 from pathlib import Path
 
-import yaml
-
 from ..core.commands.targets import _callback_hosts, diagnose_callback_route, resolve_target
 from ..core.engagement import (
     bootstrap,
@@ -31,7 +29,7 @@ from ..core.skills.skill_policy import (
 from ..core.skills.skill_receipts import binding_readiness
 from ..core.skills.tool_registry import select_tools
 from ..engine import runtime_backend
-from ..gates import command
+from ..gates import command, scope_gate
 from .base import _bound_route_context, _eng_path, _json, _serialize_errors
 
 
@@ -51,8 +49,8 @@ def handle_target(args, **kwargs):
         return _json("error", error=f"scope file not found: {p}")
 
     try:
-        scope_data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except Exception as exc:
+        scope_data = scope_gate.load_scope(p)
+    except ValueError as exc:
         return _json("error", error=f"failed to parse scope: {exc}")
 
     value = resolve_target(
@@ -314,8 +312,8 @@ def _load_status_callback_route(eng_dir: Path) -> dict:
     if not scope_path.exists():
         return diagnose_callback_route({})
     try:
-        loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8")) or {}
-    except Exception as exc:  # noqa: BLE001 — status remains readable when scope YAML is malformed
+        loaded = scope_gate.load_scope(scope_path)
+    except ValueError as exc:
         summary = diagnose_callback_route({})
         summary["warnings"].append(f"failed to parse scope.yaml for callback diagnostics: {exc}")
         return summary

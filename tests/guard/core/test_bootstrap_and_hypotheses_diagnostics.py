@@ -180,17 +180,32 @@ def test_check_state_file_write_refuses_hypothesis_record_drop(tmp_path: Path) -
 
 def test_check_state_file_write_refuses_ptt_row_drop(tmp_path: Path) -> None:
     ptt = tmp_path / "ptt.md"
-    ptt.write_text("| PT-001 | [ ] | Task |\n", encoding="utf-8")
+    canonical_pt001 = (
+        "## Phase: RECON\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "| PT-001 | [ ] | Task | notes |\n"
+    )
+    canonical_pt002 = (
+        "## Phase: RECON\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "| PT-002 | [ ] | Other | notes |\n"
+    )
+    canonical_updated = (
+        "## Phase: RECON\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "| PT-001 | [x] | Task | done |\n"
+    )
+    ptt.write_text(canonical_pt001, encoding="utf-8")
 
-    block = state_write_guard.check_state_file_write(ptt, "| PT-002 | [ ] | Other |\n")
+    block = state_write_guard.check_state_file_write(ptt, canonical_pt002)
     assert block is not None
     assert "PT-001" in block
 
-    assert (
-        state_write_guard.check_state_file_write(ptt, "| PT-002 | [ ] | Other |\n", confirm=True)
-        is None
-    )
-    assert state_write_guard.check_state_file_write(ptt, "| PT-001 | [x] | Task |\n") is None
+    assert state_write_guard.check_state_file_write(ptt, canonical_pt002, confirm=True) is None
+    assert state_write_guard.check_state_file_write(ptt, canonical_updated) is None
+
+    # Unparseable non-empty PTT must also fail closed without regex fallbacks.
+    ptt.write_text("not a canonical ptt table\n", encoding="utf-8")
+    malformed_block = state_write_guard.check_state_file_write(ptt, canonical_pt002)
+    assert malformed_block is not None
+    assert "cannot be parsed" in malformed_block
 
 
 def test_check_state_file_write_fails_closed_on_malformed_board(tmp_path: Path) -> None:

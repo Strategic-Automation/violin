@@ -11,9 +11,12 @@ class GuardResult:
     warnings: list[str] = field(default_factory=list)
     infos: list[str] = field(default_factory=list)
     hints: list[str] = field(default_factory=list)
+    error_codes: list[str] = field(default_factory=list)
 
-    def add_error(self, msg: str) -> None:
+    def add_error(self, msg: str, *, code: str | None = None) -> None:
         self.errors.append(msg)
+        if code and code not in self.error_codes:
+            self.error_codes.append(code)
 
     def add_warning(self, msg: str) -> None:
         self.warnings.append(msg)

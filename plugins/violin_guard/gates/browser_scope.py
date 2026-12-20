@@ -278,8 +278,13 @@ def _load_scope_data(eng_dir: str | Path) -> tuple[dict[str, Any] | None, str | 
 def _parse_url(candidate: str) -> URL | None:
     try:
         return URL(candidate)
-    except Exception:
+    except (ValueError, TypeError):
         return None
+
+
+def _url_scheme(candidate: str) -> str:
+    parsed = _parse_url(candidate)
+    return (parsed.scheme or "").lower() if parsed is not None else ""
 
 
 def _out_of_scope_message(host: str, *, context: str, reason: str) -> str:
@@ -370,10 +375,11 @@ def _resolve_destination(destination_url: str, origin_url: str | None) -> str | 
         return candidate
     if origin_url:
         with_origin = _parse_url(origin_url)
-        if with_origin is not None and with_origin.scheme:
+        relative = _parse_url(candidate)
+        if with_origin is not None and with_origin.scheme and relative is not None:
             try:
                 return str(with_origin.join(parsed))
-            except Exception:
+            except (ValueError, TypeError):
                 return None
     return None
 

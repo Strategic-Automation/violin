@@ -18,8 +18,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from ..core.commands.targets import (
     KNOWN_FILE_EXTENSIONS,
     _host_in_scope_data,
@@ -31,7 +29,7 @@ from ..core.engagement import state
 from ..core.engagement.ptt import find_active_task, parse_ptt
 from ..core.evidence import history
 from ..core.evidence.redaction import REDACTED, SENSITIVE_FIELD_KEYS, redact_text
-from ..gates import command
+from ..gates import command, scope_gate
 from .execution import PREVIEW_BYTES
 
 _HEADER = re.compile(r"^\s*#\s*violin:\s*(\{.*\})\s*$")
@@ -152,15 +150,13 @@ def _load_scope_data(eng_dir: str | Path) -> dict:
     scope_path = state.resolve_eng_dir(str(eng_dir)) / "scope" / "scope.yaml"
     if not scope_path.exists():
         return {}
-    with scope_path.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle) or {}
+    return scope_gate.load_scope(scope_path)
 
 
 def _resolve_target(eng_dir: str) -> str:
     """Return the engagement's single declared in-scope target from scope.yaml."""
     scope_path = state.resolve_eng_dir(eng_dir) / "scope" / "scope.yaml"
-    with scope_path.open(encoding="utf-8") as handle:
-        scope_data = yaml.safe_load(handle) or {}
+    scope_data = scope_gate.load_scope(scope_path)
     target = resolve_target(scope_data, None, None)
     if not target:
         raise ValueError("no single declared target in scope")
@@ -232,6 +228,16 @@ def _header_field_error(found: set[str]) -> str:
     )
 
 
+def _is_local_analysis_import(module_name: str) -> bool:
+    """True when ``module_name`` matches an allowed local-analysis module or submodule."""
+    if not module_name:
+        return False
+    return any(
+        module_name == allowed or module_name.startswith(f"{allowed}.")
+        for allowed in _LOCAL_ANALYSIS_IMPORTS
+    )
+
+
 def execution_class(source: object) -> str:
     """Classify whether Python can touch a target or launch another process.
 
@@ -241,17 +247,21 @@ def execution_class(source: object) -> str:
     tree = ast.parse(str(source))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            if any(
-                alias.name not in _LOCAL_ANALYSIS_IMPORTS
-                and alias.name.split(".", 1)[0] not in _LOCAL_ANALYSIS_IMPORTS
-                for alias in node.names
-            ):
+            if any(not _is_local_analysis_import(alias.name) for alias in node.names):
                 return "target_touching"
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
-            root = module.split(".", 1)[0]
-            if not root or (
-                module not in _LOCAL_ANALYSIS_IMPORTS and root not in _LOCAL_ANALYSIS_IMPORTS
+            if node.level or not module:
+                return "target_touching"
+            if _is_local_analysis_import(module):
+                if any(
+                    not _is_local_analysis_import(f"{module}.{alias.name}")
+                    and alias.name in _TARGET_CAPABLE_NAMES
+                    for alias in node.names
+                ):
+                    return "target_touching"
+            elif any(
+                not _is_local_analysis_import(f"{module}.{alias.name}") for alias in node.names
             ):
                 return "target_touching"
         elif isinstance(node, ast.Name) and node.id in _TARGET_CAPABLE_NAMES:
@@ -300,10 +310,14 @@ def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
             continue
         value = node.value
-        if _is_local_path_literal(value):
-            continue  # Local filename and path strings are not network targets.
         if not _names_network_endpoint(value):
             continue  # Identifier-shaped text is not a network endpoint.
+        if (
+            _is_local_path_literal(value)
+            and "://" not in value
+            and not value.strip().startswith("//")
+        ):
+            continue  # Local filename and path strings are not network targets.
         for candidate in extract_target_candidates(f"probe {value}"):
             normalized = normalize_target(candidate)
             if normalized in {declared, "localhost", "127.0.0.1", "0.0.0.0", "::", "::1"}:

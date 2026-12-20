@@ -153,8 +153,8 @@ def _shell_consumes_heredoc(head: str) -> bool:
     """
     try:
         segments = parse_bash_segments(head)
-    except Exception:
-        return False
+    except Exception:  # noqa: BLE001 — fail closed so heredoc body is still scanned
+        return True
     for segment in segments:
         executable = segment.executable
         if executable in _SHELL_WRAPPERS:
@@ -468,9 +468,11 @@ def block_terminal_command(command: str) -> str | None:
         ) and (_NETWORK_MODULE_RE.search(body) or _SUBPROCESS_NETWORK_CALL_RE.search(body)):
             return _message("network-capable script primitive detected in heredoc body")
 
+    segments = parse_bash_segments(command)
     tainted_variables = {
         name
-        for name, _quote, value in _ASSIGNMENT_RE.findall(command)
+        for segment in segments
+        for name, value in segment.assignments
         if _word_is_target_literal(value)
     }
     segments = parse_bash_segments(command)

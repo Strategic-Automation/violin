@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ...core.engagement.markdown_structure import (
     MarkdownBlock,
+    escape_table_cell,
     iter_markdown_blocks,
     pipe_cells,
     pipe_positions,
@@ -25,6 +26,7 @@ __all__ = [
     "PttTask",
     "PttValidationResult",
     "parse_ptt",
+    "parse_ptt_from_text",
     "validate_ptt",
     "find_active_task",
     "find_task_by_id",
@@ -73,11 +75,16 @@ class PttValidationResult:
         return GuardResult(errors=self.errors, warnings=self.warnings).exit_code()
 
 
+def parse_ptt_from_text(source: str) -> list[PttTask]:
+    """Parse task rows from Markdown text inside recognized phase sections."""
+    return [task for task, _line_index in _ptt_rows(source)]
+
+
 def parse_ptt(path: Path) -> list[PttTask]:
     """Parse task rows from pipe tables inside recognized phase sections."""
     if not path.exists():
         return []
-    return [task for task, _line_index in _ptt_rows(read_markdown(path))]
+    return parse_ptt_from_text(read_markdown(path))
 
 
 def _phase_from_heading(heading_text: str, level: int) -> str | None:
@@ -297,7 +304,7 @@ def _replace_task_row(line: str, status: str, note: str) -> str:
     if cell_count < 4:
         raise ValueError("PTT row must contain at least four columns")
     updated = _replace_pipe_cell(line, 1, status)
-    return _replace_pipe_cell(updated, cell_count - 1, note.replace("|", "\\|"))
+    return _replace_pipe_cell(updated, cell_count - 1, escape_table_cell(note))
 
 
 def update_task(path: Path, task_id: str, status: str, note: str) -> PttTask:
@@ -332,8 +339,8 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
     ]
     if phase_heading is None:
         newline = "\r\n" if "\r\n" in content else "\n"
-        clean_title = title.strip().replace("|", "\\|").replace("\n", " ")
-        clean_note = note.strip().replace("|", "\\|").replace("\n", " ")
+        clean_title = escape_table_cell(title)
+        clean_note = escape_table_cell(note)
         separator = ""
         if content and not content.endswith(newline + newline):
             separator = newline if content.endswith(newline) else newline + newline
@@ -361,7 +368,7 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
         raise ValueError(f"phase {canonical_phase} task table must have at least four columns")
 
     def clean_cell(value: str) -> str:
-        return value.strip().replace("|", "\\|").replace("\n", " ")
+        return escape_table_cell(value)
 
     cells = [task_id, "[ ]", clean_cell(title)]
     cells.extend([""] * (column_count - 4))

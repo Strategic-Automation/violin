@@ -314,11 +314,8 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
     manifest_path = _find_execution_manifest(engagement, execution_id)
     if not manifest_path:
         raise ValueError("execution not found")
-    # Background finalization replaces this file atomically while status calls
-    # may arrive from another thread. On Windows, reading during the replace
-    # can transiently raise an OSError, which read_json intentionally maps to
-    # an empty document. Serialize the read with the finalizer's lock so a
-    # tracked execution is never misreported as missing.
+    # Serialize the read with the finalizer's lock so status calls never observe
+    # a half-finalized manifest or race a Windows atomic replace.
     with state.lock_file(manifest_path):
         record = state.read_json(manifest_path)
     if not record:

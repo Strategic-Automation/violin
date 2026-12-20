@@ -27,7 +27,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import hypotheses
+from ..core.engagement import hypotheses, ptt
 
 __all__ = [
     "check_child_write_protection",
@@ -152,10 +152,6 @@ def check_child_write_protection(
     return None
 
 
-# Canonical PTT task rows are the first cell of a pipe-table row, e.g.
-# ``| PT-001 | [ ] | Task | Notes |``. Prose references to ``PT-XXX`` are not
-# rows and must not be read as records.
-_PTT_ROW_ID = re.compile(r"^\|\s*(PT-[\w-]+)\s*\|", re.MULTILINE)
 _GUARD_STATE_FILENAMES = frozenset({"hypotheses.md", "ptt.md"})
 _PATCH_FILE_HEADER_RE = re.compile(
     r"^(?:"
@@ -189,8 +185,6 @@ def check_state_file_patch(args: Any) -> str | None:
             "refusing malformed patch call: patch arguments must be a mapping; "
             "use violin_record_hypothesis or violin_record_ptt for engagement state"
         )
-    if bool(args.get("confirm")):
-        return None
 
     mode = args.get("mode")
     if mode is not None and not isinstance(mode, str):
@@ -344,10 +338,22 @@ def _check_ptt_write(target: Path, content: str) -> str | None:
         existing_text = target.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         return f"refusing to overwrite {target.name}: existing file unreadable ({exc})"
-    existing_ids = set(_PTT_ROW_ID.findall(existing_text))
-    if not existing_ids:
+    if not existing_text.strip():
         return None
-    discarded = sorted(existing_ids - set(_PTT_ROW_ID.findall(content)))
+    existing_ids = {task.id for task in ptt.parse_ptt_from_text(existing_text)}
+    if not existing_ids:
+        return (
+            f"refusing to overwrite {target.name}: the existing task tree cannot be parsed as "
+            "canonical phase tables; update it with violin_record_ptt or pass explicit confirmation"
+        )
+    incoming_ids = {task.id for task in ptt.parse_ptt_from_text(content)}
+    if not incoming_ids:
+        return (
+            f"refusing to overwrite {target.name}: the new content contains no canonical PTT "
+            f"phase tables and would drop guard-managed task(s) {', '.join(sorted(existing_ids))}. "
+            "Preserve the existing tables, update them with violin_record_ptt, or pass explicit confirmation"
+        )
+    discarded = sorted(existing_ids - incoming_ids)
     if discarded:
         return (
             f"refusing to overwrite {target.name}: it would drop guard-managed task(s) "

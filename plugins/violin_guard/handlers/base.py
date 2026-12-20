@@ -251,7 +251,7 @@ def _log_guard_friction(eng_dir: Path, result, command: str) -> None:
     lines = []
     for category, issue in rows:
         safe = str(issue).replace("|", "\\|").replace("\n", " ").strip()
-        if safe in existing:  # avoid spam from repeated identical failures
+        if f"| {category} | {safe} |" in existing:  # avoid spam from repeated identical failures
             continue
         lines.append(
             f"| {now} | {category} | {safe} | "

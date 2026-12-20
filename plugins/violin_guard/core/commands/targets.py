@@ -202,18 +202,13 @@ class _TargetPolicy:
                         f"strict block: command payload contains excluded path '{path}'"
                     )
                     break
-                if "://" in candidate or candidate.startswith("/"):
-                    with contextlib.suppress(Exception):
-                        cand_url = URL(
-                            candidate if "://" in candidate else f"http://dummy.local{candidate}"
-                        )
-                        cpath = cand_url.path
-                        norm_ex = path.rstrip("/")
-                        if cpath in (path, norm_ex) or cpath.startswith(norm_ex + "/"):
-                            result.errors.append(
-                                f"strict block: command payload contains excluded path '{path}'"
-                            )
-                            break
+                if ("://" in candidate or candidate.startswith("/")) and _path_matches_exclusion(
+                    candidate, path
+                ):
+                    result.errors.append(
+                        f"strict block: command payload contains excluded path '{path}'"
+                    )
+                    break
 
     def is_excluded(self, candidate: str) -> bool:
         return _matches_host(candidate, self.excluded) or _matches_ip_set(
@@ -430,18 +425,20 @@ def resolve_target(
                 if value.strip()
             ]
             unique_hosts = list(dict.fromkeys(normalize_target(v) for v in raw_values))
-            if len(unique_hosts) == 1:
-                return raw_values[0]
-            raise ValueError(
-                f"target role {role!r} is not defined in scope.yaml (roles: "
-                f"{', '.join(roles) or 'none'}); scope has {len(unique_hosts)} distinct "
-                f"targets, so omit role or pass host=<target>"
-            )
-        values = [value.strip() for value in _values(roles[role]) if value.strip()]
-        unique = list(dict.fromkeys(values))
-        if len(unique) != 1:
-            raise ValueError(f"target role {role!r} is ambiguous; expected exactly one value")
-        target_val = unique[0]
+            if not roles and len(unique_hosts) == 1:
+                target_val = raw_values[0]
+            else:
+                raise ValueError(
+                    f"target role {role!r} is not defined in scope.yaml (roles: "
+                    f"{', '.join(roles) or 'none'}); scope has {len(unique_hosts)} distinct "
+                    f"targets, so omit role or pass host=<target>"
+                )
+        else:
+            values = [value.strip() for value in _values(roles[role]) if value.strip()]
+            unique = list(dict.fromkeys(values))
+            if len(unique) != 1:
+                raise ValueError(f"target role {role!r} is ambiguous; expected exactly one value")
+            target_val = unique[0]
     elif host_query:
         normalized_host = normalize_target(host_query)
         if not _host_in_scope_data(scope_data, normalized_host):
@@ -526,8 +523,17 @@ def check_scope_targets(
     """Block excluded or out-of-scope IP/CIDR targets in ``command``."""
     result = TargetCheckResult()
     canonical_scope_path = scope_path.expanduser().resolve()
-    scope = _read_scope(canonical_scope_path)
+    scope, scope_error = _read_scope_with_error(canonical_scope_path)
+    if scope_error is not None:
+        result.errors.append(scope_error)
+        return result
     if scope is None:
+        return result
+
+    target_ip_set, target_ip_errors = _scope_ip_set_with_errors(scope, "targets")
+    excluded_ip_set, excluded_ip_errors = _scope_ip_set_with_errors(scope, "exclusions")
+    result.errors.extend((*target_ip_errors, *excluded_ip_errors))
+    if target_ip_errors or excluded_ip_errors:
         return result
 
     exclusions = scope.get("exclusions", {}) or {}
@@ -535,8 +541,8 @@ def check_scope_targets(
         scope_path=canonical_scope_path,
         allowed=scope_hosts(scope, "targets"),
         excluded=scope_hosts(scope, "exclusions"),
-        allowed_ip_set=_scope_ip_set(scope, "targets"),
-        excluded_ip_set=_scope_ip_set(scope, "exclusions"),
+        allowed_ip_set=target_ip_set,
+        excluded_ip_set=excluded_ip_set,
         research_hosts=_research_hosts(scope),
         callback_hosts=_callback_hosts(scope),
         excluded_urls={val for val in _values(exclusions.get("urls", []))},
@@ -644,15 +650,24 @@ def _clear_scope_cache() -> None:
     _read_scope_cached.cache_clear()
 
 
-def _read_scope(path: Path) -> dict[str, Any] | None:
-    """Parse ``scope.yaml`` once per mtime snapshot (any edit invalidates)."""
+def _read_scope_with_error(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """Parse ``scope.yaml`` once per mtime snapshot, reporting read/parse errors fail-closed."""
     if not path.exists():
-        return None
+        return None, None
     try:
         st = path.stat()
-        return _read_scope_cached(str(path.resolve()), st.st_mtime_ns, st.st_size)
-    except Exception:
-        return None
+        data = _read_scope_cached(str(path.resolve()), st.st_mtime_ns, st.st_size)
+    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        return None, f"cannot read scope.yaml at {path}: {exc}"
+    if data is None:
+        return None, f"scope.yaml at {path} must be a YAML mapping"
+    return data, None
+
+
+def _read_scope(path: Path) -> dict[str, Any] | None:
+    """Parse ``scope.yaml`` once per mtime snapshot (any edit invalidates)."""
+    data, _error = _read_scope_with_error(path)
+    return data
 
 
 def scope_hosts(scope: dict[str, Any], section: str = "targets") -> set[str]:
@@ -721,17 +736,30 @@ def _host_in_scope_data(scope: dict[str, Any], host: str) -> bool:
     return not excluded
 
 
-def _scope_ip_set(scope: dict[str, Any], section: str) -> netaddr.IPSet:
+def _scope_ip_set_with_errors(
+    scope: dict[str, Any], section: str
+) -> tuple[netaddr.IPSet, list[str]]:
     values = scope.get(section, {}) or {}
     ip_set = netaddr.IPSet()
+    errors: list[str] = []
     for key in ("ip_addresses", "cidrs", "ranges"):
         for value in _values(values.get(key, [])):
-            with contextlib.suppress(Exception):
-                if "-" in value and not value.startswith("-"):
-                    parts = value.split("-", 1)
+            text = value.strip()
+            if not text:
+                continue
+            try:
+                if "-" in text and not text.startswith("-"):
+                    parts = text.split("-", 1)
                     ip_set.add(netaddr.IPRange(parts[0].strip(), parts[1].strip()))
                 else:
-                    ip_set.add(netaddr.IPNetwork(value))
+                    ip_set.add(netaddr.IPNetwork(text))
+            except (netaddr.AddrFormatError, ValueError, TypeError) as exc:
+                errors.append(f"invalid {section}.{key} entry {text!r} in scope.yaml: {exc}")
+    return ip_set, errors
+
+
+def _scope_ip_set(scope: dict[str, Any], section: str) -> netaddr.IPSet:
+    ip_set, _errors = _scope_ip_set_with_errors(scope, section)
     return ip_set
 
 
@@ -744,6 +772,39 @@ def _values(value: Any):
             yield from _values(nested)
     elif value is not None:
         yield str(value)
+
+
+def _path_matches_exclusion(candidate: str, excluded_path: str) -> bool:
+    """Return True when ``candidate`` URL or absolute path falls under ``excluded_path``."""
+    try:
+        cand_url = URL(candidate if "://" in candidate else f"http://dummy.local{candidate}")
+    except (ValueError, TypeError):
+        return False
+    cpath = cand_url.path
+    norm_ex = excluded_path.rstrip("/")
+    return cpath in (excluded_path, norm_ex) or cpath.startswith(norm_ex + "/")
+
+
+def is_excluded_url_or_path(scope_data: dict[str, Any], candidate: str) -> bool:
+    """Return True when ``candidate`` matches any excluded URL or path in ``scope_data``."""
+    exclusions = scope_data.get("exclusions") or {}
+    if not isinstance(exclusions, dict):
+        return False
+    for url in _values(exclusions.get("urls", [])):
+        cleaned = str(url).strip()
+        if cleaned and cleaned in candidate:
+            return True
+    for path in _values(exclusions.get("paths", [])):
+        cleaned = str(path).strip()
+        if not cleaned:
+            continue
+        if candidate == cleaned:
+            return True
+        if ("://" in candidate or candidate.startswith("/")) and _path_matches_exclusion(
+            candidate, cleaned
+        ):
+            return True
+    return False
 
 
 def _matches_ip_set(candidate: str, ip_set: netaddr.IPSet) -> bool:
