@@ -554,6 +554,23 @@ def main() -> int:
         runner["usage_status"] = "unavailable"
         runner["usage_reason"] = usage_reason
 
+    lanes_dir = eng_dir / "state" / "lanes"
+    sessions_path = eng_dir / "state" / "sessions.json"
+    child_sessions_count = 0
+    if sessions_path.is_file():
+        try:
+            sess_data = json.loads(sessions_path.read_text(encoding="utf-8"))
+            if isinstance(sess_data, dict):
+                children = sess_data.get("children") or sess_data.get("sessions") or {}
+                child_sessions_count = len(children) if isinstance(children, (dict, list)) else 0
+        except (OSError, ValueError):
+            child_sessions_count = 0
+    runner["delegation"] = {
+        "lanes_count": sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0,
+        "sessions_file_present": sessions_path.is_file(),
+        "child_sessions_count": child_sessions_count,
+    }
+
     results: dict = {"schema_version": 2, "runner": runner, "valid": runner["valid"]}
     golden_path = REPO_ROOT / "benchmark" / "private" / "duck-store-golden.json"
     if golden_path.is_file():

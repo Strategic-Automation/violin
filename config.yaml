@@ -13,7 +13,7 @@ delegation:
   max_concurrent_children: 4
   max_spawn_depth: 1
   independent_completions: true
-  oneshot_max_children: 4
+  oneshot_max_children: 0
 
 tool_loop_guardrails:
   warnings_enabled: true
@@ -68,6 +68,8 @@ memory:
   nudge_interval: 0
 
 skills:
+  auto_load:
+    - pentest
   write_approval: true
   guard_agent_created: true
   creation_nudge_interval: 0

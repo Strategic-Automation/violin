@@ -93,22 +93,24 @@ def _record_session_engagement(
     if not keys or not ed:
         return
     with _SESSION_ENGAGEMENTS_LOCK:
+        if all(_SESSION_ENGAGEMENTS.get(key) == ed for key in keys):
+            return
         if len(_SESSION_ENGAGEMENTS) + len(keys) > _MAX_SESSION_ENGAGEMENTS:
             prune_count = max(1, len(_SESSION_ENGAGEMENTS) + len(keys) - _MAX_SESSION_ENGAGEMENTS)
             for key in list(_SESSION_ENGAGEMENTS.keys())[:prune_count]:
                 _SESSION_ENGAGEMENTS.pop(key, None)
         for key in keys:
             _SESSION_ENGAGEMENTS[key] = ed
-    if _PLUGIN_STATE_STORE is not None:
-        with contextlib.suppress(Exception):
-            current = _PLUGIN_STATE_STORE.get(_PLUGIN_STATE_KEY, {})
-            mapping = dict(current) if isinstance(current, dict) else {}
-            for key in keys:
-                mapping[key] = ed
-            if len(mapping) > _MAX_SESSION_ENGAGEMENTS:
-                for old in list(mapping.keys())[:-_MAX_SESSION_ENGAGEMENTS]:
-                    mapping.pop(old, None)
-            _PLUGIN_STATE_STORE.set(_PLUGIN_STATE_KEY, mapping)
+        if _PLUGIN_STATE_STORE is not None:
+            with contextlib.suppress(Exception):
+                current = _PLUGIN_STATE_STORE.get(_PLUGIN_STATE_KEY, {})
+                mapping = dict(current) if isinstance(current, dict) else {}
+                for key in keys:
+                    mapping[key] = ed
+                if len(mapping) > _MAX_SESSION_ENGAGEMENTS:
+                    for old in list(mapping.keys())[:-_MAX_SESSION_ENGAGEMENTS]:
+                        mapping.pop(old, None)
+                _PLUGIN_STATE_STORE.set(_PLUGIN_STATE_KEY, mapping)
 
 
 def _get_session_engagement(session_id: object, conversation_id: object = None) -> str:
@@ -525,12 +527,14 @@ def _pre_llm_call_hook(
         return None
     reminders: list[str] = []
     with contextlib.suppress(Exception):
-        state.tick_message(resolved_eng)
-        if not (session_id and sessions.is_child_session(resolved_eng, str(session_id))):
-            state.record_session_id(resolved_eng, session_id)
+        sid = str(session_id or "")
+        is_child = _is_delegated_child(resolved_eng, sid)
         if session_id:
             _record_session_engagement(session_id, resolved_eng, kwargs.get("conversation_id"))
-        sid = str(session_id or "")
+        if is_child:
+            return None
+        state.tick_message(resolved_eng)
+        state.record_session_id(resolved_eng, session_id)
         with _COMPACTION_REMINDERS_LOCK:
             if sid and sid in _COMPACTION_REMINDERS:
                 _COMPACTION_REMINDERS.discard(sid)
@@ -576,15 +580,29 @@ def _post_compaction_hook(
 
 
 def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
-    """Hook: session reset (context compression, /goal set, etc.)."""
-    _abandon_execute_code_receipts(session_id, "session reset before tool completion")
-    eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
+    """Hook: session reset (/new, /reset, session key rotation; compaction uses post_compaction)."""
+    old_session_id = kwargs.get("old_session_id")
+    for candidate in dict.fromkeys(
+        sid for sid in (str(old_session_id or "").strip(), str(session_id or "").strip()) if sid
+    ):
+        _abandon_execute_code_receipts(candidate, "session reset before tool completion")
+    conv_id = kwargs.get("conversation_id")
+    eng_dir = (
+        eng_dir
+        or _get_session_engagement(session_id, conv_id)
+        or _get_session_engagement(old_session_id, conv_id)
+    )
     if eng_dir:
         with contextlib.suppress(Exception):
-            if session_id and sessions.is_child_session(str(eng_dir), str(session_id)):
+            target_sid = str(session_id or old_session_id or "").strip()
+            if (old_session_id and _is_delegated_child(str(eng_dir), str(old_session_id))) or (
+                session_id and _is_delegated_child(str(eng_dir), str(session_id))
+            ):
                 return
             state.tick_message(str(eng_dir))
-            advance_context_generation(str(eng_dir), str(session_id or "reset"))
+            advance_context_generation(str(eng_dir), target_sid or "reset")
+            if session_id:
+                _record_session_engagement(session_id, eng_dir, conv_id)
 
 
 def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:

@@ -7,7 +7,7 @@ This note documents the `NousResearch/hermes-agent` plugin-catalog readiness for
 - `plugins/violin_guard/plugin.yaml` targets **Hermes Manifest v2** (`manifest_version: 2`, `api_version: 1`, `requires_hermes: '>=0.21.5'`).
 - All guard runtime dependencies are declared under `python_dependencies` with pins matching `pyproject.toml`.
 - Tools and hooks are declared under `provides_tools` and `provides_hooks` and verified by `scripts/violin_guard.py check-release`.
-- Private core imports (`agent.deadline.resolve_timeout`) have been removed from `plugins/violin_guard/handlers/exec_handlers.py`; foreground deadlines read the public `HERMES_CONCURRENT_TOOL_TIMEOUT_S` environment variable with a `420.0` second default.
+- Private core imports (`agent.deadline.resolve_timeout`) have been removed from `plugins/violin_guard/handlers/exec_handlers.py`; foreground deadlines read the `HERMES_CONCURRENT_TOOL_TIMEOUT_S` environment variable (currently undocumented in Hermes's docs) with a `420.0` second default.
 
 ## Security-Scan & Validator Review Notes
 
@@ -15,7 +15,7 @@ This note documents the `NousResearch/hermes-agent` plugin-catalog readiness for
 
 - `format_filesystem` (`plugins/violin_guard/gates/hypothesis_gate.py:46`): Static regex literal (`\bmkfs\.[a-z]+\b`) in Violin Guard's destructive-command **deny list** (`_DESTRUCTIVE_PATTERNS`), used strictly to block destructive formatting commands before execution — it never invokes `mkfs`.
 - `sudo_usage` (`plugins/violin_guard/engine/runtime_backend.py:330,345,367,371`): Validator-matched diagnostic string literals around the read-only `[sudo_exe, "-n", "true"]` preflight probe (lines `349–358`) used by `violin_status` to report whether non-interactive sudo is available; it never escalates privileges or runs target payloads.
-- `skill_view.py` (`plugins/violin_guard/core/skills/skill_view.py`): Uses a guarded optional import (`from tools.skills_tool import skill_view` inside `try ... except ImportError`) to invoke Hermes's skill-view helper at runtime, falling back to `_hermes_skill_view = None` outside Hermes or in isolated contexts. On Hermes `v1.0.7`, `tools/skills_tool.py:836` still exposes `skill_view`; catalog/plugin validation may note it as a private core import because no public plugin-context `skill_view` API is exposed yet.
+- `skill_view.py` (`plugins/violin_guard/core/skills/skill_view.py`): Uses `ctx.dispatch_tool("skill_view", ...)` (bound from `register(ctx)` in `registry.py`) as the primary public, host-isolation-compatible path, retaining a guarded optional fallback import (`from tools.skills_tool import skill_view` inside `try ... except ImportError`) only for direct calls outside `register(ctx)`. On Hermes `v1.0.7`, `tools/skills_tool.py:836` still exposes `skill_view`, so catalog/plugin validation may still flag the fallback import as a private core import.
 - `Isolation`: Hermes `v1.0.7` reports `runs in the plugin host (plugins.isolation: host)` for `violin_guard`.
 
 ## Catalog Entry Template (`plugin-catalog/violin-guard.yaml`)

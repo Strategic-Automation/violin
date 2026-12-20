@@ -241,3 +241,37 @@ def test_record_ptt_rejects_conflicting_phase_on_existing_task(tmp_path: Path) -
     )
     assert resp["status"] == "error"
     assert "EXPLOITATION" in resp["error"] and "REPORTING" in resp["error"]
+
+
+def test_status_surfaces_untested_openapi_operations_in_vuln_research(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    (eng / "state" / "ptt.md").write_text(
+        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-102 | [~] | Research | pentest | x |\n",
+        encoding="utf-8",
+    )
+    spec_path = eng / "evidence" / "recon" / "openapi.json"
+    spec_path.parent.mkdir(parents=True, exist_ok=True)
+    spec_path.write_text(
+        json.dumps(
+            {
+                "paths": {
+                    "/api/v1/items": {"get": {}},
+                    "/api/v1/admin/users/{id}": {"delete": {}},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    exec_path = eng / "evidence" / "executions" / "r1.json"
+    exec_path.parent.mkdir(parents=True, exist_ok=True)
+    exec_path.write_text(
+        json.dumps({"command": "curl -isS https://example.test/api/v1/items"}),
+        encoding="utf-8",
+    )
+    status = json.loads(handle_status({"eng_dir": str(eng)}))
+    ops = status["untested_schema_operations"]
+    assert ops["total"] == 2
+    assert ops["untested_count"] == 1
+    assert ops["sample"] == ["DELETE /api/v1/admin/users/{id}"]

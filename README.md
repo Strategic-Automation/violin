@@ -92,7 +92,7 @@ hermes -p violin plugins doctor ~/.hermes/profiles/violin/plugins/violin_guard -
 hermes -p violin tools list
 ```
 
-Plugin Doctor should report 12 tools and 5 hooks, and `violin_guard` should appear
+Plugin Doctor should report 21 tools and 9 hooks, and `violin_guard` should appear
 as an enabled toolset. Restart Hermes after installation before starting an
 engagement. Reinstall the profile to migrate an older `violin-guard` installation.
 
@@ -163,12 +163,14 @@ tasks are not moved between phase sections.
 
 ## Guard tools
 
-The plugin registers twelve Hermes tools from one typed registry:
+The plugin registers 21 Hermes tools from one typed registry:
 
 | Tool | Purpose |
 |---|---|
 | `violin_record_ptt` | Create, start, refresh, close, or cancel a PTT task |
 | `violin_record_hypothesis` | Create or update a scoped hypothesis |
+| `violin_record_board_log` | Record Observations, Research Log, and Decoy Trail entries |
+| `violin_record_dispositions` | Record coverage and methodology dispositions |
 | `violin_submit_finding` | Submit a validated finding bound to its signed execution receipts |
 | `violin_exec` | Execute one guarded command |
 | `violin_exec_burst` | Execute a bounded command file |
@@ -179,6 +181,13 @@ The plugin registers twelve Hermes tools from one typed registry:
 | `violin_heartbeat_done` | Clear a completed heartbeat review |
 | `violin_target` | Resolve the approved assessment target |
 | `violin_status` | Explain current tasks, skills, and blockers |
+| `violin_record_checkpoint` | Persist a continuity checkpoint and phase summary |
+| `violin_manage_deferred` | Track, reactivate, block, or resolve deferred tests |
+| `violin_worker_spawn` | Spawn a guarded async worker |
+| `violin_worker_status` | Inspect guarded async worker status |
+| `violin_worker_steer` | Steer a running guarded async worker |
+| `violin_worker_cancel` | Cancel a guarded async worker |
+| `violin_worker_collect` | Collect a completed worker's result |
 
 `violin_exec` is the generic target-command boundary. There are no
 tool-specific execution adapters or binary allowlists. Installed

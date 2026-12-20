@@ -253,6 +253,61 @@ def _build_status_skill_summary(
     }
 
 
+def _untested_schema_operations(eng_dir: Path) -> dict[str, object] | None:
+    """Return read-only OpenAPI operations with no matching request in execution receipts."""
+    import json
+    import re
+
+    recon_dir = eng_dir / "evidence" / "recon"
+    if not recon_dir.is_dir():
+        return None
+    specs = sorted(recon_dir.rglob("*openapi*.json")) + sorted(recon_dir.rglob("*swagger*.json"))
+    if not specs:
+        return None
+    try:
+        spec = json.loads(specs[0].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    paths = spec.get("paths") if isinstance(spec, dict) else None
+    if not isinstance(paths, dict) or not paths:
+        return None
+    ops = [
+        (method.upper(), path)
+        for path, item in sorted(paths.items())
+        if isinstance(item, dict)
+        for method in sorted(item)
+        if method.lower() in {"get", "post", "put", "patch", "delete"}
+    ]
+    if not ops:
+        return None
+    exec_dir = eng_dir / "evidence" / "executions"
+    exec_parts: list[str] = []
+    if exec_dir.is_dir():
+        for rec in exec_dir.glob("*.json"):
+            with contextlib.suppress(OSError, ValueError):
+                exec_parts.append(str(json.loads(rec.read_text(encoding="utf-8")).get("command") or ""))
+    exec_blob = "\n".join(exec_parts).lower()
+    untested = [
+        f"{method} {path}"
+        for method, path in ops
+        if not re.search(
+            re.escape(re.sub(r"\{[^}]+\}", "___", path.lower())).replace("___", r"[^/?\s'\"]+"),
+            exec_blob,
+        )
+    ]
+    if not untested:
+        return None
+    return {
+        "total": len(ops),
+        "untested_count": len(untested),
+        "sample": untested[:16],
+        "hint": (
+            "Review untested endpoint families before closing VULN_RESEARCH; fan out "
+            "independent groups in parallel via Hermes delegate_task under violin_guard."
+        ),
+    }
+
+
 def _load_status_callback_route(eng_dir: Path) -> dict:
     """Safely compute read-only callback-route diagnostics for violin_status."""
     scope_path = eng_dir / "scope" / "scope.yaml"
@@ -395,11 +450,15 @@ def handle_status(args, **kwargs):
         eng_dir, args, kwargs, active=active, pending=pending, credit=credit
     )
     recon_checklist_missing: list[str] = []
+    untested_schema_ops: dict[str, object] | None = None
     if current_phase == "RECON":
         from .ptt_gates import recon_exit_missing
 
         with contextlib.suppress(Exception):
             recon_checklist_missing = recon_exit_missing(Path(eng_dir), force=True)
+    elif current_phase == "VULN_RESEARCH":
+        with contextlib.suppress(Exception):
+            untested_schema_ops = _untested_schema_operations(Path(eng_dir))
     payload: dict[str, object] = {
         "engagement": str(eng_dir),
         "assessment_depth": assessment_depth,
@@ -414,6 +473,7 @@ def handle_status(args, **kwargs):
         ),
         "phase_requirements": phase_requirements,
         **({"recon_checklist_missing": recon_checklist_missing} if recon_checklist_missing else {}),
+        **({"untested_schema_operations": untested_schema_ops} if untested_schema_ops else {}),
         "blockers": blockers,
         "pending_batch": {
             "batch_id": (pending or {}).get("batch_id"),

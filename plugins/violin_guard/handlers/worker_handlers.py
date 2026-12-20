@@ -311,7 +311,9 @@ def handle_worker_spawn(args: dict, **kwargs: Any):
                 )
 
             allowed_toolsets = list(role_toolsets(role))
-            parent_session_id = state.resolve_session_id(str(eng))
+            parent_session_id = str(kwargs.get("session_id") or "").strip() or (
+                state.resolve_session_id(str(eng))
+            )
             lane_context = _lane_context(eng, lane_id, task_id, role, canonical_phase, context)
 
             # Hermes v1.0.7 SubagentLifecycleService accepts only role='leaf'|'orchestrator'.
