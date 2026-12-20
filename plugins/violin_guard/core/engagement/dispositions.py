@@ -108,36 +108,42 @@ def _validate_batch(
     """Validate every batch item before any state mutation occurs."""
     seen_keys: dict[str, int] = {}
     validated: list[tuple[int, str, dict[str, Any]]] = []
+    errors: list[str] = []
     for index, item in enumerate(entries):
         if not isinstance(item, dict):
-            raise ValueError(f"entries[{index}]: expected an object")
+            errors.append(f"entries[{index}]: expected an object")
+            continue
         raw_key = str(item.get("key") or "")
         normalized_key = raw_key.strip().lower()
         if not normalized_key:
-            raise ValueError(f"entries[{index}] ({raw_key!r}): disposition key must not be empty")
+            errors.append(f"entries[{index}] ({raw_key!r}): disposition key must not be empty")
+            continue
         if normalized_key in seen_keys:
             first_index = seen_keys[normalized_key]
-            raise ValueError(
+            errors.append(
                 f"entries[{index}] ({normalized_key!r}): duplicate disposition key in batch "
                 f"(already provided at entries[{first_index}])"
             )
+            continue
         seen_keys[normalized_key] = index
 
         if normalized_key not in accepted_keys:
             accepted_display = (
                 ", ".join(sorted(accepted_keys)) if accepted_keys else "(none declared)"
             )
-            raise ValueError(
+            errors.append(
                 f"entries[{index}] ({normalized_key!r}): unknown {document} key; "
                 f"accepted keys: {accepted_display}"
             )
+            continue
 
         status = str(item.get("status") or "").strip().lower()
         reason = str(item.get("evidence_or_reason") or "").strip()
         if reason:
             path_errors = evidence_reference_path_errors(normalized_key, reason, eng_path)
             if path_errors:
-                raise ValueError(f"entries[{index}] ({normalized_key!r}): {path_errors[0]}")
+                errors.append(f"entries[{index}] ({normalized_key!r}): {path_errors[0]}")
+                continue
 
         entry_payload = _normalize_entry_payload(item, status, reason)
         if status != "pending":
@@ -148,11 +154,12 @@ def _validate_batch(
                 require_corroboration=require_corroboration,
             )
             if entry_errors:
-                raise ValueError(
-                    f"entries[{index}] ({normalized_key!r}): {'; '.join(entry_errors)}"
-                )
+                errors.append(f"entries[{index}] ({normalized_key!r}): {'; '.join(entry_errors)}")
+                continue
 
         validated.append((index, normalized_key, entry_payload))
+    if errors:
+        raise ValueError("; ".join(errors))
     return validated
 
 

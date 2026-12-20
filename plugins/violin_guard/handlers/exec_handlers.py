@@ -151,7 +151,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
         hint = (
             "record this result on the hypothesis board now (violin_record_hypothesis: "
             "status, Test Response, Runtime Evidence path) before the next command"
-            if active_task
+            if active_task and str(active_task.phase or "").upper() == "VULN_RESEARCH"
             else ""
         )
         extra: dict[str, Any] = {}
