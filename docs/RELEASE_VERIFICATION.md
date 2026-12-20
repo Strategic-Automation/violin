@@ -3,11 +3,11 @@
 Every published Violin release attaches three verifiable artifacts generated
 from the exact release commit by `.github/workflows/release.yml`:
 
-- `violin-<version>.tar.gz` — deterministic profile archive containing only the
+- `violin-<version>.tar.gz`: deterministic profile archive containing only the
   runtime distribution surface (no tests, engagements, private golden data,
   credentials, or caches).
-- `SHA256SUMS.txt` — SHA-256 digests for the archive and inventory files.
-- `sbom.cdx.json` — CycloneDX 1.5 JSON dependency inventory derived from
+- `SHA256SUMS.txt`: SHA-256 digests for the archive and inventory files.
+- `sbom.cdx.json`: CycloneDX 1.5 JSON dependency inventory derived from
   `uv.lock`, `plugins/violin_guard/plugin.yaml`, and `pyproject.toml`.
 
 ## Verify Checksums and Archive Integrity
