@@ -84,6 +84,18 @@ def _has_research_evidence(fields: dict[str, Any]) -> bool:
     )
 
 
+def _routed_skill_for_record(record: Any) -> str:
+    """Return the canonical skill routed from a hypothesis's vuln_class/candidate_source."""
+    from ..core.skills.skill_policy import resolve_skill_route
+
+    decision = resolve_skill_route(
+        "VULN_RESEARCH",
+        getattr(record, "vuln_class", None) or None,
+        getattr(record, "candidate_source", None) or None,
+    )
+    return decision.selected or ""
+
+
 @_serialize_errors
 def handle_record_hypothesis(args, **kwargs):
     """Record or update one hypothesis or an atomic batch of hypotheses.
@@ -116,6 +128,7 @@ def handle_record_hypothesis(args, **kwargs):
                     "id": record.id,
                     "action": action,
                     "status": record.canonical_status(),
+                    "routed_skill": _routed_skill_for_record(record),
                 }
                 for index, (record, action) in enumerate(batch_results)
             ],
@@ -148,5 +161,6 @@ def handle_record_hypothesis(args, **kwargs):
         "ok",
         operation=operation,
         hypothesis=hypothesis_record.to_dict(),
+        routed_skill=_routed_skill_for_record(hypothesis_record),
         canonical_schema=_CANONICAL_SCHEMA,
     )

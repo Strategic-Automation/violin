@@ -179,10 +179,21 @@ def _validate_batch(
                 continue
 
         validated.append((index, normalized_key, entry_payload))
+
+    def _format_errors() -> str:
+        joined = "; ".join(errors)
+        if "negative_confidence" in joined or "result_disposition" in joined:
+            joined += (
+                ' — template for result_disposition="negative": '
+                '{"control_check": "...", "alternate_input_check": "...", '
+                '"negative_evidence": "evidence/...", "scope_confirmed": true}'
+            )
+        return joined
+
     if errors and not allow_partial:
-        raise ValueError("; ".join(errors))
+        raise ValueError(_format_errors())
     if errors and not validated:
-        raise ValueError("; ".join(errors))
+        raise ValueError(_format_errors())
     return validated, rejected
 
 
