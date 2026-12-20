@@ -42,6 +42,241 @@ def _with_skill_token(note: str, skill: str, digest: str) -> str:
     return f"{stripped} {token}".strip()
 
 
+def _coverage_matrix_errors(engagement: Path, expansion: DepthExpansionResult) -> list[str]:
+    """Validate state/coverage-matrix.yaml against expanded obligations."""
+    matrix_path = engagement / "state" / "coverage-matrix.yaml"
+    if not matrix_path.is_file():
+        return ["VULN_RESEARCH cannot close until state/coverage-matrix.yaml exists"]
+    matrix = yaml.safe_load(matrix_path.read_text(encoding="utf-8"))
+    entries = matrix.get("coverage") if isinstance(matrix, dict) else None
+    if not isinstance(entries, dict) or not entries:
+        return ["coverage matrix must contain a non-empty coverage mapping"]
+    obligations = list(expansion.obligation_keys)
+    evaluation = evaluate_dispositions(
+        entries,
+        obligations=obligations,
+        eng_dir=engagement,
+        require_corroboration=expansion.require_corroboration,
+    )
+    existing_keys = {str(key).strip().lower() for key in entries}
+    absent_obligations = [
+        obligation
+        for obligation in evaluation.missing_obligations
+        if obligation not in existing_keys
+    ]
+    unresolved_coverage = [
+        f"{obligation} (no coverage-matrix cell)" for obligation in absent_obligations
+    ]
+    unresolved_coverage.extend(evaluation.entry_errors)
+    unresolved_coverage.extend(evaluation.unrecognized_entries)
+    if not unresolved_coverage:
+        return []
+    first_missing = next(iter(absent_obligations), None)
+    hints = [
+        "how to fix: each obligation needs a coverage-matrix cell",
+        "  - keys are the EXACT lowercased obligation strings from scope.yaml in a flat",
+        "    'coverage:' mapping (no 'routes:' block, no slugified keys)",
+        "  - 'tested' cells: evidence_or_reason cites evidence/ or a hypothesis id",
+        "  - 'not_applicable' cells: cite the probe artifact; 'blocked' cells: name the guard",
+        "  - minimal cell: 'post /api/v1/auth/login': {status: tested,",
+        "    evidence_or_reason: 'evidence/...login.txt HTTP status line'}",
+    ]
+    # List every outstanding key (bounded) so the agent can resolve them in one pass.
+    if absent_obligations:
+        listed = [str(obligation) for obligation in absent_obligations[:12]]
+        keys = ", ".join(listed)
+        overflow = len(absent_obligations) - len(listed)
+        if overflow:
+            keys += f", +{overflow} more"
+        hints.append(f"  - all {len(absent_obligations)} missing keys: {keys}")
+    shown = unresolved_coverage[:3]
+    remainder = len(unresolved_coverage) - len(shown)
+    message = "undispositioned coverage: " + "; ".join(shown)
+    if remainder:
+        message += f"; +{remainder} more"
+    if first_missing:
+        message += f". First missing: {first_missing} — use this exact lowercased key"
+    return [message + ". " + " ".join(hints)]
+
+
+def _validate_vuln_research_exit(engagement: Path, board: list[hypotheses.Hypothesis]) -> None:
+    """Validate coverage, methodology gates, and hypothesis state before closing VULN_RESEARCH."""
+    scope_path = engagement / "scope" / "scope.yaml"
+    scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
+    close_errors: list[str] = []
+    if isinstance(scope_data, dict):
+        try:
+            resolve_assessment_depth(scope_data)
+        except ValueError as exc:
+            close_errors.append(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
+    audit_mode = isinstance(scope_data, dict) and (
+        (scope_data.get("engagement") or {}).get("audit_mode") is True
+    )
+    cred_obligations = credential_obligations(scope_data if isinstance(scope_data, dict) else None)
+    if (audit_mode or cred_obligations) and not close_errors:
+        expansion = expand_coverage_obligations(engagement, scope_data)
+        gates_required = bool(
+            audit_mode
+            and (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
+        )
+        if gates_required:
+            close_errors.extend(
+                _methodology_gate_errors(engagement, scope_data, expansion=expansion)
+            )
+        close_errors.extend(_coverage_matrix_errors(engagement, expansion))
+
+    unresolved = [
+        f"H-{item.id}"
+        for item in board
+        if item.canonical_status() == "Candidate"
+        or (
+            item.canonical_status() == "Likely"
+            and not (item.cve_research.strip() and item.exploit_research.strip())
+        )
+    ]
+    if unresolved:
+        close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
+    else:
+        untested_disposals: list[str] = []
+        for item in board:
+            if item.canonical_status() != "Rejected":
+                continue
+            if item.verification_status.strip().lower() != "not_implemented":
+                continue
+            command = item.test_command.strip().lower()
+            evidence_cited = bool((item.runtime_evidence or item.evidence or "").strip())
+            if (
+                command in {"", "n/a", "na", "none", "-"}
+                or command.startswith("n/a")
+                or not evidence_cited
+            ):
+                untested_disposals.append(
+                    f"H-{item.id} (cheapest test: {(item.cheapest_test or '?').strip()!r})"
+                )
+        if untested_disposals:
+            close_errors.append(
+                "rejections that never ran their cheapest discriminating test: "
+                + ", ".join(untested_disposals)
+                + ". Execute the test and record Test Command/Test Response/Runtime "
+                "Evidence (or keep the hypothesis active) before closing."
+            )
+
+    unconfirmed_stored_xss = [
+        f"H-{item.id}"
+        for item in board
+        if item.canonical_status() == "Rejected"
+        and hypotheses.stored_xss_rejection_errors(item.to_dict())
+    ]
+    if unconfirmed_stored_xss:
+        close_errors.append(
+            "stored-XSS rejections without rendered-sink confirmation: "
+            + ", ".join(unconfirmed_stored_xss)
+            + ". Confirm the rendered HTML/DOM sink as a viewing principal and record "
+            "the rendered-sink check before closing."
+        )
+
+    if close_errors:
+        raise ValueError(
+            "VULN_RESEARCH cannot close — fix ALL of the following (they are listed "
+            "together so you can resolve them in one pass):\n  - " + "\n  - ".join(close_errors)
+        )
+
+
+def _validate_reporting_exit(engagement: Path, board: list[hypotheses.Hypothesis]) -> None:
+    """Validate receipt-backed findings, proof history, and deferred items before REPORTING close."""
+    validated = [item for item in board if item.canonical_status() == "Validated"]
+    if validated:
+        reported_proofs: dict[str, set[Path]] = {}
+        for record in findings.load_findings(engagement):
+            finding_id = str(record.get("finding_id") or "<unknown>")
+            proof_paths: set[Path] = set()
+            for receipt_path in record["receipt_paths"]:
+                try:
+                    _, evidence = findings.verified_receipt(engagement, receipt_path)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"finding {record['finding_id']} cites a receipt that does not "
+                        f"authenticate its evidence: {exc}"
+                    ) from exc
+                proof_paths.add((engagement / receipt_path).resolve())
+                proof_paths.update(evidence.authenticated)
+            reported_proofs[finding_id] = proof_paths
+        unreported = []
+        for item in validated:
+            evidence_paths = {
+                (engagement / value.strip()).resolve()
+                for value in item.runtime_evidence.split(",")
+                if value.strip()
+            }
+            if not evidence_paths:
+                unreported.append(f"H-{item.id} (no runtime evidence recorded)")
+                continue
+            for proof_paths in reported_proofs.values():
+                if evidence_paths & proof_paths:
+                    break  # a finding authenticates at least one runtime-evidence path
+            else:
+                if reported_proofs:
+                    first_id, first_proof = next(iter(reported_proofs.items()))
+                    candidate = min(evidence_paths - first_proof)
+                    unreported.append(
+                        f"H-{item.id}: finding {first_id} cites none of its runtime "
+                        f"evidence; citing a receipt for {candidate.name} would satisfy it"
+                    )
+                else:
+                    unreported.append(f"H-{item.id}: no receipt-backed findings submitted")
+        if unreported:
+            raise ValueError(
+                "REPORTING cannot close: validated hypotheses without a receipt-backed "
+                "finding: "
+                + "; ".join(unreported)
+                + ". Submit findings whose receipts authenticate at least one "
+                "runtime-evidence path."
+            )
+    scope_path = engagement / "scope" / "scope.yaml"
+    scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
+    if isinstance(scope_data, dict) and (
+        (scope_data.get("engagement") or {}).get("audit_mode") is True
+    ):
+        proof_commands: list[str] = []
+        unreceipted: list[str] = []
+        for entry in history.load_history(engagement):
+            entry_phase = entry.phase.strip().lower()
+            if entry_phase in _LATER_PROOF_PHASES or (
+                entry_phase in _VULN_RESEARCH_PHASES and bool(entry.receipt)
+            ):
+                proof_commands.append(entry.command)
+            elif entry_phase in _VULN_RESEARCH_PHASES:
+                unreceipted.append(entry.command)
+        if not proof_commands:
+            if unreceipted:
+                command = unreceipted[-1]
+                remedy = (
+                    f"Record a trusting receipt for validation command {command!r} "
+                    "(run it under VULN_RESEARCH) — its output is already cited by "
+                    "the findings."
+                )
+            else:
+                remedy = (
+                    "Run a proof-capture command under EXPLOITATION (or a later "
+                    "phase), or under VULN_RESEARCH with a trusting receipt."
+                )
+            raise ValueError(
+                "REPORTING cannot close: no commands were executed in EXPLOITATION or a "
+                f"later phase with a receipt-backed proof. {remedy}"
+            )
+    reactivated_deferred = [
+        str(item["id"])
+        for item in deferred.load_deferred_records(engagement)
+        if item.get("status") == "reactivated"
+    ]
+    if reactivated_deferred:
+        raise ValueError(
+            "REPORTING cannot close: reactivated deferred items remain unresolved: "
+            + ", ".join(reactivated_deferred)
+            + ". Complete their queued PTT tasks and resolve them via violin_manage_deferred."
+        )
+
+
 def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
     """Block phase completion while required evidence or dispositions are incomplete."""
     if status != "[x]":
@@ -54,247 +289,10 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
         raise ValueError(f"PTT task {task_id!r} is missing")
     phase = ptt.normalize_phase(task.phase)
     board = hypotheses.parse_hypotheses(engagement / "hypotheses.md")
-
     if phase.value == "VULN_RESEARCH":
-        scope_path = engagement / "scope" / "scope.yaml"
-        scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
-        close_errors: list[str] = []
-        expansion: DepthExpansionResult | None = None
-        if isinstance(scope_data, dict):
-            try:
-                resolve_assessment_depth(scope_data)
-            except ValueError as exc:
-                close_errors.append(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
-        audit_mode = isinstance(scope_data, dict) and (
-            (scope_data.get("engagement") or {}).get("audit_mode") is True
-        )
-        cred_obligations = credential_obligations(
-            scope_data if isinstance(scope_data, dict) else None
-        )
-        if (audit_mode or cred_obligations) and not close_errors:
-            expansion = expand_coverage_obligations(engagement, scope_data)
-            gates_required = bool(
-                audit_mode
-                and (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
-            )
-            if gates_required:
-                close_errors.extend(
-                    _methodology_gate_errors(engagement, scope_data, expansion=expansion)
-                )
-            matrix_path = engagement / "state" / "coverage-matrix.yaml"
-            if not matrix_path.is_file():
-                close_errors.append(
-                    "VULN_RESEARCH cannot close until state/coverage-matrix.yaml exists"
-                )
-            else:
-                matrix = yaml.safe_load(matrix_path.read_text(encoding="utf-8"))
-                entries = matrix.get("coverage") if isinstance(matrix, dict) else None
-                if not isinstance(entries, dict) or not entries:
-                    close_errors.append("coverage matrix must contain a non-empty coverage mapping")
-                else:
-                    obligations = list(expansion.obligation_keys)
-                    evaluation = evaluate_dispositions(
-                        entries,
-                        obligations=obligations,
-                        eng_dir=engagement,
-                        require_corroboration=expansion.require_corroboration,
-                    )
-                    existing_keys = {str(key).strip().lower() for key in entries}
-                    absent_obligations = [
-                        obligation
-                        for obligation in evaluation.missing_obligations
-                        if obligation not in existing_keys
-                    ]
-                    unresolved_coverage = [
-                        f"{obligation} (no coverage-matrix cell)"
-                        for obligation in absent_obligations
-                    ]
-                    unresolved_coverage.extend(evaluation.entry_errors)
-                    unresolved_coverage.extend(evaluation.unrecognized_entries)
-                    first_missing = next(iter(absent_obligations), None)
-                    if unresolved_coverage:
-                        hints = [
-                            "how to fix: each obligation needs a coverage-matrix cell",
-                            "  - keys are the EXACT lowercased obligation strings from scope.yaml in a flat",
-                            "    'coverage:' mapping (no 'routes:' block, no slugified keys)",
-                            "  - 'tested' cells: evidence_or_reason cites evidence/ or a hypothesis id",
-                            "  - 'not_applicable' cells: cite the probe artifact; 'blocked' cells: name the guard",
-                            "  - minimal cell: 'post /api/v1/auth/login': {status: tested,",
-                            "    evidence_or_reason: 'evidence/...login.txt HTTP status line'}",
-                        ]
-                        # Enumerate every key the engagement still owes. A bounded
-                        # sample plus "First missing" made the agent guess the rest
-                        # one failed close at a time; the keys are cheap (a name,
-                        # not a cell) and the guard's contract is to list the
-                        # outstanding work together so it can be resolved in one
-                        # pass. Cap it so a pathological matrix cannot bloat the
-                        # message without bound.
-                        if absent_obligations:
-                            listed = [str(obligation) for obligation in absent_obligations[:12]]
-                            keys = ", ".join(listed)
-                            overflow = len(absent_obligations) - len(listed)
-                            if overflow:
-                                keys += f", +{overflow} more"
-                            hints.append(f"  - all {len(absent_obligations)} missing keys: {keys}")
-                        shown = unresolved_coverage[:3]
-                        remainder = len(unresolved_coverage) - len(shown)
-                        message = "undispositioned coverage: " + "; ".join(shown)
-                        if remainder:
-                            message += f"; +{remainder} more"
-                        if first_missing:
-                            message += (
-                                f". First missing: {first_missing} — use this exact lowercased key"
-                            )
-                        close_errors.append(message + ". " + " ".join(hints))
-
-        unresolved = [
-            f"H-{item.id}"
-            for item in board
-            if item.canonical_status() == "Candidate"
-            or (
-                item.canonical_status() == "Likely"
-                and not (item.cve_research.strip() and item.exploit_research.strip())
-            )
-        ]
-        if unresolved:
-            close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
-        else:
-            untested_disposals: list[str] = []
-            for item in board:
-                if item.canonical_status() != "Rejected":
-                    continue
-                if item.verification_status.strip().lower() != "not_implemented":
-                    continue
-                command = item.test_command.strip().lower()
-                evidence_cited = bool((item.runtime_evidence or item.evidence or "").strip())
-                if (
-                    command in {"", "n/a", "na", "none", "-"}
-                    or command.startswith("n/a")
-                    or not evidence_cited
-                ):
-                    untested_disposals.append(
-                        f"H-{item.id} (cheapest test: {(item.cheapest_test or '?').strip()!r})"
-                    )
-            if untested_disposals:
-                close_errors.append(
-                    "rejections that never ran their cheapest discriminating test: "
-                    + ", ".join(untested_disposals)
-                    + ". Execute the test and record Test Command/Test Response/Runtime "
-                    "Evidence (or keep the hypothesis active) before closing."
-                )
-
-        unconfirmed_stored_xss: list[str] = []
-        for item in board:
-            if item.canonical_status() != "Rejected":
-                continue
-            if hypotheses.stored_xss_rejection_errors(item.to_dict()):
-                unconfirmed_stored_xss.append(f"H-{item.id}")
-        if unconfirmed_stored_xss:
-            close_errors.append(
-                "stored-XSS rejections without rendered-sink confirmation: "
-                + ", ".join(unconfirmed_stored_xss)
-                + ". Confirm the rendered HTML/DOM sink as a viewing principal and record "
-                "the rendered-sink check before closing."
-            )
-
-        if close_errors:
-            raise ValueError(
-                "VULN_RESEARCH cannot close — fix ALL of the following (they are listed "
-                "together so you can resolve them in one pass):\n  - " + "\n  - ".join(close_errors)
-            )
-
-    if phase.value == "REPORTING":
-        validated = [item for item in board if item.canonical_status() == "Validated"]
-        if validated:
-            reported_proofs: dict[str, set[Path]] = {}
-            for record in findings.load_findings(engagement):
-                finding_id = str(record.get("finding_id") or "<unknown>")
-                proof_paths: set[Path] = set()
-                for receipt_path in record["receipt_paths"]:
-                    try:
-                        _, evidence = findings.verified_receipt(engagement, receipt_path)
-                    except ValueError as exc:
-                        raise ValueError(
-                            f"finding {record['finding_id']} cites a receipt that does not "
-                            f"authenticate its evidence: {exc}"
-                        ) from exc
-                    proof_paths.add((engagement / receipt_path).resolve())
-                    proof_paths.update(evidence.authenticated)
-                reported_proofs[finding_id] = proof_paths
-            unreported = []
-            for item in validated:
-                evidence_paths = {
-                    (engagement / value.strip()).resolve()
-                    for value in item.runtime_evidence.split(",")
-                    if value.strip()
-                }
-                if not evidence_paths:
-                    unreported.append(f"H-{item.id} (no runtime evidence recorded)")
-                    continue
-                for proof_paths in reported_proofs.values():
-                    if evidence_paths & proof_paths:
-                        break  # a finding authenticates at least one runtime-evidence path
-                else:
-                    if reported_proofs:
-                        first_id, first_proof = next(iter(reported_proofs.items()))
-                        candidate = min(evidence_paths - first_proof)
-                        unreported.append(
-                            f"H-{item.id}: finding {first_id} cites none of its runtime "
-                            f"evidence; citing a receipt for {candidate.name} would satisfy it"
-                        )
-                    else:
-                        unreported.append(f"H-{item.id}: no receipt-backed findings submitted")
-            if unreported:
-                raise ValueError(
-                    "REPORTING cannot close: validated hypotheses without a receipt-backed "
-                    "finding: "
-                    + "; ".join(unreported)
-                    + ". Submit findings whose receipts authenticate at least one "
-                    "runtime-evidence path."
-                )
-        scope_path = engagement / "scope" / "scope.yaml"
-        scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
-        if isinstance(scope_data, dict) and (
-            (scope_data.get("engagement") or {}).get("audit_mode") is True
-        ):
-            proof_commands: list[str] = []
-            unreceipted: list[str] = []
-            for entry in history.load_history(engagement):
-                entry_phase = entry.phase.strip().lower()
-                if entry_phase in _LATER_PROOF_PHASES or (
-                    entry_phase in _VULN_RESEARCH_PHASES and bool(entry.receipt)
-                ):
-                    proof_commands.append(entry.command)
-                elif entry_phase in _VULN_RESEARCH_PHASES:
-                    unreceipted.append(entry.command)
-            if not proof_commands:
-                if unreceipted:
-                    command = unreceipted[-1]
-                    remedy = (
-                        f"Record a trusting receipt for validation command {command!r} "
-                        "(run it under VULN_RESEARCH) — its output is already cited by "
-                        "the findings."
-                    )
-                else:
-                    remedy = (
-                        "Run a proof-capture command under EXPLOITATION (or a later "
-                        "phase), or under VULN_RESEARCH with a trusting receipt."
-                    )
-                raise ValueError(
-                    "REPORTING cannot close: no commands were executed in EXPLOITATION or a "
-                    f"later phase with a receipt-backed proof. {remedy}"
-                )
-        reactivated_deferred = [
-            str(item["id"])
-            for item in deferred.load_deferred_records(engagement)
-            if item.get("status") == "reactivated"
-        ]
-        if reactivated_deferred:
-            raise ValueError(
-                "REPORTING cannot close: reactivated deferred items remain unresolved: "
-                + ", ".join(reactivated_deferred)
-                + ". Complete their queued PTT tasks and resolve them via violin_manage_deferred."
-            )
+        _validate_vuln_research_exit(engagement, board)
+    elif phase.value == "REPORTING":
+        _validate_reporting_exit(engagement, board)
 
 
 def _methodology_gate_errors(

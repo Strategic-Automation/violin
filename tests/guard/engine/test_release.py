@@ -35,16 +35,16 @@ def test_heartbeat_is_command_based_and_phase_aware() -> None:
     assert "message ticks" not in description
 
 
-def test_pytest_basetemp_creates_missing_engagement_root(tmp_path: Path) -> None:
-    engagement_root = tmp_path / "engagements"
-    assert not engagement_root.exists()
+def test_pytest_basetemp_creates_missing_tmp_root(tmp_path: Path) -> None:
+    tmp_root = tmp_path / ".pytest-tmp"
+    assert not tmp_root.exists()
 
     basetemp = Path(_pytest_basetemp(tmp_path))
 
-    assert engagement_root.is_dir()
+    assert tmp_root.is_dir()
     assert basetemp.is_dir()
-    assert basetemp.parent == engagement_root
-    assert basetemp.name.startswith(".pytest-release-")
+    assert basetemp.parent == tmp_root
+    assert basetemp.name.startswith("release-")
 
 
 def test_all_release_version_surfaces_match_exact_semver() -> None:

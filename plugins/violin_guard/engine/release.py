@@ -62,11 +62,11 @@ def _plugin_root() -> Path:
 
 
 def _pytest_basetemp(repo_path: Path) -> str:
-    """Create pytest's private temp directory in the ignored engagement tree."""
+    """Create pytest's private temp directory under the ignored .pytest-tmp tree."""
 
-    engagement_root = repo_path / "engagements"
-    engagement_root.mkdir(parents=True, exist_ok=True)
-    return tempfile.mkdtemp(prefix=".pytest-release-", dir=engagement_root)
+    tmp_root = repo_path / ".pytest-tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    return tempfile.mkdtemp(prefix="release-", dir=tmp_root)
 
 
 def resolve_reference(source: Path, reference: str) -> Path:
@@ -201,7 +201,7 @@ print(json.dumps({
 }))
 """
     proc = subprocess.run(
-        [sys.executable, "-c", probe, str(root), str(root.parent)],
+        [_project_python(root.parent.parent), "-c", probe, str(root), str(root.parent)],
         capture_output=True,
         text=True,
         encoding="utf-8",

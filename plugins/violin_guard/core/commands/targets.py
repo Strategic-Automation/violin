@@ -694,12 +694,16 @@ def _host_is_excluded(scope: dict[str, Any], host: str) -> bool:
 
     Exclusions win over inclusion, so a host that is both in scope and excluded
     is reported as excluded (a distinct, actionable diagnosis) rather than as
-    merely "not present in scope.yaml".
+    merely "not present in scope.yaml". Unparseable exclusion IP/CIDR/range
+    entries fail closed (treated as excluded).
     """
     if not host:
         return False
+    excluded_ips, errors = _scope_ip_set_with_errors(scope, "exclusions")
+    if errors:
+        return True
     return _matches_host(host, scope_hosts(scope, "exclusions")) or _matches_ip_set(
-        host, _scope_ip_set(scope, "exclusions")
+        host, excluded_ips
     )
 
 
@@ -720,18 +724,21 @@ def _target_identity(value: str) -> str:
 def _host_in_scope_data(scope: dict[str, Any], host: str) -> bool:
     """Return True when ``host`` is a listed host, wildcard, or CIDR/range member.
 
-    Mirrors the command-time policy: exclusions win, and an address inside an
-    in-scope CIDR or range is in scope even when it is not listed individually.
+    Mirrors the command-time policy: exclusions win, an address inside an
+    in-scope CIDR or range is in scope even when it is not listed individually,
+    and unparseable target or exclusion IP/CIDR/range entries fail closed.
     """
     if not host:
         return False
-    in_scope = _matches_host(host, scope_hosts(scope)) or _matches_ip_set(
-        host, _scope_ip_set(scope, "targets")
-    )
+    target_ips, target_errors = _scope_ip_set_with_errors(scope, "targets")
+    excluded_ips, exclusion_errors = _scope_ip_set_with_errors(scope, "exclusions")
+    if target_errors or exclusion_errors:
+        return False
+    in_scope = _matches_host(host, scope_hosts(scope)) or _matches_ip_set(host, target_ips)
     if not in_scope:
         return False
     excluded = _matches_host(host, scope_hosts(scope, "exclusions")) or _matches_ip_set(
-        host, _scope_ip_set(scope, "exclusions")
+        host, excluded_ips
     )
     return not excluded
 
@@ -754,13 +761,10 @@ def _scope_ip_set_with_errors(
                 else:
                     ip_set.add(netaddr.IPNetwork(text))
             except (netaddr.AddrFormatError, ValueError, TypeError) as exc:
+                if key == "ip_addresses" and _valid_hostname(text):
+                    continue
                 errors.append(f"invalid {section}.{key} entry {text!r} in scope.yaml: {exc}")
     return ip_set, errors
-
-
-def _scope_ip_set(scope: dict[str, Any], section: str) -> netaddr.IPSet:
-    ip_set, _errors = _scope_ip_set_with_errors(scope, section)
-    return ip_set
 
 
 def _values(value: Any):

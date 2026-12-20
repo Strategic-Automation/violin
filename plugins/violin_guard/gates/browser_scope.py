@@ -60,7 +60,7 @@ from typing import Any
 
 from yarl import URL
 
-from ..core.commands.targets import _host_in_scope_data, scope_hosts
+from ..core.commands.targets import _host_in_scope_data, is_excluded_url_or_path, scope_hosts
 from ..core.engagement import state
 from .scope_gate import validate_scope
 
@@ -347,6 +347,12 @@ def validate_browser_url(
             host,
             context=context,
             reason="destination is out of scope or explicitly excluded",
+        )
+    if is_excluded_url_or_path(scope_data, url.strip()):
+        return _out_of_scope_message(
+            host,
+            context=context,
+            reason="destination URL or path is explicitly excluded in scope.yaml",
         )
     return None
 
@@ -658,7 +664,13 @@ def _coerce_result_mapping(result: Any) -> dict[str, Any] | None:
     return None
 
 
-def _iter_result_urls(result: Any) -> Iterable[tuple[str, str]]:
+def _iter_result_urls(result: Any, *, _depth: int = 0) -> Iterable[tuple[str, str]]:
+    if _depth > 8:
+        return
+    if isinstance(result, list):
+        for item in result:
+            yield from _iter_result_urls(item, _depth=_depth + 1)
+        return
     mapping = _coerce_result_mapping(result)
     if mapping is None:
         # A bare string result may still be a URL (e.g. current_location).
@@ -666,18 +678,21 @@ def _iter_result_urls(result: Any) -> Iterable[tuple[str, str]]:
             for target in _extract_js_targets(result):
                 yield "navigation", target
         return
-    for key, kind in _TRANSITION_BY_RESULT_KEY.items():
-        if key not in mapping:
-            continue
-        value = mapping[key]
-        values = value if isinstance(value, list) else [value]
-        for item in values:
-            if isinstance(item, str) and item.strip():
-                yield kind, item
-            elif isinstance(item, dict):
-                nested = item.get("url") or item.get("href") or item.get("location")
-                if isinstance(nested, str) and nested.strip():
-                    yield kind, nested
+    for key, value in mapping.items():
+        if key in _TRANSITION_BY_RESULT_KEY:
+            kind = _TRANSITION_BY_RESULT_KEY[key]
+            values = value if isinstance(value, list) else [value]
+            for item in values:
+                if isinstance(item, str) and item.strip():
+                    yield kind, item
+                elif isinstance(item, dict):
+                    nested = item.get("url") or item.get("href") or item.get("location")
+                    if isinstance(nested, str) and nested.strip():
+                        yield kind, nested
+                    else:
+                        yield from _iter_result_urls(item, _depth=_depth + 1)
+        elif isinstance(value, (dict, list)):
+            yield from _iter_result_urls(value, _depth=_depth + 1)
 
 
 def check_browser_post_result(

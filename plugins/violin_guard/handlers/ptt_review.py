@@ -10,14 +10,12 @@ from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
 from ..core.engagement.depth_profiles import load_assessment_depth
 from ..core.engagement.disposition_policy import evaluate_negative_confidence
 from ..core.engagement.phases import requires_hypothesis
-from ..core.evidence.history import history_contains
 from ..core.skills.skill_receipts import get_binding
 from ..core.skills.skill_view import HermesSkillViewAdapter
 from .base import (
     _eng_path,
     _json,
     _prepare_skill_reservation_payload,
-    _running_background_command,
     _serialize_errors,
 )
 from .ptt_gates import (
@@ -25,7 +23,7 @@ from .ptt_gates import (
     _validate_phase_exit,
     _with_skill_token,
 )
-from .ptt_pending import validate_pending_phases
+from .ptt_pending import validate_pending_history, validate_pending_phases
 
 
 def _task_row_contains(path: Path, task_id: str, marker: str) -> bool:
@@ -89,15 +87,12 @@ def _validate_review_ptt_state(
 
 def _validate_review_history(eng_dir: str, pending: dict[str, Any]) -> None:
     """Ensure every pending command has been recorded in the execution history."""
-    for item in pending.get("commands") or []:
-        command = str(item.get("command") or "") if isinstance(item, dict) else str(item or "")
-        if command and not history_contains(eng_dir, command):
-            if _running_background_command(eng_dir, command):
-                continue
-            raise ValueError(
-                f"pending command not yet in exact history: {command!r}; "
-                "wait for execution completion before review"
-            )
+    validate_pending_history(
+        eng_dir,
+        pending,
+        allow_running_background=True,
+        wait_hint="wait for execution completion before review",
+    )
 
 
 def _validate_review_batch(args: dict[str, Any], pending: dict[str, Any]) -> dict[str, Any]:
@@ -142,6 +137,7 @@ def _handle_review_batch_skill_reservation(
         session_fallback="review",
         extra_fields={"released": False},
         adapter_cls=HermesSkillViewAdapter,
+        tool_name="violin_review_batch",
     )
     if early_resp is not None:
         return args, early_resp

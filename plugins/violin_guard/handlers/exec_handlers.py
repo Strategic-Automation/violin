@@ -265,28 +265,13 @@ def handle_exec_cancel(args: dict, **kwargs):
     return _json("ok", execution_status=execution_status, **res)
 
 
-@_serialize_errors
-def handle_exec_burst(args: dict, **kwargs):
-    """Authorize the complete bounded batch before executing any command."""
-    deadline = _foreground_deadline()
-    eng_dir = args.get("eng_dir", "")
-    phase = args.get("phase", "")
-    scope = args.get("scope", "")
-    session_id = args.get("session_id", "")
-    label = args.get("label", "")
-    backend = args.get("backend", "auto")
-    timeout_seconds = args.get("timeout_seconds", 180)
-    cwd = args.get("cwd", "")
-    continue_on_error = bool(args.get("continue_on_error", False))
-    burst_evidence_outputs = list(args.get("evidence_outputs") or [])
-
+def _parse_burst_commands(args: dict, eng_dir: str) -> tuple[list[str] | None, str | None]:
+    """Validate inline/file burst commands, returning ``(commands, error_json)``."""
     raw_commands = args.get("commands")
     if isinstance(raw_commands, str):
-        # A doubled-encoded burst arrives as the JSON string of an array rather
-        # than the array itself. Reject it naming the expected shape before any
-        # command is admitted, so no receipt is ever written for the malformed
-        # burst.
-        return _json(
+        # A double-encoded burst arrives as the JSON string of an array rather
+        # than the array itself. Reject it before any receipt is written.
+        return None, _json(
             "error",
             error=(
                 "commands must be a list of strings; received a single "
@@ -296,7 +281,7 @@ def handle_exec_burst(args: dict, **kwargs):
     cmds = list(raw_commands or [])
     for command_index, cmd in enumerate(cmds):
         if not isinstance(cmd, str):
-            return _json(
+            return None, _json(
                 "error",
                 error=(
                     f"commands must be a list of strings; element "
@@ -308,44 +293,53 @@ def handle_exec_burst(args: dict, **kwargs):
         try:
             cmds.extend(_commands_from_file(eng_dir, str(commands_file)))
         except ValueError as exc:
-            return _json("error", error=str(exc))
+            return None, _json("error", error=str(exc))
     if not cmds:
-        return _json("error", error="no commands provided (inline or commands_file)")
+        return None, _json("error", error="no commands provided (inline or commands_file)")
     if len(cmds) > state.MAX_BURST_COMMANDS:
-        return _json("error", error=f"burst limit is {state.MAX_BURST_COMMANDS}")
-    active_task = ptt.find_active_task(ptt.parse_ptt(_eng_path(eng_dir) / "state" / "ptt.md"))
-    active_task_id = active_task.id if active_task else ""
+        return None, _json("error", error=f"burst limit is {state.MAX_BURST_COMMANDS}")
+    return cmds, None
 
+
+def _preflight_burst_commands(
+    cmds: list[str], args: dict
+) -> tuple[list[dict] | None, int, str | None]:
+    """Run pre-execution guards on every burst command before dispatching any."""
     preflight = []
     required_slots = 0
     for idx, cmd in enumerate(cmds):
-        cmd_args = {
-            "command": cmd,
-            "phase": phase,
-            "eng_dir": eng_dir,
-            "scope": scope,
-            "session_id": session_id,
-            "target": args.get("target"),
-            "is_burst": True,
-        }
-        cmd_result = _check_command_internal(cmd_args)
+        cmd_result = _check_command_internal(
+            {
+                "command": cmd,
+                "phase": args.get("phase", ""),
+                "eng_dir": args.get("eng_dir", ""),
+                "scope": args.get("scope", ""),
+                "session_id": args.get("session_id", ""),
+                "target": args.get("target"),
+                "is_burst": True,
+            }
+        )
         exit_code = cmd_result.exit_code()
         status_name = "ok" if exit_code == 0 else "review" if exit_code == 2 else "block"
         if not _execution_allowed(exit_code):
             denied_status = "blocked" if status_name == "block" else "review"
             reasons = cmd_result.errors or cmd_result.warnings
-            return _json(
-                "denied",
-                executed=0,
-                results=[
-                    {
-                        "index": idx + 1,
-                        "command": cmd,
-                        "status": denied_status,
-                        **_result(cmd_result),
-                    }
-                ],
-                reason=f"command [{idx + 1}] {denied_status}: {reasons[0] if reasons else denied_status}",
+            return (
+                None,
+                0,
+                _json(
+                    "denied",
+                    executed=0,
+                    results=[
+                        {
+                            "index": idx + 1,
+                            "command": cmd,
+                            "status": denied_status,
+                            **_result(cmd_result),
+                        }
+                    ],
+                    reason=f"command [{idx + 1}] {denied_status}: {reasons[0] if reasons else denied_status}",
+                ),
             )
         review_warnings = cmd_result.warnings if status_name == "review" else []
         local = state.is_local_bookkeeping_command(cmd)
@@ -359,6 +353,31 @@ def handle_exec_burst(args: dict, **kwargs):
                 "local": local,
             }
         )
+    return preflight, required_slots, None
+
+
+@_serialize_errors
+def handle_exec_burst(args: dict, **kwargs):
+    """Authorize the complete bounded batch before executing any command."""
+    deadline = _foreground_deadline()
+    eng_dir = args.get("eng_dir", "")
+    phase = args.get("phase", "")
+    label = args.get("label", "")
+    backend = args.get("backend", "auto")
+    timeout_seconds = args.get("timeout_seconds", 180)
+    cwd = args.get("cwd", "")
+    continue_on_error = bool(args.get("continue_on_error", False))
+    burst_evidence_outputs = list(args.get("evidence_outputs") or [])
+
+    cmds, parse_error = _parse_burst_commands(args, eng_dir)
+    if parse_error is not None or cmds is None:
+        return parse_error
+    active_task = ptt.find_active_task(ptt.parse_ptt(_eng_path(eng_dir) / "state" / "ptt.md"))
+    active_task_id = active_task.id if active_task else ""
+
+    preflight, required_slots, denial = _preflight_burst_commands(cmds, args)
+    if denial is not None or preflight is None:
+        return denial
 
     reservation_id = None
     if required_slots:

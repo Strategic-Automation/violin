@@ -84,7 +84,6 @@ _LOCAL_ANALYSIS_IMPORTS = frozenset(
         "statistics",
         "string",
         "struct",
-        "sys",
         "tarfile",
         "tempfile",
         "textwrap",
@@ -270,6 +269,11 @@ def execution_class(source: object) -> str:
     return "local_analysis"
 
 
+def _audit_command_text(classification: str, digest: str, target: str) -> str:
+    """Return the single canonical command identity used by gate, receipt, and history."""
+    return f"execute_code class={classification} sha256={digest} target={target}"
+
+
 def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
     """Validate metadata against the same engagement gates as command execution."""
     metadata, error = parse_metadata(source)
@@ -280,10 +284,11 @@ def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
     except SyntaxError as exc:
         return None, f"execute_code source must parse as Python: {exc.msg}"
     classification = execution_class(source)
+    digest = source_digest(source)
     eng_dir = state.resolve_eng_dir(metadata["eng_dir"])
     gate = command.check_command(
         command.CheckCommandArgs(
-            command=f"execute_code class={classification} sha256={source_digest(source)}",
+            command=_audit_command_text(classification, digest, metadata["target"]),
             phase=metadata["phase"],
             eng_dir=str(eng_dir),
             scope=str(eng_dir / "scope" / "scope.yaml"),
@@ -387,12 +392,11 @@ def prepare_execution(source: object) -> tuple[dict[str, str], Path]:
     receipt_path = evidence_dir / f"{stamp}-{audit_id[:8]}-execute-code.json"
     state.ensure_dir(evidence_dir)
     source_path.write_text(str(source), encoding="utf-8")
-    command_text = (
-        f"execute_code class={classification} sha256={digest} target={metadata['target']}"
-    )
+    command_text = _audit_command_text(classification, digest, metadata["target"])
     receipt = {
         "schema_version": 1,
         "audit_id": audit_id,
+        "eng_dir": str(eng_dir),
         "status": "starting",
         "command": command_text,
         "execution_class": classification,
@@ -476,6 +480,7 @@ def record_completion(
                 summary["exit_code"],
                 receipt_file.relative_to(eng_dir).as_posix(),
                 status=str(completed_receipt["status"]),
+                execution_id=str(receipt.get("audit_id") or "") or None,
             )
         state.atomic_json(receipt_file, completed_receipt)
     return receipt_file
@@ -488,7 +493,8 @@ def abandon_execution(receipt_path: str | Path, reason: str) -> None:
         receipt = state.read_json(receipt_file)
         if receipt.get("status") != "starting":
             return
-        eng_dir = receipt_file.resolve().parents[2]
+        stored_eng_dir = str(receipt.get("eng_dir") or "").strip()
+        eng_dir = Path(stored_eng_dir) if stored_eng_dir else receipt_file.resolve().parents[2]
         command_text = str(receipt.get("command") or "").strip()
         abandoned = {
             **receipt,
@@ -505,6 +511,7 @@ def abandon_execution(receipt_path: str | Path, reason: str) -> None:
                 -1,
                 receipt_file.relative_to(eng_dir).as_posix(),
                 status="abandoned",
+                execution_id=str(receipt.get("audit_id") or "") or None,
             )
         state.atomic_json(receipt_file, abandoned)
 

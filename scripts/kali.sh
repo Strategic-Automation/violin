@@ -25,7 +25,13 @@
 CONTAINER_NAME="${VIOLIN_KALI_CONTAINER:-kali-pentest}"
 
 # Ensure container is running
-docker start "$CONTAINER_NAME" > /dev/null 2>&1 || true
+if ! running=$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>&1); then
+  echo "Error: cannot inspect Docker container '$CONTAINER_NAME': $running" >&2
+  exit 1
+fi
+if [ "$running" != "true" ]; then
+  docker start "$CONTAINER_NAME" > /dev/null || exit 1
+fi
 
 # Execute the command inside the container
 if [ $# -eq 0 ]; then

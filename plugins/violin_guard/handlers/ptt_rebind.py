@@ -5,13 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.engagement import ptt, state
-from ..core.evidence.history import history_contains
 from .base import (
     _eng_path,
     _json,
     _serialize_errors,
 )
-from .ptt_pending import validate_pending_phases
+from .ptt_pending import validate_pending_history, validate_pending_phases
 
 
 def _rebind_fields(args: dict[str, Any]) -> tuple[str, str, str, str, str]:
@@ -44,19 +43,12 @@ def _validate_pending_identity(
 
 
 def _validate_pending_history(eng_dir: str, pending: dict[str, Any]) -> None:
-    missing = next(
-        (
-            str(item.get("command") or "")
-            for item in pending.get("commands") or []
-            if item.get("command") and not history_contains(eng_dir, str(item.get("command")))
-        ),
-        "",
+    validate_pending_history(
+        eng_dir,
+        pending,
+        allow_running_background=False,
+        wait_hint="wait for the batch to finish before rebinding",
     )
-    if missing:
-        raise ValueError(
-            f"pending command not yet in exact history: {missing!r}; "
-            "wait for the batch to finish before rebinding"
-        )
 
 
 def _validated_replacement_task(
@@ -87,19 +79,20 @@ def _validated_replacement_task(
 def handle_rebind_pending_batch(args: dict[str, Any], **kwargs: Any) -> str:
     """Explicitly move a completed pending batch to another active PTT task."""
     eng_dir, batch_id, current_task_id, replacement_task_id, note = _rebind_fields(args)
-    pending = state.get_pending_sync(eng_dir)
-    if not pending:
-        raise ValueError("no pending execution batch")
-    _validate_pending_identity(pending, batch_id, current_task_id)
-    _validate_pending_history(eng_dir, pending)
-    _validated_replacement_task(eng_dir, pending, current_task_id, replacement_task_id)
-    audit = state.rebind_pending_sync(
-        eng_dir,
-        expected_batch_id=batch_id,
-        current_task_id=current_task_id,
-        replacement_task_id=replacement_task_id,
-        note=note,
-    )
+    with state.workflow_lock(eng_dir):
+        pending = state.get_pending_sync(eng_dir)
+        if not pending:
+            raise ValueError("no pending execution batch")
+        _validate_pending_identity(pending, batch_id, current_task_id)
+        _validate_pending_history(eng_dir, pending)
+        _validated_replacement_task(eng_dir, pending, current_task_id, replacement_task_id)
+        audit = state.rebind_pending_sync(
+            eng_dir,
+            expected_batch_id=batch_id,
+            current_task_id=current_task_id,
+            replacement_task_id=replacement_task_id,
+            note=note,
+        )
     return _json(
         "ok",
         batch_id=batch_id,

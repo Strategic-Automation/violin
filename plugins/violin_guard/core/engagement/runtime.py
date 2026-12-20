@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -318,11 +317,4 @@ def tick_message(eng_dir: str | Path) -> int:
         runtime.counts.messages += 1
         return runtime.counts.messages
 
-    for attempt in range(3):
-        try:
-            return _mutate_runtime(eng_dir, tick)
-        except OSError:
-            if attempt == 2:
-                raise
-            time.sleep(0.02 * (attempt + 1))
-    raise RuntimeError("unreachable")
+    return _mutate_runtime(eng_dir, tick)

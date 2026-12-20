@@ -214,8 +214,8 @@ class HypothesisBatchItemModel(BaseModel):
     @field_validator("confidence", "port", mode="before")
     @classmethod
     def _coerce_numeric_to_token(cls, value: Any) -> Any:
-        """Accept a numeric confidence or port and coerce it to its string form."""
-        if isinstance(value, (int, float)):
+        """Accept a numeric confidence or port (never bool) and coerce it to string."""
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
             return str(value)
         return value
 

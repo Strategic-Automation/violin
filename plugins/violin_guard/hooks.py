@@ -71,6 +71,7 @@ def _get_session_engagement(session_id: object, conversation_id: object = None) 
 
 _EXECUTE_CODE_RECEIPTS: dict[str, tuple[str, str]] = {}
 _EXECUTE_CODE_RECEIPTS_LOCK = threading.Lock()
+_EXECUTE_CODE_FINALIZED: OrderedDict[str, None] = OrderedDict()
 _EXECUTE_CODE_AUDIT_FAILURES: dict[str, str] = {}
 _MAX_EXECUTE_CODE_AUDIT_FAILURES = 256
 _TARGET_TOOLS = {
@@ -250,6 +251,9 @@ def _finalize_execute_code(
     with _EXECUTE_CODE_RECEIPTS_LOCK:
         pending = _EXECUTE_CODE_RECEIPTS.pop(tool_call_id, None)
         if pending is None:
+            if tool_call_id in _EXECUTE_CODE_FINALIZED:
+                _EXECUTE_CODE_FINALIZED.pop(tool_call_id, None)
+                return
             msg = "execute_code intent receipt is missing for tool_call_id"
             _record_execute_code_failure_locked(tool_call_id, msg)
             raise ValueError(msg)
@@ -264,6 +268,11 @@ def _finalize_execute_code(
         code_execution_audit.abandon_execution(receipt, f"completion failed: {exc}")
         _record_execute_code_failure(tool_call_id, str(exc))
         raise
+    with _EXECUTE_CODE_RECEIPTS_LOCK:
+        _EXECUTE_CODE_FINALIZED[tool_call_id] = None
+        _EXECUTE_CODE_FINALIZED.move_to_end(tool_call_id)
+        while len(_EXECUTE_CODE_FINALIZED) > _MAX_EXECUTE_CODE_AUDIT_FAILURES:
+            _EXECUTE_CODE_FINALIZED.popitem(last=False)
 
 
 def _post_tool_call_hook(
@@ -379,6 +388,7 @@ def _transform_tool_result_hook(
 
 def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
     """Lifecycle heartbeat: tick the message counter before each LLM call."""
+    eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
         try:
             state.tick_message(str(eng_dir))

@@ -31,14 +31,19 @@ from ..core.commands.targets import KNOWN_FILE_EXTENSIONS
 # Rule Sets & Pattern Definitions
 # ---------------------------------------------------------------------------
 
-_SHELL_WRAPPERS = frozenset({"bash", "cmd", "fish", "powershell", "pwsh", "sh", "zsh"})
-_SCRIPT_INTERPRETERS = _SHELL_WRAPPERS | {
-    "node",
-    "perl",
-    "python",
-    "python3",
-    "ruby",
-}
+_SHELL_WRAPPERS = frozenset(
+    {"bash", "cmd", "csh", "dash", "fish", "ksh", "powershell", "pwsh", "sh", "tcsh", "zsh"}
+)
+_PYTHON_INTERPRETERS = frozenset({"py", "python", "python3"})
+_SCRIPT_INTERPRETERS = (
+    _SHELL_WRAPPERS
+    | _PYTHON_INTERPRETERS
+    | {
+        "node",
+        "perl",
+        "ruby",
+    }
+)
 _PACKAGE_OR_SOURCE_COMMANDS = frozenset(
     {"cargo", "curl", "fetch", "git", "go", "npm", "pip", "pip3", "pnpm", "uv", "wget", "yarn"}
 )
@@ -105,9 +110,84 @@ _UNC_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 _NETWORK_MODULE_RE = re.compile(
-    r"\b(?:http\.server|requests|httpx|urllib(?:\.request)?|socket(?:server)?|scapy|paramiko)\b",
+    r"\b(?:http\.(?:client|server)|requests|httpx|urllib(?:\.request)?|socket(?:server)?|"
+    r"scapy|paramiko|aiohttp|asyncssh|ftplib|telnetlib|playwright|selenium|webbrowser)\b",
     re.IGNORECASE,
 )
+_PYTHON_NETWORK_IMPORTS = frozenset(
+    {
+        "aiohttp",
+        "asyncssh",
+        "ftplib",
+        "http.client",
+        "http.server",
+        "httpx",
+        "paramiko",
+        "playwright",
+        "pwn",
+        "requests",
+        "scapy",
+        "selenium",
+        "socket",
+        "socketserver",
+        "telnetlib",
+        "urllib.request",
+        "webbrowser",
+    }
+)
+
+
+def _head_interpreter(head: str) -> str:
+    """Return the interpreter executable of the command consuming a heredoc."""
+    try:
+        segments = parse_bash_segments(head)
+    except Exception:  # noqa: BLE001 — fail closed so heredoc body is still scanned
+        return "sh"
+    for segment in segments:
+        if segment.executable in _SCRIPT_INTERPRETERS:
+            return segment.executable
+        if (
+            segment.executable == "exec"
+            and len(segment.words) > 1
+            and segment.words[1] in _SCRIPT_INTERPRETERS
+        ):
+            return segment.words[1]
+    return ""
+
+
+def _python_code_uses_network(code: str) -> bool:
+    """True when Python source imports a network client/server or calls urlopen."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return bool(_NETWORK_MODULE_RE.search(code))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.name
+                if any(
+                    name == mod or name.startswith(f"{mod}.") for mod in _PYTHON_NETWORK_IMPORTS
+                ):
+                    return True
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if any(
+                module == mod or module.startswith(f"{mod}.") for mod in _PYTHON_NETWORK_IMPORTS
+            ):
+                return True
+            if module == "http" and any(a.name in {"client", "server"} for a in node.names):
+                return True
+            if module == "urllib" and any(a.name == "request" for a in node.names):
+                return True
+        elif isinstance(node, ast.Call):
+            func = node.func
+            attr = func.attr if isinstance(func, ast.Attribute) else None
+            name = func.id if isinstance(func, ast.Name) else None
+            if attr in {"urlopen", "create_connection"} or name in {"urlopen", "create_connection"}:
+                return True
+    return False
+
+
 _COMMAND_SUBSTITUTION_RE = re.compile(r"\$\(|`")
 
 
@@ -291,6 +371,15 @@ def _block_terminal_segment(seg: CommandSegment) -> str | None:
         # target literal in their arguments cannot reach the network.
         return None
 
+    if executable in _PYTHON_INTERPRETERS and "-c" in seg.words:
+        c_index = seg.words.index("-c") + 1
+        if (
+            c_index < len(seg.words)
+            and not _is_local_package_import_check(seg)
+            and _python_code_uses_network(seg.words[c_index])
+        ):
+            return _message("network-capable Python primitive detected in the raw terminal command")
+
     if (
         executable in _SCRIPT_INTERPRETERS
         and _NETWORK_MODULE_RE.search(segment_text)
@@ -346,14 +435,24 @@ def block_terminal_command(command: str) -> str | None:
         return _message(remote_shell)
 
     # A shell fed by a here-document executes the body: scan it as its own
-    # command. (Non-shell interpreters like python3 - <<EOF treat the body as
-    # program *source*, not executed shell tokens — payload URLs there are
-    # data, not connection targets, and are intentionally not scanned.)
+    # command. For Python heredocs, inspect imports/calls via AST so string
+    # payload URLs stay allowed while network-client code is blocked.
     head, body = split_heredoc_body(command)
-    if body is not None and _shell_consumes_heredoc(head):
-        message = block_terminal_command(body)
-        if message:
-            return message
+    if body is not None:
+        if _shell_consumes_heredoc(head):
+            message = block_terminal_command(body)
+            if message:
+                return message
+        else:
+            interp = _head_interpreter(head)
+            if interp in _PYTHON_INTERPRETERS and _python_code_uses_network(body):
+                return _message("network-capable Python primitive detected in raw terminal heredoc")
+            if (
+                interp in _SCRIPT_INTERPRETERS
+                and interp not in _PYTHON_INTERPRETERS
+                and _NETWORK_MODULE_RE.search(body)
+            ):
+                return _message("network-capable script primitive detected in raw terminal heredoc")
 
     segments = parse_bash_segments(command)
     tainted_variables = {
