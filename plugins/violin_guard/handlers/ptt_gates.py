@@ -324,7 +324,9 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     f"operation(s) have no matching method+path receipt across families: {summary} "
                     f"(e.g. {sample_ops}). Dispatch untested families in parallel batches of "
                     "up to 4 via native delegate_task under violin_guard (no canary needed), "
-                    "or justify each deferred family by name in evidence/vuln-research/untested-routes.md."
+                    "or justify each deferred family by name in evidence/vuln-research/untested-routes.md "
+                    "(note: low-privilege probes against admin PUT/DELETE routes test authorization safely "
+                    "without mutating state when enforced — test those rather than deferring as destructive)."
                 )
             untested_disposals: list[str] = []
             for item in board:

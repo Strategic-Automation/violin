@@ -164,3 +164,30 @@ def test_vuln_research_close_flags_untested_openapi_families(tmp_path: Path) -> 
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("admin and uploads deferred out-of-scope for this test.\n", encoding="utf-8")
     _validate_phase_exit(eng, "PT-102", "[x]")
+
+
+def test_submit_finding_rejects_redaction_marker_and_ptt_attaches_lanes(tmp_path: Path) -> None:
+    from plugins.violin_guard.handlers import finding_handlers, ptt_handlers
+
+    res = json.loads(
+        finding_handlers.handle_submit_finding(
+            {
+                "eng_dir": str(tmp_path),
+                "title": "Broken authorization: POST *** allows any user",
+                "severity": "Medium",
+                "summary": "test",
+                "receipt_paths": [],
+            }
+        )
+    )
+    assert res["status"] == "error" and "***" in res["error"]
+
+    recon = tmp_path / "evidence" / "recon"
+    recon.mkdir(parents=True, exist_ok=True)
+    (recon / "openapi.json").write_text(
+        json.dumps({"paths": {"/api/v1/admin/users": {"get": {}}}}), encoding="utf-8"
+    )
+    payload: dict = {}
+    ptt_handlers._attach_recommended_lanes(payload, str(tmp_path), "VULN_RESEARCH")
+    assert payload["recommended_lanes"][0]["lane_id"] == "api-admin"
+    assert "delegate_task" in payload["parallel_hint"]

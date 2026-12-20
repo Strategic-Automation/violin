@@ -8,6 +8,12 @@ from .base import _json, _serialize_errors
 
 @_serialize_errors
 def handle_submit_finding(args: dict, **kwargs) -> str:
+    title = str(args["title"])
+    if "***" in title:
+        raise ValueError(
+            "finding title contains '***' redaction marker — resubmit with the literal "
+            "endpoint/title without display-redaction artifacts"
+        )
     result = findings.submit_finding(
         args["eng_dir"],
         title=args["title"],

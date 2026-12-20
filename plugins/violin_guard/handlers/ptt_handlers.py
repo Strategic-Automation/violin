@@ -276,6 +276,33 @@ def _extract_handoff_evidence_paths(eng_dir: str | Path, handoff_evidence: str) 
     return []
 
 
+def _attach_recommended_lanes(payload: dict[str, Any], eng_dir: str, phase_value: str) -> None:
+    """Attach discovered untested API family lanes right when VULN_RESEARCH activates."""
+    if phase_value != "VULN_RESEARCH":
+        return
+    try:
+        from ..orchestrator import discover_schema_families
+
+        lanes = [
+            {
+                "lane_id": f"api-{fam['family']}",
+                "skill": fam["skill"],
+                "op_count": len(fam["untested_ops"]),
+            }
+            for fam in discover_schema_families(Path(eng_dir))
+            if fam["untested_ops"]
+        ]
+    except Exception:
+        return
+    if lanes:
+        payload["recommended_lanes"] = lanes
+        payload["parallel_hint"] = (
+            "Dispatch independent families above in parallel batches of up to 4 via native "
+            "delegate_task under violin_guard (already supported — no canary test needed; "
+            "each child gets an isolated lane automatically)."
+        )
+
+
 def _attach_deferred_surfacing(
     payload: dict[str, Any],
     eng_dir: str | Path,
@@ -464,6 +491,8 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
                 "handoff": handoff_result,
             }
             _attach_deferred_surfacing(resp_payload, eng_dir, deferred_eval)
+            if resp_payload["task_status"] == "[~]":
+                _attach_recommended_lanes(resp_payload, eng_dir, phase.value)
             return _json("ok", **resp_payload)
 
         payload = _apply_ptt_task_transition(
@@ -489,6 +518,8 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             if completion is not None:
                 payload["handoff"] = completion
             _attach_deferred_surfacing(payload, eng_dir)
+        elif status == "[~]":
+            _attach_recommended_lanes(payload, eng_dir, phase.value)
         return _json("ok", **payload)
 
 
