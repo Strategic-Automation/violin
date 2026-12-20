@@ -2,6 +2,7 @@
 """Run Hermes non-interactively against the benchmark target and score its output."""
 
 import argparse
+import contextlib
 import json
 import os
 import platform
@@ -442,6 +443,54 @@ def _profile_usage(
     return usage
 
 
+def _profile_dir(env: dict[str, str]) -> Path:
+    root = Path(env.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    return root / "profiles" / "violin"
+
+
+@contextlib.contextmanager
+def _profile_provider_context(args: argparse.Namespace, env: dict[str, str]):
+    """Provision per-profile provider/model config and transient key for Hermes v1.0.7+.
+
+    Restores or removes the profile ``.env`` on exit so no API key persists on disk.
+    """
+    provider = str(args.provider or "").strip()
+    model = str(args.model or "").strip()
+    if provider:
+        subprocess.run(
+            ["hermes", "-p", "violin", "config", "set", "model.provider", provider],
+            env=env,
+            check=False,
+            capture_output=True,
+        )
+    if model:
+        subprocess.run(
+            ["hermes", "-p", "violin", "config", "set", "model.default", model],
+            env=env,
+            check=False,
+            capture_output=True,
+        )
+    key_name = _PROVIDER_KEY_ENV.get(provider.casefold())
+    key_value = env.get(key_name, "") if key_name else ""
+    env_path = _profile_dir(env) / ".env"
+    existed = env_path.exists()
+    prior_bytes = env_path.read_bytes() if existed else None
+    wrote_key = False
+    if key_name and key_value and env_path.parent.is_dir():
+        env_path.write_text(f"{key_name}={key_value}\n", encoding="utf-8", newline="\n")
+        with contextlib.suppress(OSError):
+            os.chmod(env_path, 0o600)
+        wrote_key = True
+    try:
+        yield
+    finally:
+        if wrote_key:
+            if existed and prior_bytes is not None:
+                env_path.write_bytes(prior_bytes)
+            else:
+                env_path.unlink(missing_ok=True)
+
+
 def main() -> int:
     args = parse_args()
 
@@ -528,7 +577,8 @@ def main() -> int:
             print("[ERROR] 'hermes' binary not found on PATH.")
         else:
             try:
-                completed = subprocess.run(cmd, env=env, cwd=eng_dir, check=False)
+                with _profile_provider_context(args, env):
+                    completed = subprocess.run(cmd, env=env, cwd=eng_dir, check=False)
                 runner["exit_code"] = completed.returncode
                 runner["valid"] = completed.returncode == 0
                 runner["status"] = "completed" if completed.returncode == 0 else "failed"
