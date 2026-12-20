@@ -31,6 +31,10 @@ _PARAM_RE = re.compile(
     r"[\"'`]?([a-zA-Z_][a-zA-Z0-9_.-]{0,63})[\"'`]?",
     re.IGNORECASE,
 )
+_PARAM_BEFORE_RE = re.compile(
+    r"[\"'`]([a-zA-Z_][a-zA-Z0-9_.-]{0,63})[\"'`]\s+(?:query\s+)?(?:param(?:eter)?|field)\b",
+    re.IGNORECASE,
+)
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _TRAILING_PUNCT = ".,;:!?)"
 
@@ -178,7 +182,7 @@ def _canonical_endpoint_key(corpus: str, endpoint: str = "", parameter: str = ""
 
     if parameter.strip():
         params.append(parameter.strip().lower())
-    for match in _PARAM_RE.findall(corpus):
+    for match in (*_PARAM_RE.findall(corpus), *_PARAM_BEFORE_RE.findall(corpus)):
         name = match.strip().lower()
         if name:
             params.append(name)
