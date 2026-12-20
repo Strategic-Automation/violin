@@ -21,6 +21,14 @@ from .ptt_handlers import (
 )
 from .record_handlers import handle_record_dispositions
 from .target_handlers import handle_status, handle_target
+from .worker_handlers import (
+    handle_worker_cancel,
+    handle_worker_collect,
+    handle_worker_spawn,
+    handle_worker_status,
+    handle_worker_steer,
+    set_subagent_lifecycle_resolver,
+)
 
 __all__ = [
     "handle_exec",
@@ -39,4 +47,10 @@ __all__ = [
     "handle_review_batch",
     "handle_status",
     "handle_target",
+    "handle_worker_cancel",
+    "handle_worker_collect",
+    "handle_worker_spawn",
+    "handle_worker_status",
+    "handle_worker_steer",
+    "set_subagent_lifecycle_resolver",
 ]
