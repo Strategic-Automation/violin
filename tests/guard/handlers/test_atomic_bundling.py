@@ -55,7 +55,12 @@ def test_recon_exit_requires_exhaustive_web_artifacts(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="RECON cannot close yet"):
         _validate_phase_exit(tmp_path, "PT-101", "[x]")
 
-    (tmp_path / "evidence" / "recon" / "plan.md").write_text("# Plan", encoding="utf-8")
+    (tmp_path / "state" / "ptt.md").write_text(
+        "## Phase: RECON\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-101 | [~] | Recon | pentest | x |\n"
+        "| PT-102 | [ ] | Port and TLS scan | pentest | x |\n",
+        encoding="utf-8",
+    )
     (tmp_path / "evidence" / "recon" / "dns-enum.txt").write_text("A 1.2.3.4", encoding="utf-8")
     (tmp_path / "evidence" / "recon" / "app.bundle.js").write_text("// js", encoding="utf-8")
     (tmp_path / "evidence" / "recon" / "options-methods.txt").write_text("ALLOW:", encoding="utf-8")
@@ -86,6 +91,11 @@ def test_recon_exit_network_scope_skips_web_only_checks(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="RECON cannot close yet"):
         _validate_phase_exit(tmp_path, "PT-101", "[x]")
 
-    (tmp_path / "evidence" / "recon" / "plan.md").write_text("# Plan", encoding="utf-8")
+    (tmp_path / "state" / "ptt.md").write_text(
+        "## Phase: RECON\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-101 | [~] | Recon | pentest | x |\n"
+        "| PT-102 | [ ] | Port scan | pentest | x |\n",
+        encoding="utf-8",
+    )
     (tmp_path / "evidence" / "recon" / "nmap-ports.txt").write_text("22/tcp", encoding="utf-8")
     _validate_phase_exit(tmp_path, "PT-101", "[x]")

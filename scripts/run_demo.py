@@ -684,10 +684,6 @@ def _run_engagement_demo(
                     raise RuntimeError(f"recon probe failed: {recon_exec}")
                 recon_dir = eng_dir / "evidence" / "recon"
                 recon_dir.mkdir(parents=True, exist_ok=True)
-                (recon_dir / "plan.md").write_text(
-                    "# Demo Recon Plan\n\nTarget: http://127.0.0.1 (local fixture).\n",
-                    encoding="utf-8",
-                )
                 (recon_dir / "dns-notes.txt").write_text(
                     "Loopback fixture (127.0.0.1); no external DNS enumeration.\n",
                     encoding="utf-8",

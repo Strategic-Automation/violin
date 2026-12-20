@@ -101,10 +101,7 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
         if ptt.normalize_phase(t.phase).value == "RECON"
     ]
     missing: list[str] = []
-    # Prefer planned sweeps tracked directly in state/ptt.md; keep plan file accepted for compat.
-    if len(recon_ptt_tasks) < 2 and not any(
-        re.search(r"plan|strategy|recon-plan", n) for n in names_lower
-    ):
+    if len(recon_ptt_tasks) < 2:
         missing.append(
             "recon plan in PTT (add planned RECON sweep tasks in state/ptt.md via violin_record_ptt before scanning)"
         )

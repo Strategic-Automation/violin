@@ -87,7 +87,6 @@ def _prepare_review_engagement(tmp_path: Path) -> Path:
     record_started_command(eng, command)
     recon_dir = eng / "evidence" / "recon"
     recon_dir.mkdir(parents=True, exist_ok=True)
-    (recon_dir / "plan.md").write_text("# Recon plan\n", encoding="utf-8")
     (recon_dir / "nmap-ports.txt").write_text("80/tcp open http\n", encoding="utf-8")
     return eng
 
