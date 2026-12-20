@@ -185,7 +185,8 @@ def _pre_tool_call_hook(
     eng_dir = str(args.get("eng_dir") or "")
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
-        state.record_session_id(eng_dir, hook_session_id)
+        if not sessions.is_child_session(eng_dir, hook_session_id):
+            state.record_session_id(eng_dir, hook_session_id)
     if tool_name == "write_file":
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
         if write_block:
@@ -449,7 +450,8 @@ def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: An
     if eng_dir:
         with contextlib.suppress(Exception):
             state.tick_message(str(eng_dir))
-            state.record_session_id(str(eng_dir), session_id)
+            if not (session_id and sessions.is_child_session(str(eng_dir), str(session_id))):
+                state.record_session_id(str(eng_dir), session_id)
             if session_id:
                 _record_session_engagement(session_id, eng_dir, kwargs.get("conversation_id"))
 
