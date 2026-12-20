@@ -57,3 +57,4 @@ class FindingRecordModel(FindingClaimModel):
     evidence_paths: list[str] = Field(default_factory=list, max_length=16)
     created_at: str = ""
     engagement_id: str = ""
+    fingerprint: str = ""
