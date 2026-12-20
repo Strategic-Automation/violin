@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "report": {
+    "title": "Security Assessment Report \u2014 http://127.0.0.1:18080",
+    "engagement": "demo-engagement",
+    "target": "http://127.0.0.1:18080",
+    "assessment_depth": "standard",
+    "generated_at": "2026-12-19T14:26:13.499292+00:00",
+    "summary": "This supervised assessment evaluated the pinned local loopback fixture violin-demo-fixture/1.0.0 (revision 2026-12-08-r1) at http://127.0.0.1:18080 under standard assessment depth. One confirmed Medium-severity security misconfiguration (FIND-001) was validated with an HMAC-SHA256 signed execution receipt and sealed HTTP response bytes, while unauthenticated private-note access on GET /api/v1/notes?id=2 was tested and confirmed enforced (HTTP 403 Forbidden).",
+    "limitations": "Isolated single-host loopback HTTP fixture (no external network); this deterministic demonstration exercises the Violin Guard evidence and closeout pipeline and is not a statistical benchmark score (see docs/BENCHMARKS.md).",
+    "methodology": [
+      {"gate": "information-gathering", "status": "tested", "note": "evidence/vuln-research/debug-config-probe.txt (H-001 validated)"},
+      {"gate": "configuration-deployment", "status": "tested", "note": "evidence/vuln-research/debug-config-probe.txt (H-001 validated)"},
+      {"gate": "authentication-session", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "authorization", "status": "tested", "note": "evidence/recon/notes-authz-probe.txt (HTTP 403 enforced)"},
+      {"gate": "input-validation", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "error-handling", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "cryptography", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "business-logic", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "client-side", "status": "not_applicable", "note": "surface outside fixture scope"},
+      {"gate": "api-testing", "status": "tested", "note": "evidence/vuln-research/debug-config-probe.txt (H-001 validated)"}
+    ],
+    "coverage": [
+      {"obligation": "get /api/v1/debug/config", "status": "tested", "disposition": "positive", "note": "evidence/vuln-research/debug-config-probe.txt (H-001: HTTP 200 unauthenticated debug config)"},
+      {"obligation": "get /api/v1/notes", "status": "tested", "disposition": "negative", "note": "evidence/recon/notes-authz-probe.txt (HTTP 403 Forbidden enforced)"}
+    ]
+  },
+  "human_review_status": "unknown",
+  "receipt_authenticity": "verified",
+  "evidence_completeness": "partial",
+  "findings": [
+    {
+      "id": "FIND-001",
+      "title": "Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)",
+      "severity": "Medium",
+      "human_review_status": "unknown",
+      "receipt_authenticity": "verified",
+      "evidence_completeness": "partial",
+      "remediation_state": "open",
+      "summary": "An unauthenticated GET request to /api/v1/debug/config on the pinned fixture (violin-demo-fixture/1.0.0) returned HTTP 200 OK exposing runtime debug configuration (debug_mode: true, strict_auth: false, allowed_origins: [\"*\"], synthetic_marker: \"DEMO_DEBUG_CONFIG_EXPOSED\"). Remediation: remove or restrict /api/v1/debug/config behind administrative authentication and disable debug diagnostics in runtime builds.",
+      "evidence_notes": [
+        "Authenticating receipt: evidence/executions/2026-12-19T142611-d721b7cb-debug-config-probe.json (receipt_validation=verified)",
+        "Declared evidence: evidence/vuln-research/debug-config-probe.txt (decisive HTTP 200 response bytes)",
+        "The declared evidence and the authenticating receipts are distinct sets: the receipts prove the command executed, while the declared evidence holds the decisive response bytes."
+      ]
+    }
+  ]
+}

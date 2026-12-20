@@ -59,6 +59,29 @@ rules. Security vulnerabilities in Violin itself must be reported through
      Maintainers can add area labels manually to fork and Dependabot PRs.
    - Feature branches are squash-merged; release PRs merge with a merge commit.
 
+### Maintainer Review for Substantial Changes
+
+Substantial changes must be reviewed and approved by a maintainer who did not
+author them before they merge. Treat a change as substantial when it:
+
+- touches multiple modules or skills;
+- changes the guard, security policy, scope handling, or the execute-and-record
+  boundary;
+- ships a release (the `dev` → `master` pull request); or
+- is large enough that a reviewer cannot hold the whole diff in one pass.
+
+The reviewer records, in the pull request:
+
+- **who** reviewed — the approving maintainer's handle;
+- **what** was checked — the guard paths, schemas, or surfaces exercised, and the
+  commands run; and
+- any **exception** — when a change merges without an independent reviewer (for
+  example an urgent security fix or a solo-maintainer window), the pull request
+  states why and which follow-up review is owed.
+
+Automated checks (CI, `check-release`, lint, and the test suite) support this
+review; they do not replace it. A green pipeline is necessary, not sufficient.
+
 ### Issue Closure
 
 GitHub closes an issue from `Fixes`/`Closes`/`Resolves` only when those keywords

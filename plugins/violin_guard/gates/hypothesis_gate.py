@@ -401,7 +401,8 @@ def check_hypothesis_freshness(
 
     _add_staleness_and_recency_hints(eng_dir, hyps, relevant, is_burst=is_burst, result=result)
 
-    result.add_info("relevant active hypothesis found")
+    if relevant:
+        result.add_info("relevant active hypothesis found")
     return result
 
 

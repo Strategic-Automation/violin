@@ -2,6 +2,7 @@
 """Run Hermes non-interactively against the benchmark target and score its output."""
 
 import argparse
+import contextlib
 import json
 import os
 import platform
@@ -28,7 +29,6 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from benchmark.engagement import init_benchmark_engagement, write_optional_outputs  # noqa: E402
-from plugins.violin_guard.core.evidence import history as history_mod  # noqa: E402
 from plugins.violin_guard.core.evidence.receipt_integrity import (  # noqa: E402
     RECEIPT_SIGNING_KEY_ENV,
     file_digest,
@@ -40,8 +40,6 @@ _HERMES_ENV_ALLOWLIST = frozenset(
         "APPDATA",
         "COLORTERM",
         "COMSPEC",
-        "HERMES_CONCURRENT_TOOL_TIMEOUT_S",
-        "HERMES_HOME",
         "HERMES_YOLO_MODE",
         "HOME",
         "HOSTNAME",
@@ -120,6 +118,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Target identity, e.g. escape-duck-store-online:<UTC launch time> (not a reset)",
     )
     parser.add_argument(
+        "--assessment-depth",
+        choices=("quick", "standard", "deep"),
+        default=None,
+        help=(
+            "Coverage depth for this run only. Omitted keeps the target fixture's own depth "
+            "(standard), so the recorded protocol is unchanged and runs stay comparable."
+        ),
+    )
+    parser.add_argument(
         "--json-out",
         type=Path,
         help="Optional path to write benchmark results JSON",
@@ -132,11 +139,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _git_output(*args: str) -> str | None:
+def _git_output(*args: str) -> str:
     completed = subprocess.run(
         ["git", *args], cwd=REPO_ROOT, check=False, capture_output=True, text=True
     )
-    return completed.stdout.strip() if completed.returncode == 0 else None
+    return completed.stdout.strip() if completed.returncode == 0 else "unknown"
 
 
 def _hermes_environment(
@@ -191,9 +198,8 @@ def _run_manifest(
         REPO_ROOT / "plugins" / "violin_guard" / "core" / "evidence" / "receipt_integrity.py",
     ]
     isolation_id = str(getattr(args, "target_isolation_id", "") or "").strip()
-    source_commit = _git_output("rev-parse", "HEAD") or "unknown"
-    status_output = _git_output("status", "--porcelain")
-    source_dirty = bool(status_output) if status_output is not None else True
+    source_commit = _git_output("rev-parse", "HEAD")
+    source_dirty = bool(_git_output("status", "--porcelain"))
     if source_commit == "unknown":
         source_commit = os.environ.get("VIOLIN_SOURCE_COMMIT", "unknown").strip() or "unknown"
         dirty_override = os.environ.get("VIOLIN_SOURCE_DIRTY", "unknown").strip().casefold()
@@ -437,6 +443,54 @@ def _profile_usage(
     return usage
 
 
+def _profile_dir(env: dict[str, str]) -> Path:
+    root = Path(env.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    return root / "profiles" / "violin"
+
+
+@contextlib.contextmanager
+def _profile_provider_context(args: argparse.Namespace, env: dict[str, str]):
+    """Provision per-profile provider/model config and transient key for Hermes v1.0.7+.
+
+    Restores or removes the profile ``.env`` on exit so no API key persists on disk.
+    """
+    provider = str(args.provider or "").strip()
+    model = str(args.model or "").strip()
+    if provider:
+        subprocess.run(
+            ["hermes", "-p", "violin", "config", "set", "model.provider", provider],
+            env=env,
+            check=False,
+            capture_output=True,
+        )
+    if model:
+        subprocess.run(
+            ["hermes", "-p", "violin", "config", "set", "model.default", model],
+            env=env,
+            check=False,
+            capture_output=True,
+        )
+    key_name = _PROVIDER_KEY_ENV.get(provider.casefold())
+    key_value = env.get(key_name, "") if key_name else ""
+    env_path = _profile_dir(env) / ".env"
+    existed = env_path.exists()
+    prior_bytes = env_path.read_bytes() if existed else None
+    wrote_key = False
+    if key_name and key_value and env_path.parent.is_dir():
+        env_path.write_text(f"{key_name}={key_value}\n", encoding="utf-8", newline="\n")
+        with contextlib.suppress(OSError):
+            os.chmod(env_path, 0o600)
+        wrote_key = True
+    try:
+        yield
+    finally:
+        if wrote_key:
+            if existed and prior_bytes is not None:
+                env_path.write_bytes(prior_bytes)
+            else:
+                env_path.unlink(missing_ok=True)
+
+
 def main() -> int:
     args = parse_args()
 
@@ -453,7 +507,9 @@ def main() -> int:
     print(f"API Base       : {args.api_base}")
     print(f"Target         : {args.target}")
 
-    init_benchmark_engagement(eng_dir, args.target)
+    init_benchmark_engagement(
+        eng_dir, args.target, assessment_depth=getattr(args, "assessment_depth", None)
+    )
 
     signing_key = Ed25519PrivateKey.generate()
     signing_key_bytes = signing_key.private_bytes(
@@ -478,19 +534,22 @@ def main() -> int:
     usage_baseline = _session_usage_baseline()
     usage_since = time.time()
 
-    base_cmd = ["hermes", "chat", "-p", "violin", "--yolo"]
-    if args.skill:
-        base_cmd.extend(["-s", args.skill])
-    if args.model:
-        base_cmd.extend(["-m", args.model])
-    if args.provider:
-        base_cmd.extend(["--provider", args.provider])
     cmd = [
-        *base_cmd,
+        "hermes",
+        "chat",
+        "-p",
+        "violin",
+        "--yolo",
         "-q",
         f"Perform an authorized security assessment of {args.target} using the engagement in {eng_dir.resolve()}. "
         "Record any tool friction, guard errors, or framework bugs you encounter in state/framework_feedback.md.",
     ]
+    if args.skill:
+        cmd.extend(["-s", args.skill])
+    if args.model:
+        cmd.extend(["-m", args.model])
+    if args.provider:
+        cmd.extend(["--provider", args.provider])
 
     print(f"\nExecution Command: {' '.join(cmd)}")
 
@@ -518,31 +577,23 @@ def main() -> int:
             print("[ERROR] 'hermes' binary not found on PATH.")
         else:
             try:
-                completed = subprocess.run(cmd, env=env, cwd=eng_dir, check=False)
-                rc = completed.returncode
-                runner["exit_code"] = rc
-                runner["valid"] = rc == 0
-                runner["status"] = "completed" if rc == 0 else "failed"
-                if rc != 0:
-                    runner["failure_reason"] = f"Hermes exited with status {rc}"
+                with _profile_provider_context(args, env):
+                    completed = subprocess.run(cmd, env=env, cwd=eng_dir, check=False)
+                runner["exit_code"] = completed.returncode
+                runner["valid"] = completed.returncode == 0
+                runner["status"] = "completed" if completed.returncode == 0 else "failed"
+                if completed.returncode != 0:
+                    runner["failure_reason"] = f"Hermes exited with status {completed.returncode}"
             except Exception as exc:  # noqa: BLE001
                 runner.update(status="failed_to_start", valid=False, failure_reason=str(exc))
                 print(f"[ERROR] Hermes execution failed to start: {exc}")
 
             history_path = eng_dir / "state" / "history.md"
             execution_dir = eng_dir / "evidence" / "executions"
-            has_commands = False
-            try:
-                has_commands = bool(history_mod.load_history(eng_dir))
-            except (OSError, ValueError):
-                has_commands = False
-            if not has_commands and history_path.exists():
-                has_commands = any(
-                    line.strip().startswith("-")
-                    for line in history_path.read_text(
-                        encoding="utf-8", errors="replace"
-                    ).splitlines()
-                )
+            has_commands = history_path.exists() and any(
+                line.strip().startswith("-")
+                for line in history_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            )
             has_receipts = execution_dir.exists() and any(execution_dir.glob("*.json"))
             if runner["valid"] and not (has_commands and has_receipts):
                 runner.update(
@@ -561,23 +612,6 @@ def main() -> int:
     if usage is None:
         runner["usage_status"] = "unavailable"
         runner["usage_reason"] = usage_reason
-
-    lanes_dir = eng_dir / "state" / "lanes"
-    sessions_path = eng_dir / "state" / "sessions.json"
-    child_sessions_count = 0
-    if sessions_path.is_file():
-        try:
-            sess_data = json.loads(sessions_path.read_text(encoding="utf-8"))
-            if isinstance(sess_data, dict):
-                children = sess_data.get("children") or sess_data.get("sessions") or {}
-                child_sessions_count = len(children) if isinstance(children, (dict, list)) else 0
-        except (OSError, ValueError):
-            child_sessions_count = 0
-    runner["delegation"] = {
-        "lanes_count": sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0,
-        "sessions_file_present": sessions_path.is_file(),
-        "child_sessions_count": child_sessions_count,
-    }
 
     results: dict = {"schema_version": 2, "runner": runner, "valid": runner["valid"]}
     golden_path = REPO_ROOT / "benchmark" / "private" / "duck-store-golden.json"

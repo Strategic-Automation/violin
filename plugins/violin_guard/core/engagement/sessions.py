@@ -62,11 +62,11 @@ def _valid_entry(session_id: str, entry: Any) -> bool:
     return parent is None or isinstance(parent, str)
 
 
-def _load(path: Path) -> tuple[dict[str, Any], bool]:
+def _load(path: Path) -> dict[str, Any]:
     """Load valid lineage state; fail closed on malformed or incompatible documents."""
 
     if not path.exists():
-        return _empty(), False
+        return _empty()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -78,16 +78,14 @@ def _load(path: Path) -> tuple[dict[str, Any], bool]:
         raise ValueError(f"session lineage store is missing sessions mapping: {path}")
     if not all(_valid_entry(session_id, entry) for session_id, entry in sessions.items()):
         raise ValueError(f"session lineage store contains malformed session entries: {path}")
-    return raw, False
+    return raw
 
 
 def _mutate(eng_dir: str | Path, mutation: Callable[[dict[str, Any]], Any]) -> Any:
     path = _path(eng_dir)
     state.ensure_dir(path.parent)
     with state.lock_file(path):
-        data, recovered = _load(path)
-        if recovered:
-            data["recovered_at"] = _now()
+        data = _load(path)
         result = mutation(data)
         state.atomic_json(path, data)
         return result
@@ -169,13 +167,9 @@ def register_child_session(
 
 
 def load_sessions(eng_dir: str | Path) -> dict[str, dict[str, Any]]:
-    """Return the ``child_session_id -> entry`` map, recovering cleanly.
+    """Return the ``child_session_id -> entry`` map, failing closed on corruption."""
 
-    Malformed JSON recovers to an empty registry (never raises on the hook path),
-    mirroring the ``recovered_at`` discipline of ``skill_receipt_store``.
-    """
-
-    data, _ = _load(_path(eng_dir))
+    data = _load(_path(eng_dir))
     sessions = data.get("sessions")
     if not isinstance(sessions, dict):
         return {}
@@ -188,7 +182,7 @@ def get_session(eng_dir: str | Path, session_id: str) -> dict[str, Any] | None:
     sid = str(session_id or "").strip()
     if not sid:
         return None
-    data, _ = _load(_path(eng_dir))
+    data = _load(_path(eng_dir))
     entry = data["sessions"].get(sid)
     return dict(entry) if isinstance(entry, dict) else None
 
@@ -259,7 +253,7 @@ def list_active_children(
 ) -> list[dict[str, Any]]:
     """List active child sessions, optionally scoped to one parent."""
 
-    data, _ = _load(_path(eng_dir))
+    data = _load(_path(eng_dir))
     parent_filter = str(parent_session_id).strip() if parent_session_id is not None else None
     children: list[dict[str, Any]] = []
     for entry in data["sessions"].values():
