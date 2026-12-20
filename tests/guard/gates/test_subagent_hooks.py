@@ -11,8 +11,8 @@ from plugins.violin_guard.core.engagement import sessions, state
 def test_subagent_hooks_isolate_child_reset_and_finalize(tmp_path: Path) -> None:
     eng = tmp_path / "eng"
     (eng / "state").mkdir(parents=True)
-    parent = "parent-346"
-    child = "child-346"
+    parent = "parent-session"
+    child = "child-session"
 
     hooks._record_session_engagement(parent, eng)
     hooks._subagent_start_hook(

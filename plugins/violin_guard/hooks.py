@@ -185,8 +185,9 @@ def _pre_tool_call_hook(
     eng_dir = str(args.get("eng_dir") or "")
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
-        if not sessions.is_child_session(eng_dir, hook_session_id):
-            state.record_session_id(eng_dir, hook_session_id)
+        with contextlib.suppress(Exception):
+            if not sessions.is_child_session(eng_dir, hook_session_id):
+                state.record_session_id(eng_dir, hook_session_id)
     if tool_name == "write_file":
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
         if write_block:
