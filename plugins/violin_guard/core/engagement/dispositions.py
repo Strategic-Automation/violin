@@ -154,9 +154,7 @@ def _validate_batch(
                 require_corroboration=require_corroboration,
             )
             if entry_errors:
-                errors.append(
-                    f"entries[{index}] ({normalized_key!r}): {'; '.join(entry_errors)}"
-                )
+                errors.append(f"entries[{index}] ({normalized_key!r}): {'; '.join(entry_errors)}")
                 continue
 
         validated.append((index, normalized_key, entry_payload))
