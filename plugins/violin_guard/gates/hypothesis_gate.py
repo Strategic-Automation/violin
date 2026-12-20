@@ -155,7 +155,7 @@ def check_skill_binding(
             "skill in THIS session (skill_view) so the binding is re-issued here, "
             "or pass the original session_id."
         )
-    # Generation is tracked per session (#347): compare the binding against the
+    # Generation is tracked per session: compare the binding against the
     # named session's own context entry, never the legacy global pointer, and
     # fail closed when that entry is absent or malformed.
     skills_doc = state.read_json(eng_dir / "state" / "skills.json")
@@ -386,7 +386,8 @@ def check_hypothesis_freshness(
                 "Updated). This is a hint, not a block."
             )
 
-    result.add_info("relevant active hypothesis found")
+    if relevant:
+        result.add_info("relevant active hypothesis found")
     return result
 
 
