@@ -25,7 +25,15 @@ from .ptt_gates import (
     _validate_phase_exit,
     _with_skill_token,
 )
-from .ptt_pending import validate_pending_phases
+from .ptt_pending import (
+    owned_active_tasks as _owned_active_tasks,
+)
+from .ptt_pending import (
+    resolve_lane_id as _resolve_lane_id,
+)
+from .ptt_pending import (
+    validate_pending_phases,
+)
 
 
 def _task_row_contains(path: Path, task_id: str, marker: str) -> bool:
@@ -64,25 +72,33 @@ def _validate_review_ptt_state(
     status: str,
     batch_id: str,
     pending: dict[str, Any],
+    *,
+    lane_id: str = "default",
 ) -> tuple[Path, str, bool]:
     """Verify the PTT is in a valid state for batch review."""
     ptt_path = _eng_path(eng_dir) / "state" / "ptt.md"
     tasks = ptt.parse_ptt(ptt_path)
-    selected = next((item for item in tasks if item.id == task_id), None)
+    selected = ptt.find_task_by_id(tasks, task_id)
     if selected is None:
         raise ValueError(f"batch task {task_id!r} is missing from the PTT")
     marker = f"[reviewed-batch:{batch_id}]"
     already_recorded = selected.status == status and _task_row_contains(ptt_path, task_id, marker)
     if not already_recorded:
-        validation = ptt.validate_ptt(tasks)
+        owned = _owned_active_tasks(eng_dir, task_id)
+        validation = ptt.validate_ptt(tasks, owned_active_tasks=owned)
         if validation.errors:
             raise ValueError(
                 "PTT must have exactly one valid active task before batch review: "
                 + "; ".join(validation.errors)
             )
-        active = ptt.find_active_task(tasks)
-        if not active or active.id != task_id:
-            raise ValueError(f"batch task {task_id!r} must be the sole active [~] task")
+        if owned is None:
+            active = ptt.find_active_task(tasks)
+            if not active or active.id != task_id:
+                raise ValueError(f"batch task {task_id!r} must be the sole active [~] task")
+        else:
+            if selected.status != "[~]":
+                raise ValueError(f"batch task {task_id!r} must be an active [~] task")
+            active = selected
         validate_pending_phases(active, pending, task_label="batch task")
     return ptt_path, marker, already_recorded
 
@@ -100,11 +116,13 @@ def _validate_review_history(eng_dir: str, pending: dict[str, Any]) -> None:
             )
 
 
-def _validate_review_batch(args: dict[str, Any], pending: dict[str, Any]) -> dict[str, Any]:
+def _validate_review_batch(
+    args: dict[str, Any], pending: dict[str, Any], *, lane_id: str = "default"
+) -> dict[str, Any]:
     """Validate all preconditions for a batch review."""
     eng_dir, task_id, note, status, batch_id, _ = _validate_review_identity(args, pending)
     ptt_path, marker, already_recorded = _validate_review_ptt_state(
-        eng_dir, task_id, status, batch_id, pending
+        eng_dir, task_id, status, batch_id, pending, lane_id=lane_id
     )
     _validate_review_history(eng_dir, pending)
     return {
@@ -154,9 +172,11 @@ def _execute_batch_review(
     pending: dict[str, Any],
     args: dict[str, Any],
     skill: str,
+    *,
+    lane_id: str = "default",
 ) -> str:
     """Validate and execute the core batch review transition."""
-    context = _validate_review_batch(args, pending)
+    context = _validate_review_batch(args, pending, lane_id=lane_id)
     result_disposition = args.get("result_disposition")
     negative_confidence = args.get("negative_confidence")
     conf_errors: tuple[str, ...] = ()
@@ -242,7 +262,10 @@ def _execute_batch_review(
             str(result_disposition).strip().lower() if result_disposition is not None else None
         ),
     )
-    state.clear_pending_sync(engagement)
+    if lane_id == state.DEFAULT_LANE:
+        state.clear_pending_sync(engagement)
+    else:
+        state.clear_pending_sync(engagement, lane_id=lane_id)
     payload: dict[str, Any] = {
         "batch_id": context["batch_id"],
         "task_id": context["task_id"],
@@ -303,15 +326,17 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
     eng_dir = str(args.get("eng_dir") or "").strip()
     if not eng_dir:
         raise ValueError("eng_dir is required")
+    lane_id = _resolve_lane_id(args, kwargs)
     engagement = _eng_path(eng_dir)
     review_lock = engagement / "state" / "review-batch.json"
     try:
         with state.workflow_lock(engagement), state.lock_file(review_lock):
-            if state.has_reserved_sync_credit(engagement):
+            lane_kw = {} if lane_id == state.DEFAULT_LANE else {"lane_id": lane_id}
+            if state.has_reserved_sync_credit(engagement, **lane_kw):
                 raise ValueError(
                     "sync reservation still awaiting execution accounting; recover it with violin_exec_status before review"
                 )
-            pending = state.get_pending_sync(engagement)
+            pending = state.get_pending_sync(engagement, **lane_kw)
             if not pending:
                 return _json(
                     "ok",
@@ -352,7 +377,7 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
                 )
                 if early_response is not None:
                     return early_response
-            return _execute_batch_review(engagement, pending, args, review_skill)
+            return _execute_batch_review(engagement, pending, args, review_skill, lane_id=lane_id)
     except (OSError, ValueError) as exc:
         return _json(
             "blocked",

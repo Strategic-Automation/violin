@@ -45,7 +45,7 @@ def test_fresh_engagement_gets_combined_defaults_on_first_write(tmp_path: Path) 
     state.tick_message(engagement)
     persisted = json.loads((engagement / "state" / "runtime.json").read_text(encoding="utf-8"))
     assert persisted == {
-        "schema_version": 1,
+        "schema_version": 2,
         "sync": {
             "credit": None,
             "reservations": {},
@@ -55,6 +55,7 @@ def test_fresh_engagement_gets_combined_defaults_on_first_write(tmp_path: Path) 
         },
         "counts": {"commands": 0, "messages": 1, "last_check": None, "execution_ids": []},
         "heartbeat": {"pending": False, "reason": None, "created_at": None},
+        "lanes": {},
     }
 
 
@@ -62,7 +63,7 @@ def test_unknown_runtime_schema_fails_closed(tmp_path: Path) -> None:
     engagement_state = tmp_path / "engagement" / "state"
     engagement_state.mkdir(parents=True)
     (engagement_state / "runtime.json").write_text(
-        json.dumps({"schema_version": 2, "sync": {"credit": 10}}), encoding="utf-8"
+        json.dumps({"schema_version": 3, "sync": {"credit": 10}}), encoding="utf-8"
     )
 
     with pytest.raises(RuntimeStateError, match="malformed or unsupported"):
