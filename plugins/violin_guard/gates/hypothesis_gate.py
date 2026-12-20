@@ -324,7 +324,7 @@ def check_hypothesis_freshness(
             hypothesis.cve_research.strip() and hypothesis.exploit_research.strip()
             for hypothesis in relevant
         )
-        if not any_research:
+        if not any_research and relevant:
             example = relevant[0]
             result.add_hint(
                 "hint: no CVE/Exploit research recorded yet — before writing a "
