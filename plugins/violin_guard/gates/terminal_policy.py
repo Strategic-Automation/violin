@@ -268,12 +268,16 @@ def _violin_admin_subcommand(seg: CommandSegment) -> str:
     # `uv run [--project ...] python scripts/violin_guard.py ...` is the
     # installed runtime's interpreter form; anything else between the
     # launcher and the script is not an administration call.
-    launcher_is_python = seg.executable in {"python", "python3"}
+    launcher_is_python = seg.executable in {"python", "python3"} or (
+        seg.executable.startswith("python3.")
+    )
+    prev_leaf = (
+        words[script_index - 1].replace("\\", "/").rsplit("/", 1)[-1] if script_index > 0 else ""
+    )
     launcher_is_uv_run = (
         seg.executable == "uv"
         and "run" in words[:script_index]
-        and script_index > 0
-        and words[script_index - 1] in {"python", "python3"}
+        and (prev_leaf in {"python", "python3"} or prev_leaf.startswith("python3."))
     )
     if not (launcher_is_python or launcher_is_uv_run):
         return ""
