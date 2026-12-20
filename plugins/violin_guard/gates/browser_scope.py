@@ -554,6 +554,62 @@ def _validate_host_or_url_candidate(
     return validate_browser_url(eng_dir, f"https://{raw_value}", context=context)
 
 
+_ENUM_ACTION_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_dialog",
+        "browser_tab",
+        "browser_click",
+        "desktop_preview",
+        "drive_preview",
+        "computer_use",
+    }
+)
+
+_XML_NAMESPACE_URLS: frozenset[str] = frozenset(
+    {
+        "http://www.w3.org/2000/svg",
+        "http://www.w3.org/1999/xhtml",
+        "http://www.w3.org/1999/xlink",
+        "http://www.w3.org/xml/1998/namespace",
+        "http://www.w3.org/2000/xmlns/",
+    }
+)
+
+
+def _extract_result_text_urls(text: str) -> list[str]:
+    """Return scheme-qualified or protocol-relative URLs from execution/status text."""
+    found: list[str] = []
+
+    def _add(candidate: str) -> None:
+        token = _strip_quotes(candidate)
+        if not token or token.lower() in _XML_NAMESPACE_URLS:
+            return
+        if token not in found:
+            found.append(token)
+
+    for match in _URL_RE.finditer(text):
+        _add(match.group(0))
+    for pattern in _JS_TARGET_PATTERNS:
+        for match in pattern.finditer(text):
+            token = _strip_quotes(match.group("url"))
+            if token and (_scheme_of(token) or token.startswith("//")):
+                _add(token)
+    return found
+
+
+def _result_origin_url(mapping: Any) -> str | None:
+    """Return the first HTTP(S) page URL from a top-level result mapping."""
+    if not isinstance(mapping, dict):
+        return None
+    for key in ("final_url", "current_url", "url", "page_url"):
+        value = mapping.get(key)
+        if isinstance(value, str) and value.strip():
+            candidate = value.strip()
+            if _scheme_of(candidate) in {"http", "https"}:
+                return candidate
+    return None
+
+
 def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str, str]]:
     """Return ``(kind, url)`` candidates from a tool call's arguments."""
     leaf = _normalize_browser_tool_name(tool_name)
@@ -598,7 +654,12 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
                         candidates.append((kind, target))
 
         for key in ("url", "href", "target", "destination", "action", "form_action"):
-            if leaf in {"browser_dialog", "desktop_preview", "drive_preview"} and key == "action":
+            if leaf in _ENUM_ACTION_TOOLS and key == "action":
+                value = args.get(key)
+                if isinstance(value, str) and value.strip():
+                    for target in _extract_result_text_urls(value):
+                        kind = "websocket" if _scheme_of(target) in {"ws", "wss"} else "form"
+                        candidates.append((kind, target))
                 continue
             value = args.get(key)
             if isinstance(value, str) and value.strip():
@@ -715,18 +776,12 @@ def _coerce_result_mapping(result: Any) -> dict[str, Any] | list[Any] | None:
 
 _RESULT_TEXT_KEYS: frozenset[str] = frozenset(
     {
-        "body",
-        "content",
-        "data",
-        "html",
         "message",
         "output",
         "result",
-        "snapshot",
         "stderr",
         "stdout",
         "text",
-        "value",
     }
 )
 
@@ -753,7 +808,7 @@ def _walk_result_mapping(
                     elif isinstance(item, list):
                         yield from _walk_result_mapping(item, depth=depth + 1, inherited_kind=kind)
             elif key in _RESULT_TEXT_KEYS and isinstance(value, str) and value.strip():
-                for target in _extract_js_targets(value):
+                for target in _extract_result_text_urls(value):
                     yield inherited_kind or "navigation", target
             elif isinstance(value, (dict, list)):
                 yield from _walk_result_mapping(
@@ -766,7 +821,7 @@ def _walk_result_mapping(
                     item, depth=depth + 1, inherited_kind=inherited_kind
                 )
             elif isinstance(item, str) and item.strip():
-                for target in _extract_js_targets(item):
+                for target in _extract_result_text_urls(item):
                     yield inherited_kind or "navigation", target
 
 
@@ -775,7 +830,7 @@ def _iter_result_urls(result: Any) -> Iterable[tuple[str, str]]:
     if mapping is None:
         # A bare string result may still be a URL (e.g. current_location).
         if isinstance(result, str):
-            for target in _extract_js_targets(result):
+            for target in _extract_result_text_urls(result):
                 yield "navigation", target
         return
     yield from _walk_result_mapping(mapping)
@@ -796,9 +851,15 @@ def check_browser_post_result(
     if scope_data is None:
         return reason
 
+    origin_url = _result_origin_url(_coerce_result_mapping(result))
     try:
         for kind, url in _iter_result_urls(result):
-            error = check_browser_transition(eng_dir or "", destination_url=url, kind=kind)
+            error = check_browser_transition(
+                eng_dir or "",
+                destination_url=url,
+                kind=kind,
+                origin_url=origin_url,
+            )
             if error:
                 return f"browser result quarantined: {error}"
     except ValueError as exc:

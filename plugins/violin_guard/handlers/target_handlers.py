@@ -519,4 +519,14 @@ def handle_status(args, **kwargs):
     if work_items:
         payload["business_logic_work_items"] = [item.to_dict() for item in work_items]
 
+    engagement_state = ""
+    with contextlib.suppress(OSError, ValueError, TypeError):
+        ckpt = state.read_json(Path(eng_dir) / "state" / "checkpoint.json")
+        if isinstance(ckpt, dict):
+            engagement_state = str(ckpt.get("engagement_state") or "").strip().lower()
+    if engagement_state == "completed" and not active and not pending:
+        payload["blockers"] = [b for b in blockers if b.get("code") != "ptt"]
+        payload["engagement_state"] = "completed"
+        return _json("completed", **payload)
+
     return _json("blocked" if blockers else "ok", **payload)

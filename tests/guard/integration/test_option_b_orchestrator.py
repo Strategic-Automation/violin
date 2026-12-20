@@ -59,6 +59,30 @@ def test_subagent_start_auto_registers_isolated_lane(tmp_path: Path) -> None:
     assert sessions.lane_for_session(eng, "child-1") == "sa-0-abc123"
     lane = runtime.get_lane(eng, "sa-0-abc123")
     assert lane is not None and lane["task_id"] == "PT-102" and lane["session_id"] == "child-1"
+    hooks._subagent_stop_hook(
+        parent_session_id="parent-1", child_session_id="child-1", child_status="completed"
+    )
+    stopped = runtime.get_lane(eng, "sa-0-abc123")
+    assert stopped is not None and stopped["status"] != "active"
+
+
+def test_status_returns_completed_without_ptt_blocker(tmp_path: Path) -> None:
+    from plugins.violin_guard.handlers import target_handlers
+
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    (eng / "state" / "ptt.md").write_text(
+        "## Phase: REPORTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-105 | [x] | Report | pentest | done |\n",
+        encoding="utf-8",
+    )
+    (eng / "state" / "checkpoint.json").write_text(
+        json.dumps({"engagement_state": "completed", "phase_current": "REPORTING"}),
+        encoding="utf-8",
+    )
+    res = json.loads(target_handlers.handle_status({"eng_dir": str(eng)}, session_id="s1"))
+    assert res["status"] == "completed"
+    assert not any(b.get("code") == "ptt" for b in res["blockers"])
 
 
 def test_reserve_sync_credit_auto_creates_named_lane_partition(tmp_path: Path) -> None:

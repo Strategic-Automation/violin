@@ -35,7 +35,7 @@ PRIVATE_KEY_RE = re.compile(
 )
 
 AUTHORIZATION_RE = re.compile(
-    r"(?i)([\"']?\bauthorization\b[\"']?[ \t]*[:=][ \t]*)(?![ \t]*(?:bearer|token)\b)"
+    r"(?i)([\"']?\bauthorization\b[\"']?[ \t]*[:=][ \t]*)(?![ \t]*[\"']?(?:bearer|token)\b)"
     r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,;}]+)"
 )
 
@@ -52,17 +52,24 @@ SECRET_ASSIGNMENT_RE = re.compile(
     r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)"
 )
 
+AUTH_BEARER_RE = re.compile(
+    r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*[\"']?bearer[ \t]+)"
+    r"(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]\"']+)"
+)
 BEARER_TOKEN_RE = re.compile(
     r"(?i)\b(bearer)[ \t]+(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|"
+    r"(?=[A-Za-z0-9._~+/:=-]*[^A-Za-z\s,;}\]\"'])[A-Za-z0-9._~+/:=-]{8,}|"
+    r"[A-Za-z0-9._~+/:=-]{20,})"
 )
 AUTH_TOKEN_RE = re.compile(
-    r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*token[ \t]+)"
+    r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*[\"']?token[ \t]+)"
     r"(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]\"']+)"
 )
 
-URL_CREDENTIALS_RE = re.compile(r"(\b[a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@")
+URL_CREDENTIALS_RE = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@")
 
 JWT_RE = re.compile(
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\."
@@ -79,6 +86,7 @@ PROVIDER_TOKEN_RE = re.compile(
 def _redact(value: str, provider_replacement: str) -> str:
     redacted = PRIVATE_KEY_RE.sub(REDACTED_PRIVATE_KEY, value)
     redacted = URL_CREDENTIALS_RE.sub(rf"\1{REDACTED}:{REDACTED}@", redacted)
+    redacted = AUTH_BEARER_RE.sub(lambda match: f"{match.group(1)}{REDACTED_TOKEN}", redacted)
     redacted = BEARER_TOKEN_RE.sub(lambda match: f"{match.group(1)} {REDACTED_TOKEN}", redacted)
     redacted = AUTH_TOKEN_RE.sub(lambda match: f"{match.group(1)}{REDACTED_TOKEN}", redacted)
     redacted = COOKIE_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", redacted)

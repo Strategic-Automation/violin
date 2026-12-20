@@ -560,9 +560,12 @@ def _subagent_stop_hook(
     if not eng_dir:
         return
     try:
+        child_lane = sessions.lane_for_session(eng_dir, child)
         sessions.mark_session_stopped(
             eng_dir, child, reason=str(kwargs.get("child_status") or "stopped")
         )
+        if child_lane and child_lane != state.DEFAULT_LANE:
+            state.stop_lane(eng_dir, child_lane)
     except Exception:
         _LOGGER.warning("subagent_stop lineage update failed", exc_info=True)
 

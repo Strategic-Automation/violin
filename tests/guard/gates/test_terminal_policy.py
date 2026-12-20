@@ -704,12 +704,18 @@ def test_inline_python_inspecting_recon_evidence_is_allowed() -> None:
         "curl 167772161/admin",
         "curl 0x0a000001/admin",
         "curl 10.1/admin",
+        "curl 10.65537/admin",
+        "curl 0177.0.0.1/admin",
+        "curl 0x7f.0.0.1/admin",
+        "curl -m 1.5 10.1/admin",
         'curl https://github.com/ "$TARGET"',
         "curl https://github.com/ 0x0a000001",
         "curl https://github.com/ target.internal",
         "python3 -c \"import os; os.system('env curl 10.0.0.1')\"",
         "python3.12 -c \"import subprocess; subprocess.run(['curl', '10.0.0.1'])\"",
         "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['curl', 'http://10.0.0.1'])\nEOF",
+        "uv run python - <<'EOF'\nimport subprocess\nsubprocess.run(['curl', '10.0.0.1'])\nEOF",
+        "uv run python -c \"import subprocess; subprocess.run(['curl', '10.0.0.1'])\"",
     ],
 )
 def test_terminal_blocks_obfuscated_ips_known_source_bypass_and_python_exec_wrappers(
@@ -717,3 +723,18 @@ def test_terminal_blocks_obfuscated_ips_known_source_bypass_and_python_exec_wrap
 ) -> None:
     result = _pre_tool_call_hook(tool_name="terminal", args={"command": raw_command})
     assert result and result["action"] == "block", raw_command
+
+
+@pytest.mark.parametrize(
+    "raw_command",
+    [
+        "curl -m 1.5 https://github.com/org/repo",
+        "curl --connect-timeout 2.5 https://pypi.org/simple/",
+        "curl --retry-delay=0.5 https://github.com/org/repo",
+        'uv run python -c "import requests"',
+    ],
+)
+def test_terminal_allows_decimal_option_flags_on_known_sources_and_uv_import_checks(
+    raw_command: str,
+) -> None:
+    assert _pre_tool_call_hook(tool_name="terminal", args={"command": raw_command}) is None
