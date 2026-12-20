@@ -75,27 +75,38 @@ def _family_for_path(path: str) -> str:
     return parts[0].lower() if parts else "root"
 
 
-def _tested_exec_blob(eng_dir: Path) -> str:
+def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
+    """Return ``(method, command_lower)`` pairs from execution receipts."""
     exec_dir = eng_dir / "evidence" / "executions"
     if not exec_dir.is_dir():
-        return ""
-    parts: list[str] = []
+        return []
+    method_re = re.compile(r"(?:-x|--request)\s+['\"]?([a-z]+)", re.I)
+    rows: list[tuple[str, str]] = []
     for rec in exec_dir.glob("*.json"):
         try:
             data = json.loads(rec.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        parts.append(str(data.get("command") or ""))
-    return "\n".join(parts).lower()
+        cmd = str(data.get("command") or "")
+        low = cmd.lower()
+        match = method_re.search(cmd)
+        if match:
+            method = match.group(1).lower()
+        elif re.search(r"(?:\s-d\s|--data(?:-raw|-binary|-urlencode)?\s|\s-f\s|--form\s)", low):
+            method = "post"
+        else:
+            method = "get"
+        rows.append((method, low))
+    return rows
 
 
 def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
-    """Group discovered OpenAPI/Swagger operations by path family with tested status."""
+    """Group discovered OpenAPI/Swagger operations by path family with method+path tested status."""
     root = Path(eng_dir)
     spec = _load_openapi_spec(root)
     if spec is None:
         return []
-    exec_blob = _tested_exec_blob(root)
+    exec_rows = _tested_exec_commands(root)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for path, item in sorted(spec["paths"].items()):
         if not isinstance(item, dict):
@@ -104,13 +115,13 @@ def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
         pat = re.compile(
             re.escape(re.sub(r"\{[^}]+\}", "___", path.lower())).replace("___", r"[^/?\s'\"]+")
         )
-        seen_in_exec = bool(exec_blob and pat.search(exec_blob))
+        seen_methods = {method for method, cmd in exec_rows if pat.search(cmd)}
         for method in sorted(item):
             if method.lower() in _HTTP_METHODS:
                 grouped[family].append(
                     {
                         "op": f"{method.upper()} {path}",
-                        "tested": seen_in_exec,
+                        "tested": method.lower() in seen_methods,
                     }
                 )
     families: list[dict[str, Any]] = []

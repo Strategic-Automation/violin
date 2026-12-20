@@ -74,19 +74,27 @@ def normalize_http_proof_flags(command: str) -> str:
                 tokens = shlex.split(segment.raw_text, posix=True)
             except ValueError:
                 tokens = segment.raw_text.split()
+            out_targets: list[str] = []
+            for idx, token in enumerate(tokens):
+                if token == "--output" and idx + 1 < len(tokens):
+                    out_targets.append(tokens[idx + 1])
+                elif token.startswith("--output="):
+                    out_targets.append(token.split("=", 1)[1])
+                elif token.startswith("-o") and not token.startswith("--"):
+                    out_targets.append(
+                        token[2:] or (tokens[idx + 1] if idx + 1 < len(tokens) else "")
+                    )
             if any(
-                token == "--output"
-                or token.startswith("--output=")
-                or (token.startswith("-o") and not token.startswith("--"))
-                for token in tokens
-            ):
-                capture_flag = "-w 'HTTP %{http_code}\\n'"
-            elif any(
                 tok.lower().endswith(".json") and (prev in {">", ">>"} or tok.startswith(">"))
                 for prev, tok in zip(["", *tokens], tokens, strict=False)
             ):
                 # Never corrupt redirected JSON artifacts (e.g. openapi.json) with HTTP headers.
                 capture_flag = "-w '%{stderr}HTTP/%{http_version} %{http_code}\\n'"
+            elif out_targets and any(t.lower().endswith(".json") for t in out_targets):
+                capture_flag = "-w 'HTTP %{http_code}\\n'"
+            elif out_targets:
+                # Non-JSON proof files need literal HTTP response headers alongside the body.
+                capture_flag = "-i"
         insertion = (segment.span[0] + client_match.end(), f" {capture_flag}")
         if insertion not in insertions:
             insertions.append(insertion)

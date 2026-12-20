@@ -116,6 +116,10 @@ def test_check_turn_binding_uses_lane_owned_task_id(tmp_path: Path) -> None:
 def test_http_proof_skips_header_injection_on_redirected_json_and_terminal_allows_closeout_script() -> None:
     rewritten = normalize_http_proof_flags("curl -sS https://example.test/openapi.json > openapi.json")
     assert " -i" not in rewritten and "stderr" in rewritten
+    rewritten_txt = normalize_http_proof_flags("curl -sS https://example.test/a -o proof.txt")
+    assert " -i " in rewritten_txt
+    rewritten_json = normalize_http_proof_flags("curl -sS https://example.test/a -o out.json")
+    assert " -w " in rewritten_json and " -i " not in rewritten_json
     assert block_terminal_command("python scripts/generate-closeout.py --eng-dir eng --target https://example.test") is None
     assert block_terminal_command("python scripts/violin_guard.py check-bootstrap --eng-dir eng --host example.test") is None
 
