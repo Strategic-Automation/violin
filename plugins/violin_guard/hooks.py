@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .core.engagement import ptt, state
+from .core.engagement import ptt, sessions, state
 from .core.skills.skill_receipts import (
     advance_context_generation,
     binding_readiness,
@@ -70,6 +70,7 @@ def _get_session_engagement(session_id: object, conversation_id: object = None) 
 
 _EXECUTE_CODE_RECEIPTS: dict[str, tuple[str, str]] = {}
 _EXECUTE_CODE_RECEIPTS_LOCK = threading.Lock()
+_MAX_EXECUTE_CODE_RECEIPTS = 256
 _EXECUTE_CODE_AUDIT_FAILURES: dict[str, str] = {}
 _MAX_EXECUTE_CODE_AUDIT_FAILURES = 256
 _TARGET_TOOLS = {
@@ -185,7 +186,9 @@ def _pre_tool_call_hook(
     eng_dir = str(args.get("eng_dir") or "")
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
-        state.record_session_id(eng_dir, hook_session_id)
+        with contextlib.suppress(Exception):
+            if not sessions.is_child_session(eng_dir, hook_session_id):
+                state.record_session_id(eng_dir, hook_session_id)
     if tool_name == "write_file":
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
         if write_block:
@@ -221,6 +224,10 @@ def _pre_tool_call_hook(
             except Exception as exc:
                 return {"action": "block", "message": str(exc)}
             receipt_session = session_id or metadata["session_id"]
+            if len(_EXECUTE_CODE_RECEIPTS) >= _MAX_EXECUTE_CODE_RECEIPTS:
+                oldest = next(iter(_EXECUTE_CODE_RECEIPTS), None)
+                if oldest is not None:
+                    _EXECUTE_CODE_RECEIPTS.pop(oldest, None)
             _EXECUTE_CODE_RECEIPTS[tool_call_id] = (receipt_session, str(receipt))
         return None
     if tool_name != "terminal":
@@ -392,12 +399,63 @@ def _transform_tool_result_hook(
     return None
 
 
+def _subagent_start_hook(
+    parent_session_id: Any = None,
+    child_session_id: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Associate a delegated child session with its parent engagement and lineage."""
+    parent = str(parent_session_id or "").strip()
+    child = str(child_session_id or "").strip()
+    if not parent or not child:
+        return
+    eng_dir = str(kwargs.get("eng_dir") or "") or _get_session_engagement(
+        parent, kwargs.get("conversation_id")
+    )
+    if not eng_dir:
+        return
+    _record_session_engagement(child, eng_dir, kwargs.get("conversation_id"))
+    with contextlib.suppress(Exception):
+        sessions.register_child_session(
+            eng_dir,
+            parent_session_id=parent,
+            child_session_id=child,
+            role=str(kwargs.get("child_role") or "") or None,
+            child_subagent_id=str(kwargs.get("child_subagent_id") or "") or None,
+        )
+
+
+def _subagent_stop_hook(
+    parent_session_id: Any = None,
+    child_session_id: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Mark a delegated child terminal under lock without crashing on missing lineage."""
+    child = str(child_session_id or "").strip()
+    parent = str(parent_session_id or "").strip()
+    if not child:
+        return
+    _abandon_execute_code_receipts(child, "subagent stopped before tool completion")
+    eng_dir = (
+        str(kwargs.get("eng_dir") or "")
+        or _get_session_engagement(child, kwargs.get("conversation_id"))
+        or _get_session_engagement(parent, kwargs.get("conversation_id"))
+    )
+    if not eng_dir:
+        return
+    with contextlib.suppress(Exception):
+        sessions.mark_session_stopped(
+            eng_dir, child, reason=str(kwargs.get("child_status") or "stopped")
+        )
+
+
 def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
     """Lifecycle heartbeat: tick the message counter before each LLM call."""
     if eng_dir:
         with contextlib.suppress(Exception):
             state.tick_message(str(eng_dir))
-            state.record_session_id(str(eng_dir), session_id)
+            if not (session_id and sessions.is_child_session(str(eng_dir), str(session_id))):
+                state.record_session_id(str(eng_dir), session_id)
             if session_id:
                 _record_session_engagement(session_id, eng_dir, kwargs.get("conversation_id"))
 
@@ -408,6 +466,8 @@ def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs
     eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
         with contextlib.suppress(Exception):
+            if session_id and sessions.is_child_session(str(eng_dir), str(session_id)):
+                return
             state.tick_message(str(eng_dir))
             advance_context_generation(str(eng_dir), str(session_id or "reset"))
 
@@ -418,6 +478,9 @@ def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwa
     eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
         with contextlib.suppress(Exception):
+            if session_id and sessions.is_child_session(str(eng_dir), str(session_id)):
+                sessions.mark_session_stopped(str(eng_dir), str(session_id), reason="finalized")
+                return
             pending = state.has_pending_sync(str(eng_dir))
             if pending:
                 state.set_heartbeat_pending(
@@ -432,5 +495,7 @@ __all__ = [
     "_post_tool_call_hook",
     "_pre_llm_call_hook",
     "_pre_tool_call_hook",
+    "_subagent_start_hook",
+    "_subagent_stop_hook",
     "_transform_tool_result_hook",
 ]
