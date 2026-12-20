@@ -438,7 +438,11 @@ def test_merged_pull_requests_close_their_issues_on_dev() -> None:
 def test_the_release_gate_still_runs_the_check_on_release_pull_requests() -> None:
     job = _workflow("pr-verify.yml")["jobs"]["release-issues"]
 
-    assert job["if"] == "github.event.pull_request.base.ref == 'master'"
+    assert job["if"] == (
+        "github.event.pull_request.base.ref == 'master' && "
+        "github.event.pull_request.head.ref == 'dev' && "
+        "github.event.pull_request.head.repo.full_name == github.repository"
+    )
     assert any("issue_closure.py check-release" in step.get("run", "") for step in job["steps"]), (
         "the release-issues job must run scripts/issue_closure.py check-release"
     )
