@@ -326,8 +326,7 @@ def submit_finding(
     if bundling:
         raise ValueError(
             "Bundled finding rejected — submit one standalone violin_submit_finding call "
-            "per distinct endpoint, HTTP method, parameter, or root cause: "
-            + "; ".join(bundling)
+            "per distinct endpoint, HTTP method, parameter, or root cause: " + "; ".join(bundling)
         )
     engagement = state.resolve_eng_dir(eng_dir)
     normalized_receipts = list(
@@ -407,7 +406,9 @@ def submit_finding(
             ),
             "created_at": previous.get("created_at") or datetime.now(UTC).isoformat(),
             "engagement_id": engagement.name,
-            "fingerprint": fingerprint if replacing else (previous.get("fingerprint") or fingerprint),
+            "fingerprint": fingerprint
+            if replacing
+            else (previous.get("fingerprint") or fingerprint),
         }
         record = schemas.FindingRecordModel.model_validate(record).model_dump()
         if index is None:

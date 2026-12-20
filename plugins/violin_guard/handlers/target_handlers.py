@@ -287,7 +287,9 @@ def _untested_schema_operations(eng_dir: Path) -> dict[str, object] | None:
     if exec_dir.is_dir():
         for rec in exec_dir.glob("*.json"):
             with contextlib.suppress(OSError, ValueError):
-                exec_parts.append(str(json.loads(rec.read_text(encoding="utf-8")).get("command") or ""))
+                exec_parts.append(
+                    str(json.loads(rec.read_text(encoding="utf-8")).get("command") or "")
+                )
     exec_blob = "\n".join(exec_parts).lower()
     untested = [
         f"{method} {path}"

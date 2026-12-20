@@ -712,9 +712,8 @@ def check_browser_pre_call(
                 return "browser scope violation (cdp): malformed JSON params cannot be validated"
         if params is not None and not isinstance(params, dict):
             return "browser scope violation (cdp): params must be an object or JSON object"
-        if (
-            method in {"page.navigate", "target.createtarget"}
-            and not any(key in _CDP_URL_KEYS for key, _ in _iter_nested_strings(call_args))
+        if method in {"page.navigate", "target.createtarget"} and not any(
+            key in _CDP_URL_KEYS for key, _ in _iter_nested_strings(call_args)
         ):
             return f"browser scope violation (cdp): {method} requires an explicit in-scope URL"
 

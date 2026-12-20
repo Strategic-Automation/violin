@@ -126,7 +126,9 @@ def test_injects_status_for_probe_followed_by_logical_and():
     cmd = "curl -sS -o body.txt https://duck-store.escape.tech/ && wc -c body.txt"
     out = normalize_http_proof_flags(cmd)
     assert "curl -i" in out
-    json_cmd = "curl -sS -o body.json https://duck-store.escape.tech/openapi.json && wc -c body.json"
+    json_cmd = (
+        "curl -sS -o body.json https://duck-store.escape.tech/openapi.json && wc -c body.json"
+    )
     json_out = normalize_http_proof_flags(json_cmd)
     assert "-w 'HTTP %{http_code}\\n'" in json_out
     assert "curl -i" not in json_out

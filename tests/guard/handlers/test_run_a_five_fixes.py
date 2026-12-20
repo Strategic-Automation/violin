@@ -186,7 +186,9 @@ def test_registry_invalid_arguments_includes_readable_error_summary() -> None:
     defn = next(t for t in TOOL_DEFINITIONS if t.name == "violin_record_ptt")
     resp = json.loads(_validated_handler(defn)({"bogus": 1}))
     assert resp["status"] == "invalid_arguments"
-    assert isinstance(resp["error"], str) and "bogus" in resp["error"] or "required" in resp["error"]
+    assert (
+        isinstance(resp["error"], str) and "bogus" in resp["error"] or "required" in resp["error"]
+    )
 
 
 def test_deferred_candidate_hypothesis_does_not_deadlock_vuln_research_close(
@@ -297,4 +299,6 @@ def test_status_surfaces_untested_openapi_operations_in_vuln_research(tmp_path: 
 def test_opaque_script_warning_flags_wrapper_scripts_only() -> None:
     assert exec_handlers._opaque_script_warning("sh evidence/vuln-research/probe-auth.sh")
     assert exec_handlers._opaque_script_warning("bash /tmp/req.sh GET /api/v1/users/")
-    assert exec_handlers._opaque_script_warning("curl -isS https://example.test/api/v1/users/") is None
+    assert (
+        exec_handlers._opaque_script_warning("curl -isS https://example.test/api/v1/users/") is None
+    )
