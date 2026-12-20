@@ -158,6 +158,8 @@ _PATCH_FILE_HEADER_RE = re.compile(
     r"\*\*\*[ \t]*(?:Update|Delete|Add)[ \t]+File:[ \t]*(.+?)"
     r"|\*\*\*[ \t]*Move[ \t]+File:[ \t]*(.+?)(?:[ \t]*->[ \t]*(.+?))?"
     r"|\*\*\*[ \t]*Move[ \t]+to:[ \t]*(.+?)"
+    r"|diff[ \t]+--git[ \t]+(?:a/)?(\S+)[ \t]+(?:b/)?(\S+)"
+    r"|(?:rename|copy)[ \t]+(?:from|to)[ \t]+(.+?)"
     r"|---[ \t]+(?:a/)?([^\t\r\n]+?)(?:[ \t]*\t.*)?"
     r"|\+\+\+[ \t]+(?:b/)?([^\t\r\n]+?)(?:[ \t]*\t.*)?"
     r")[ \t\r]*$",

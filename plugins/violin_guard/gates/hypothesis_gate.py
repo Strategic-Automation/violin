@@ -55,10 +55,6 @@ _DESTRUCTIVE_PATTERNS: list[tuple[str, str]] = [
     (r">\s*/dev/sd[a-z]", "overwriting a block device is blocked"),
     (r"\bchmod\s+-R\s+0", "recursive permission wipe (chmod -R 0...) is blocked"),
     (r"\bchown\s+-R\b", "recursive ownership change (chown -R) is blocked"),
-    (
-        r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba)?sh\b",
-        "piping a download into a shell is blocked",
-    ),
 ]
 
 
@@ -76,8 +72,7 @@ def check_destructive_patterns(command: str) -> HypothesisResult:
             break
     # Command-position-aware floor: a downloader piped into ANY shell (alternate,
     # wrapped, quoted, or full-path) is blocked unconditionally on violin_exec /
-    # violin_exec_burst too, not only through the raw-terminal gate. The narrow
-    # ``(curl|wget) ... | sh`` regex above is retained but no longer the sole guard.
+    # violin_exec_burst too, not only through the raw-terminal gate.
     remote_shell = detect_remote_shell_pipeline(command)
     if remote_shell:
         result.add_error(remote_shell)
@@ -127,11 +122,11 @@ def check_cross_engagement_paths(command: str, active_eng_dir: Path) -> Hypothes
     # mistaken for local engagement directories; a local path that names a
     # foreign engagement (outside any URL) is still rejected.
     scannable = _URL_TOKEN_RE.sub(" ", command)
-    pattern = r"(?i)(?:[/\\]|^)engagements[/\\]([a-zA-Z0-9_-]+)\b"
+    pattern = r"""(?i)(?:[/\\]|^)engagements[/\\]([^/\\\s'"`|;]+)"""
     active_name = active_eng_dir.name
     for match in re.finditer(pattern, scannable):
-        ref_name = match.group(1)
-        if ref_name != active_name:
+        ref_name = match.group(1).rstrip(".,:)")
+        if ref_name and ref_name != active_name:
             result.add_error(
                 f"cross-engagement path access blocked: command references foreign engagement directory '{ref_name}' "
                 f"while active engagement is '{active_name}'"
@@ -186,6 +181,62 @@ def check_skill_binding(
     if not result.errors:
         result.add_info(f"skill receipt binding verified: {binding.get('skill')}")
     return result
+
+
+def _add_staleness_and_recency_hints(
+    eng_dir: Path,
+    hyps: list[hypotheses.Hypothesis],
+    relevant: list[hypotheses.Hypothesis],
+    *,
+    is_burst: bool,
+    result: HypothesisResult,
+) -> None:
+    """Append non-blocking 48h staleness and record-as-you-go recency hints."""
+    stale = 0
+    now = datetime.now(UTC)
+    for hypothesis in hyps:
+        if not hypothesis.updated:
+            continue
+        ts = _parse_hypothesis_timestamp(hypothesis.updated)
+        if ts is not None and (now - ts).total_seconds() > 48 * 3600:
+            stale += 1
+
+    if stale:
+        result.add_hint(
+            f"hint: hypothesis guard: {stale} hypothesis(es) not updated in 48h — "
+            "review hypothesis board at a natural checkpoint. This is a hint, not a block."
+        )
+
+    exec_dir = eng_dir / "evidence" / "executions"
+    newest_evidence = 0.0
+    if exec_dir.is_dir():
+        for path in exec_dir.iterdir():
+            if path.suffix == ".json" and not path.name.endswith((".lock", ".tmp")):
+                try:
+                    newest_evidence = max(newest_evidence, path.stat().st_mtime)
+                except OSError:
+                    continue
+    if newest_evidence and not is_burst and not state.has_pending_sync(eng_dir):
+        stale_ids: list[str] = []
+        for hypothesis in relevant:
+            if not hypothesis.updated:
+                continue
+            updated_ts = _parse_hypothesis_timestamp(hypothesis.updated)
+            if updated_ts is None:
+                continue
+            if (newest_evidence - updated_ts.timestamp()) > _RECORD_AS_YOU_GO_GRACE:
+                stale_ids.append(f"H-{hypothesis.id}")
+
+        if stale_ids:
+            summary_ids = ", ".join(stale_ids[:3]) + (
+                f" (+{len(stale_ids) - 3} more)" if len(stale_ids) > 3 else ""
+            )
+            result.add_hint(
+                f"hint: hypothesis {summary_ids} predates the latest execution evidence — record the "
+                "batch result on the hypothesis board at a natural checkpoint "
+                "(violin_record_hypothesis: status, Test Response, Runtime Evidence, "
+                "Updated). This is a hint, not a block."
+            )
 
 
 def check_hypothesis_freshness(
@@ -348,54 +399,7 @@ def check_hypothesis_freshness(
                 "outcomes. This is a hint, not a block: execution may proceed."
             )
 
-    # Check for stale hypotheses (no update in 48h)
-    stale = 0
-    now = datetime.now(UTC)
-    for hypothesis in hyps:
-        if not hypothesis.updated:
-            continue
-        ts = _parse_hypothesis_timestamp(hypothesis.updated)
-        if ts is not None and (now - ts).total_seconds() > 48 * 3600:
-            stale += 1
-
-    if stale:
-        result.add_hint(
-            f"hint: hypothesis guard: {stale} hypothesis(es) not updated in 48h — "
-            "review hypothesis board at a natural checkpoint. This is a hint, not a block."
-        )
-
-    exec_dir = eng_dir / "evidence" / "executions"
-    newest_evidence = 0.0
-    if exec_dir.is_dir():
-        for path in exec_dir.iterdir():
-            if path.suffix == ".json" and not path.name.endswith((".lock", ".tmp")):
-                try:
-                    newest_evidence = max(newest_evidence, path.stat().st_mtime)
-                except OSError:
-                    continue
-    if newest_evidence and not is_burst and not state.has_pending_sync(eng_dir):
-        stale_ids: list[str] = []
-        for hypothesis in relevant:
-            if not hypothesis.updated:
-                continue
-            updated_ts = _parse_hypothesis_timestamp(hypothesis.updated)
-            if updated_ts is None:
-                continue
-            board_epoch = updated_ts.timestamp()
-            evidence_age_beyond_board = newest_evidence - board_epoch
-            if evidence_age_beyond_board > _RECORD_AS_YOU_GO_GRACE:
-                stale_ids.append(f"H-{hypothesis.id}")
-
-        if stale_ids:
-            summary_ids = ", ".join(stale_ids[:3]) + (
-                f" (+{len(stale_ids) - 3} more)" if len(stale_ids) > 3 else ""
-            )
-            result.add_hint(
-                f"hint: hypothesis {summary_ids} predates the latest execution evidence — record the "
-                "batch result on the hypothesis board at a natural checkpoint "
-                "(violin_record_hypothesis: status, Test Response, Runtime Evidence, "
-                "Updated). This is a hint, not a block."
-            )
+    _add_staleness_and_recency_hints(eng_dir, hyps, relevant, is_burst=is_burst, result=result)
 
     result.add_info("relevant active hypothesis found")
     return result

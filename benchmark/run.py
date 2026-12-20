@@ -28,6 +28,7 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from benchmark.engagement import init_benchmark_engagement, write_optional_outputs  # noqa: E402
+from plugins.violin_guard.core.evidence import history as history_mod  # noqa: E402
 from plugins.violin_guard.core.evidence.receipt_integrity import (  # noqa: E402
     RECEIPT_SIGNING_KEY_ENV,
     file_digest,
@@ -532,10 +533,18 @@ def main() -> int:
 
             history_path = eng_dir / "state" / "history.md"
             execution_dir = eng_dir / "evidence" / "executions"
-            has_commands = history_path.exists() and any(
-                line.strip().startswith("-")
-                for line in history_path.read_text(encoding="utf-8", errors="replace").splitlines()
-            )
+            has_commands = False
+            try:
+                has_commands = bool(history_mod.load_history(eng_dir))
+            except (OSError, ValueError):
+                has_commands = False
+            if not has_commands and history_path.exists():
+                has_commands = any(
+                    line.strip().startswith("-")
+                    for line in history_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    ).splitlines()
+                )
             has_receipts = execution_dir.exists() and any(execution_dir.glob("*.json"))
             if runner["valid"] and not (has_commands and has_receipts):
                 runner.update(

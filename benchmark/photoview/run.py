@@ -159,7 +159,11 @@ def main(argv: list[str] | None = None) -> int:
         "provider": args.provider,
         "api_base": args.api_base,
         "violin_commit": os.environ.get("VIOLIN_SOURCE_COMMIT") or _git_output("rev-parse", "HEAD"),
-        "violin_dirty": os.environ.get("VIOLIN_SOURCE_DIRTY", "unknown") != "false",
+        "violin_dirty": (
+            os.environ["VIOLIN_SOURCE_DIRTY"] != "false"
+            if "VIOLIN_SOURCE_DIRTY" in os.environ
+            else ((git_status := _git_output("status", "--porcelain")) is None or bool(git_status))
+        ),
         "receipt_verification": {"algorithm": "Ed25519", "public_key_hex": public.hex()},
         "status": "dry_run" if args.dry_run else "running",
         "limitations": [
@@ -218,11 +222,9 @@ def main(argv: list[str] | None = None) -> int:
     valid = exit_code == 0 and bool(receipts) and report.is_file() and report.stat().st_size > 0
     ended = datetime.now(UTC)
     try:
+        hermes_home = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
         usage = (
-            collect_usage(
-                Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")),
-                started.timestamp(),
-            )
+            collect_usage(hermes_home, started.timestamp())
             if not args.dry_run
             else {"source": "dry run", "actual_cost_usd": None}
         )

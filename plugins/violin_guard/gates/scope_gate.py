@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,15 @@ import yaml
 
 from ..core.engagement.depth_profiles import resolve_assessment_depth
 from ..core.engagement.phases import Phase
+from ..core.engagement.scope_policy import (
+    ACTION_PHASES as _ACTION_PHASES,
+)
+from ..core.engagement.scope_policy import (
+    PHASE_ACTIONS as _PHASE_ACTIONS,
+)
+from ..core.engagement.scope_policy import (
+    action_key as _action_key,
+)
 from ..core.results import GuardResult
 
 
@@ -105,69 +113,6 @@ def validate_scope(scope_path: Path) -> ScopeResult:
 
     result.scope_data = data
     return result
-
-
-_PHASE_ACTIONS = {
-    Phase.SCOPING: frozenset({"scope", "scoping"}),
-    Phase.RECON: frozenset(
-        {
-            "recon",
-            "discovery",
-            "host port discovery",
-            "host-port-discovery",
-            "banner grabbing",
-            "banner-grabbing",
-            "version detection",
-            "version-detection",
-            "scanning",
-            "enumeration",
-        }
-    ),
-    Phase.VULN_RESEARCH: frozenset(
-        {
-            "vulnerability research",
-            "vulnerability-research",
-            "vuln-research",
-            "research",
-            "cve-research",
-            "exploitdb",
-        }
-    ),
-    Phase.EXPLOITATION: frozenset(
-        {
-            "exploitation",
-            "exploit validation",
-            "exploit-validation",
-            "poc",
-            "poc validation",
-            "poc-validation",
-        }
-    ),
-    Phase.POST_EXPLOITATION: frozenset({"post-exploitation", "post exploitation"}),
-    Phase.PRIVESC: frozenset({"privilege escalation", "privilege-escalation", "privesc"}),
-    Phase.FLAGS: frozenset({"flags", "flag capture", "flag-capture"}),
-    Phase.REPORTING: frozenset({"report", "reporting"}),
-    Phase.RETROSPECTIVE: frozenset({"retrospective"}),
-}
-
-
-def _normalize_action(value: object) -> str:
-    return " ".join(
-        str(value).strip().lower().replace("_", " ").replace("/", " ").replace("-", " ").split()
-    )
-
-
-def _action_key(value: object) -> str:
-    """Normalize one exact action alias while allowing trailing qualifiers."""
-    raw = str(value).strip()
-    while re.search(r"\s*\([^()]*\)\s*$", raw):
-        raw = re.sub(r"\s*\([^()]*\)\s*$", "", raw).strip()
-    return _normalize_action(raw)
-
-
-_ACTION_PHASES = {
-    _action_key(alias): phase for phase, aliases in _PHASE_ACTIONS.items() for alias in aliases
-}
 
 
 def accepted_action_aliases(phase: Phase) -> list[str]:

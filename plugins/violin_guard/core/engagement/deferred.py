@@ -20,9 +20,6 @@ from ...core.commands.targets import (
 )
 from ...core.evidence.redaction import redact_single_line, redact_text
 from ...gates.scope_gate import (
-    _ACTION_PHASES,
-    _PHASE_ACTIONS,
-    _action_key,
     check_scope_authorization,
     validate_scope,
 )
@@ -30,6 +27,15 @@ from . import ptt, state
 from .disposition_policy import evidence_reference_path_errors
 from .hypothesis_record import normalize_hypothesis_id
 from .phases import Phase, normalize_phase
+from .scope_policy import (
+    ACTION_PHASES as _ACTION_PHASES,
+)
+from .scope_policy import (
+    PHASE_ACTIONS as _PHASE_ACTIONS,
+)
+from .scope_policy import (
+    action_key as _action_key,
+)
 
 __all__ = [
     "ACTIVATION_CAPABILITIES",

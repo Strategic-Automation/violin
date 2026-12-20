@@ -272,7 +272,10 @@ def update_tasks(path: Path, updates: dict[str, tuple[str, str]]) -> dict[str, P
         status, note = normalized[task_id]
         lines[target_idx] = _replace_task_row(lines[target_idx], status, note)
 
-    candidate = "".join(lines)
+    candidate = _sync_summary_bullets(
+        "".join(lines),
+        {task.id: task.status for task, _ in _ptt_rows("".join(lines))},
+    )
     candidate_tasks = [task for task, _ in _ptt_rows(candidate) if task.id in normalized]
     if len(candidate_tasks) != len(normalized) or any(
         (task.status, task.note) != normalized[task.id] for task in candidate_tasks
@@ -280,7 +283,7 @@ def update_tasks(path: Path, updates: dict[str, tuple[str, str]]) -> dict[str, P
         raise ValueError("PTT update would lose a task or note; refusing to write")
 
     atomic_text(path, candidate)
-    tasks = sync_ptt(path)
+    tasks = parse_ptt(path)
     result = {task.id: task for task in tasks if task.id in normalized}
     if len(result) != len(normalized):
         raise RuntimeError("internal error: updated PTT tasks were not found after rewrite")
@@ -354,8 +357,12 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
             + f"| {task_id} | [ ] | {clean_title} | {clean_note} |"
             + newline
         )
-        atomic_text(path, content + addition)
-        sync_ptt(path)
+        candidate = content + addition
+        candidate = _sync_summary_bullets(
+            candidate,
+            {task.id: task.status for task, _ in _ptt_rows(candidate)},
+        )
+        atomic_text(path, candidate)
         return next(task for task in parse_ptt(path) if task.id == task_id)
     if len(tables) != 1:
         raise ValueError(f"phase {canonical_phase} must contain exactly one Markdown task table")
@@ -377,9 +384,44 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
     if table_end > 0 and not lines[table_end - 1].endswith(("\n", "\r")):
         lines[table_end - 1] += newline
     lines.insert(table_end, "| " + " | ".join(cells) + " |" + newline)
-    atomic_text(path, "".join(lines))
-    sync_ptt(path)
+    candidate = "".join(lines)
+    candidate = _sync_summary_bullets(
+        candidate,
+        {task.id: task.status for task, _ in _ptt_rows(candidate)},
+    )
+    atomic_text(path, candidate)
     return next(task for task in parse_ptt(path) if task.id == task_id)
+
+
+_SUMMARY_BULLET_RE = re.compile(
+    r"^(?P<prefix>\s*-\s*)(?P<status>\[[ x~!-]\])(?P<rest>\s+(?P<id>PT-[\w-]+)\b.*)"
+)
+
+
+def _sync_summary_bullets(content: str, task_statuses: dict[str, str]) -> str:
+    """Return ``content`` with top-level summary checklist items synced in memory."""
+    if not task_statuses:
+        return content
+    lines = content.splitlines(keepends=True)
+    blocks = list(iter_markdown_blocks(content))
+    summary_end = min(
+        (heading.start for heading in blocks if heading.kind == "heading" and heading.level >= 2),
+        default=len(lines),
+    )
+    modified = False
+    for i, line in enumerate(lines[:summary_end]):
+        if any(block.kind == "protected" and block.start <= i < block.end for block in blocks):
+            continue
+        m = _SUMMARY_BULLET_RE.match(line)
+        if m:
+            t_id = m.group("id")
+            if t_id in task_statuses:
+                new_status = task_statuses[t_id]
+                new_line = line[: m.start("status")] + new_status + line[m.end("status") :]
+                if new_line != line:
+                    lines[i] = new_line
+                    modified = True
+    return "".join(lines) if modified else content
 
 
 def sync_ptt(path: Path) -> list[PttTask]:
@@ -389,36 +431,9 @@ def sync_ptt(path: Path) -> list[PttTask]:
     tasks = parse_ptt(path)
     if not tasks:
         return []
-    task_statuses = {task.id: task.status for task in tasks}
-
     content = read_markdown(path)
-    lines = content.splitlines(keepends=True)
-    blocks = list(iter_markdown_blocks(content))
-    summary_end = min(
-        (heading.start for heading in blocks if heading.kind == "heading" and heading.level >= 2),
-        default=len(lines),
-    )
-    modified = False
-
-    bullet_re = re.compile(
-        r"^(?P<prefix>\s*-\s*)(?P<status>\[[ x~!-]\])(?P<rest>\s+(?P<id>PT-[\w-]+)\b.*)"
-    )
-    for i, line in enumerate(lines[:summary_end]):
-        if any(block.kind == "protected" and block.start <= i < block.end for block in blocks):
-            continue
-        m = bullet_re.match(line)
-        if m:
-            t_id = m.group("id")
-            if t_id in task_statuses:
-                new_status = task_statuses[t_id]
-                status_start = m.start("status")
-                status_end = m.end("status")
-                new_line = line[:status_start] + new_status + line[status_end:]
-                if new_line != line:
-                    lines[i] = new_line
-                    modified = True
-
-    if modified:
-        atomic_text(path, "".join(lines))
+    updated = _sync_summary_bullets(content, {task.id: task.status for task in tasks})
+    if updated != content:
+        atomic_text(path, updated)
         tasks = parse_ptt(path)
     return tasks

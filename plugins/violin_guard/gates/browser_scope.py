@@ -60,7 +60,7 @@ from typing import Any
 
 from yarl import URL
 
-from ..core.commands.targets import _host_in_scope_data, scope_hosts
+from ..core.commands.targets import _host_in_scope_data, is_excluded_url_or_path, scope_hosts
 from ..core.engagement import state
 from .scope_gate import validate_scope
 
@@ -354,6 +354,12 @@ def validate_browser_url(
             host,
             context=context,
             reason="destination is out of scope or explicitly excluded",
+        )
+    if is_excluded_url_or_path(scope_data, url.strip()):
+        return _out_of_scope_message(
+            host,
+            context=context,
+            reason="destination URL or path is explicitly excluded in scope.yaml",
         )
     return None
 

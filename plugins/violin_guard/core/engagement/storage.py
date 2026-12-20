@@ -140,14 +140,15 @@ def read_json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        # On read failure when file exists, attempt up to 3 retries for transient locks
+    except PermissionError:
+        # Retry transient Windows sharing violations during atomic replaces.
+        # Corrupt JSON (JSONDecodeError) fails immediately instead of sleeping.
         for attempt in range(3):
             time.sleep(0.02 * (attempt + 1))
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 return data if isinstance(data, dict) else {}
-            except (OSError, json.JSONDecodeError):
+            except PermissionError:
                 pass
         raise
 

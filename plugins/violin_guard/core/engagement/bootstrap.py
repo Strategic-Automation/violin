@@ -5,6 +5,7 @@ Creates guard-clean artifacts from templates. No subprocess calls.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import shutil
@@ -28,16 +29,25 @@ from ...core.engagement.state import (
     resolve_eng_dir,
     workflow_lock,
 )
+from ...core.evidence import history as history_mod
 from ..results import GuardResult
+from . import ptt
 
 __all__ = [
     "init_engagement",
     "check_bootstrap",
+    "derive_host_from_name",
     "seed_guard_state",
     "BootstrapResult",
 ]
 
-_HOST_RE = re.compile(r"([0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9a-fA-F:]+|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})")
+_IPV4_EXTRACT_RE = re.compile(r"(?<![0-9.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![0-9.])")
+_IPV6_EXTRACT_RE = re.compile(
+    r"(?<![0-9a-fA-F:])((?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4})(?![0-9a-fA-F:])"
+)
+_DOMAIN_EXTRACT_RE = re.compile(
+    r"(?<![a-zA-Z0-9.-])((?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63})(?![a-zA-Z0-9.-])"
+)
 
 _REPAIR_TEMPLATES = {
     Path("scope/scope.yaml"): ("skills/pentest/templates/scope-template.yaml", None),
@@ -94,9 +104,28 @@ class BootstrapResult(GuardResult):
             print(f"INFO: {info}")
 
 
+def derive_host_from_name(name: str) -> str:
+    """Extract a validated IPv4, IPv6, or domain host token from an engagement name."""
+    for match in _IPV4_EXTRACT_RE.finditer(name):
+        candidate = match.group(1)
+        try:
+            ipaddress.IPv4Address(candidate)
+            return candidate
+        except ValueError:
+            continue
+    for match in _IPV6_EXTRACT_RE.finditer(name):
+        candidate = match.group(1)
+        try:
+            ipaddress.IPv6Address(candidate)
+            return candidate
+        except ValueError:
+            continue
+    match = _DOMAIN_EXTRACT_RE.search(name)
+    return match.group(1) if match else ""
+
+
 def _derive_host(eng_dir: Path) -> str:
-    match = _HOST_RE.search(eng_dir.name)
-    return match.group(1) if match else "unknown-host"
+    return derive_host_from_name(eng_dir.name) or "unknown-host"
 
 
 def _profile_root() -> Path:
@@ -301,13 +330,13 @@ def _ctf_scope(host: str) -> dict:
             "forbidden_actions": [],
         },
         "authorisation": {"confirmed": True, "confirmed_by": "user (HTB lab owner)"},
+        "mode": "standard-pentest",
+        "depth": "black-box",
+        "focus_areas": ["recon", "exploitation", "privilege-escalation", "flag-capture"],
         "engagement": {
             "name": f"CTF {host}",
             "date": date.today().isoformat(),
             "type": "ctf",
-            "mode": "standard-pentest",
-            "depth": "black-box",
-            "focus_areas": ["recon", "exploitation", "privilege-escalation", "flag-capture"],
         },
     }
 
@@ -359,10 +388,6 @@ def init_engagement(
                 continue
             _create_artifact(eng_dir, rel, template_rel, placeholder, host, ctf)
             result.add_info(f"created {rel}")
-        # Re-run the shared guard-state seeder so the required state files are
-        # produced by one explicit path (idempotent: the loop above already
-        # created them and this is a no-op).
-        seed_guard_state(eng_dir, host, ctf=ctf)
 
         if ctf:
             scope_path = eng_dir / "scope" / "scope.yaml"
@@ -414,7 +439,7 @@ def _validate_bootstrap(eng_dir: Path) -> BootstrapResult:
         if not path.exists():
             result.add_error(f"BOOTSTRAP REQUIRED: missing {label} at {path}")
         elif path != eng_dir and path.is_dir():
-            rel = path.relative_to(eng_dir).as_posix()
+            rel = path.relative_to(eng_dir)
             template_rel = _REPAIR_TEMPLATES.get(rel, (None, None))[0]
             template_hint = (
                 f"cp {template_rel}" if template_rel else "cp skills/pentest/templates/<template>"
@@ -458,17 +483,16 @@ def _validate_bootstrap(eng_dir: Path) -> BootstrapResult:
     if eng_dir.exists():
         ptt_check = eng_dir / "state" / "ptt.md"
         hist_check = eng_dir / "state" / "history.md"
-        has_history = (
-            hist_check.exists()
-            and len(
-                [
-                    line
-                    for line in hist_check.read_text(encoding="utf-8").splitlines()
-                    if line.strip() and not line.startswith("#")
-                ]
+        has_history = False
+        try:
+            has_history = bool(history_mod.load_history(eng_dir))
+        except (OSError, ValueError):
+            has_history = False
+        if not has_history and hist_check.exists():
+            has_history = any(
+                line.strip() and not line.startswith("#")
+                for line in hist_check.read_text(encoding="utf-8").splitlines()
             )
-            > 0
-        )
         if ptt_check.exists() and _ptt_is_stale(ptt_check) and has_history:
             result.add_warning(
                 "PTT has never been updated (all PT-XXX rows are [ ]); possible drift at session resume"
@@ -507,9 +531,8 @@ def check_bootstrap(eng_dir: str | Path, auto_repair: bool = False) -> Bootstrap
 
 def _ptt_is_stale(ptt_path: Path) -> bool:
     """True if every PT-XXX row is still [ ] (pristine)."""
-    content = ptt_path.read_text(encoding="utf-8")
-    rows = [line for line in content.splitlines() if line.strip().startswith("| PT-")]
-    return all("[ ]" in row for row in rows)
+    tasks = ptt.parse_ptt(ptt_path)
+    return bool(tasks) and all(task.status == "[ ]" for task in tasks)
 
 
 def _auto_repair_corrupt_artifacts(eng_dir: Path) -> tuple[list[str], list[str]]:

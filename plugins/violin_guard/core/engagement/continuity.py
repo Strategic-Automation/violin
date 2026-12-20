@@ -14,6 +14,7 @@ import yaml
 from ...core.evidence.redaction import redact_single_line, redact_text
 from ..schema_base import MAX_RECORD_BATCH_SIZE
 from . import deferred, ptt
+from .bootstrap import derive_host_from_name
 from .phases import normalize_phase
 from .state import atomic_text, lock_file, require_existing_eng_dir, resolve_eng_dir, workflow_lock
 
@@ -36,7 +37,6 @@ _CANONICAL_PATHS = {
     "phase_summary_file": "state/phase-summary.md",
 }
 
-_HOST_RE = re.compile(r"([0-9]{1,3}(?:\.[0-9]{1,3}){3}|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})")
 _MARKER_RE = re.compile(r"<!--\s*violin-checkpoint:\s*revision=(\d+)\s+sha256=([0-9a-f]{64})\s*-->")
 
 
@@ -128,8 +128,7 @@ def _derive_engagement_id(eng_dir: Path, existing: dict[str, Any] | None) -> str
                 eng_date = str(engagement["date"]).strip()
 
     if not host or host.startswith("<") or host == "target":
-        match = _HOST_RE.search(eng_dir.name)
-        host = match.group(1) if match else eng_dir.name
+        host = derive_host_from_name(eng_dir.name) or eng_dir.name
 
     if not eng_date or eng_date.startswith("<"):
         eng_date = date.today().isoformat()

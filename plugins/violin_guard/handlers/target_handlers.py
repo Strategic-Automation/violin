@@ -11,7 +11,6 @@ from ..core.engagement import (
     deferred,
     depth_profiles,
     handoffs,
-    hypotheses,
     ptt,
     state,
 )
@@ -22,7 +21,6 @@ from ..core.engagement.phases import (
 )
 from ..core.engagement.service_inventory import discover_business_logic_work_items
 from ..core.skills.skill_policy import (
-    compute_routing_advisory,
     resolve_skill_route,
     route_basis,
 )
@@ -30,7 +28,13 @@ from ..core.skills.skill_receipts import binding_readiness
 from ..core.skills.tool_registry import select_tools
 from ..engine import runtime_backend
 from ..gates import command, scope_gate
-from .base import _bound_route_context, _eng_path, _json, _serialize_errors
+from .base import (
+    _bound_route_context,
+    _eng_path,
+    _json,
+    _resolve_and_record_routing_advisory,
+    _serialize_errors,
+)
 
 
 @_serialize_errors
@@ -355,40 +359,25 @@ def handle_status(args, **kwargs):
 
     current_binding = str((binding or {}).get("skill") or "").strip() or None
     bound_technique = str((binding or {}).get("technique") or "").strip()
-    advisory_source = candidate_source
-    if not advisory_source and binding and binding.get("hypothesis_id"):
-        hyp_record = hypotheses.find_by_id(eng_dir / "hypotheses.md", str(binding["hypothesis_id"]))
-        if hyp_record is not None:
-            advisory_source = hyp_record.candidate_source
-    advisory_candidate = (
-        compute_routing_advisory(
+    advisory_candidate, routing_advisory = (
+        _resolve_and_record_routing_advisory(
+            eng_dir,
+            task_id=active.id,
             phase=current_phase or "RECON",
             active_skill=current_binding,
             vuln_class=vulnerability_class,
-            candidate_source=advisory_source,
+            candidate_source=candidate_source,
             technique=bound_technique,
+            hypothesis_id=str(binding.get("hypothesis_id") or "") if binding else "",
         )
         if active and current_binding
-        else None
+        else (None, None)
     )
     recommended_skill = (
         advisory_candidate["recommended_skill"] if advisory_candidate else route.selected
     )
     resolved_basis = (
         advisory_candidate["routing_basis"] if advisory_candidate else route_basis(route)
-    )
-    routing_advisory = (
-        state.record_routing_advisory_once(
-            eng_dir,
-            task_id=active.id,
-            current_binding=current_binding,
-            recommended_skill=advisory_candidate["recommended_skill"],
-            routing_basis=advisory_candidate["routing_basis"],
-            advisory=advisory_candidate["advisory"],
-            rebind_required=advisory_candidate["rebind_required"],
-        )
-        if active and current_binding and advisory_candidate
-        else None
     )
 
     depth_error: str | None = None

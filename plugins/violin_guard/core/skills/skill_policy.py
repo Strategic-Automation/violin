@@ -66,6 +66,7 @@ _VULNERABILITY_ROUTES = {
     "ssrf": "web-app",
     "server-side-request-forgery": "web-app",
     "ssti": "web-app",
+    "stored-xss": "web-app",
     "xss": "web-app",
     "xpath-injection": "web-app",
     "xxe": "web-app",
