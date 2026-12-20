@@ -122,7 +122,30 @@ def test_worker_spawn_prefers_live_session_id_over_stale_session_file(
     assert captured["parent_session_id"] == "live-session-123"
 
 
-def test_register_binds_skill_view_task_id_as_dispatch_kwarg(monkeypatch) -> None:
+def test_skill_view_adapter_recovers_from_hermes_dedup_stub(monkeypatch) -> None:
+    from plugins.violin_guard.core.skills import skill_view as sv
+
+    monkeypatch.setattr(
+        sv,
+        "_SKILL_VIEW_DISPATCHER",
+        lambda skill, task_id=None: json.dumps(
+            {"success": True, "status": "unchanged", "dedup": True, "content_returned": False}
+        ),
+    )
+    seen_task_ids = []
+    monkeypatch.setattr(
+        sv,
+        "_hermes_skill_view",
+        lambda skill, task_id=None: (
+            seen_task_ids.append(task_id)
+            or json.dumps({"success": True, "content": "# full skill", "path": "SKILL.md"})
+        ),
+    )
+    res = sv.HermesSkillViewAdapter().view("pentest", task_id="PT-101")
+    assert res.ready and res.content == "# full skill" and seen_task_ids == [None]
+
+
+def test_register_bypasses_skill_view_dedup_with_task_id_none(monkeypatch) -> None:
     from plugins.violin_guard import registry
     from plugins.violin_guard.core.skills import skill_view as sv
 
@@ -145,7 +168,7 @@ def test_register_binds_skill_view_task_id_as_dispatch_kwarg(monkeypatch) -> Non
     registry.register(_FakeCtx())
     res = sv.HermesSkillViewAdapter().view("pentest", task_id="PT-007")
     assert res.ready
-    assert calls == [("skill_view", {"name": "pentest"}, {"task_id": "PT-007"})]
+    assert calls == [("skill_view", {"name": "pentest"}, {"task_id": None})]
 
 
 def test_on_session_reset_uses_old_session_id_on_gateway_rotation(

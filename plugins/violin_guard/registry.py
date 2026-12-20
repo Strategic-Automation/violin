@@ -229,7 +229,7 @@ def register(ctx: Any) -> None:
             lambda skill, task_id=None: dispatch_tool(
                 "skill_view",
                 {"name": skill},
-                **({"task_id": task_id} if task_id else {}),
+                task_id=None,
             )
         )
     register_session_env = getattr(ctx, "register_session_env", None)

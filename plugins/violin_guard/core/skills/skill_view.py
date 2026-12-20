@@ -74,6 +74,18 @@ class HermesSkillViewAdapter:
                     False, error=str((payload or {}).get("error") or "skill_view failed")
                 )
             content = str(payload.get("content") or "")
+            if (
+                not content
+                and (payload.get("dedup") or payload.get("content_returned") is False)
+                and _hermes_skill_view is not None
+            ):
+                # Hermes repeat-view dedup serves an "unchanged" stub on a second
+                # dispatch_tool("skill_view") call in the same task; pass task_id=None
+                # so dedup_skill_view is bypassed and binding never deadlocks.
+                raw = _hermes_skill_view(skill, task_id=None)
+                payload = json.loads(raw) if isinstance(raw, str) else raw
+                if isinstance(payload, dict):
+                    content = str(payload.get("content") or "")
             if not content:
                 return SkillViewResult(False, error="skill_view returned no skill content")
             return SkillViewResult(True, content=content, path=str(payload.get("path") or ""))
