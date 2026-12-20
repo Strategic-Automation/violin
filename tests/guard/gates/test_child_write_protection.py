@@ -94,8 +94,8 @@ def test_child_write_protection_blocks_orchestrator_files_and_foreign_lane(tmp_p
 def test_subagent_hooks_isolate_child_reset_and_finalize(tmp_path: Path) -> None:
     eng = tmp_path / "eng"
     (eng / "state").mkdir(parents=True)
-    parent = "parent-session-346"
-    child = "child-session-346"
+    parent = "parent-session-a"
+    child = "child-session-a"
 
     hooks._record_session_engagement(parent, eng)
     hooks._subagent_start_hook(
