@@ -106,13 +106,14 @@ def _verified_receipt(
 ) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
     relative = Path(receipt_path)
     expected_root = (engagement / "evidence" / "executions").resolve()
-    candidate = (engagement / relative).resolve()
+    raw = engagement / relative
+    candidate = raw.resolve()
     if (
         relative.is_absolute()
+        or raw.is_symlink()
         or not candidate.is_relative_to(expected_root)
         or candidate.suffix.lower() != ".json"
         or not candidate.is_file()
-        or candidate.is_symlink()
     ):
         raise ValueError("receipt_paths must name execution JSON files beneath evidence/executions")
     receipt = state.read_json(candidate)
@@ -162,12 +163,13 @@ def _verified_evidence_files(
     receipt_root = (evidence_root / "executions").resolve()
     for value in dict.fromkeys(evidence_paths):
         relative = Path(str(value).strip())
-        candidate = (engagement / relative).resolve()
+        raw = engagement / relative
+        candidate = raw.resolve()
         if (
             not str(value).strip()
             or relative.is_absolute()
+            or raw.is_symlink()
             or not candidate.is_relative_to(evidence_root)
-            or candidate.is_symlink()
             or not candidate.is_file()
             or candidate.stat().st_size == 0
         ):
@@ -386,11 +388,12 @@ def _collect_stale_evidence(engagement: Path, records: list[dict[str, Any]]) -> 
             relative = Path(normalized)
             if relative.is_absolute():
                 continue
-            candidate = (engagement / relative).resolve()
+            raw = engagement / relative
+            candidate = raw.resolve()
             if (
-                not candidate.is_relative_to(expected_root)
+                raw.is_symlink()
+                or not candidate.is_relative_to(expected_root)
                 or candidate.suffix.lower() != ".json"
-                or candidate.is_symlink()
                 or not candidate.is_file()
             ):
                 continue

@@ -40,7 +40,7 @@ def parse_http_observations(content: str) -> tuple[HTTPObservation, ...]:
         candidate = line.strip()
         if not candidate.startswith("{"):
             continue
-        with contextlib.suppress(json.JSONDecodeError, TypeError, ValueError):
+        with contextlib.suppress(json.JSONDecodeError, KeyError, TypeError, ValueError):
             value = json.loads(candidate)
             if not isinstance(value, dict) or value.get("type") != "http_observation":
                 continue
@@ -118,7 +118,7 @@ def parse_http_statuses(content: str) -> tuple[int, ...]:
             continue
         # Bare form: a line of only 3-digit HTTP status codes (100-599),
         # e.g. `-w '%{http_code} '` on a rapid burst probe: "401 401 401 ...".
-        if all(_is_status_code_token(token) for token in parts):
+        if len(parts) >= 2 and all(_is_status_code_token(token) for token in parts):
             statuses.extend(int(token) for token in parts)
             continue
         # Labeled burst form: `-w "req $i %{http_code}\\n"` emits "req 1 401".

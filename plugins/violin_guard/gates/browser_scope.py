@@ -240,10 +240,7 @@ def _extract_js_targets(source: str) -> list[str]:
 def _scope_path_for(eng_dir: Path) -> Path:
     if eng_dir.is_file():
         return eng_dir
-    canonical = eng_dir / "scope" / "scope.yaml"
-    if canonical.exists():
-        return canonical
-    return canonical
+    return eng_dir / "scope" / "scope.yaml"
 
 
 def _load_scope_data(eng_dir: str | Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -331,6 +328,12 @@ def validate_browser_url(
     host = (parsed.host or "").lower().strip()
     if not host:
         return f"browser scope violation ({context}): URL {url!r} has no host"
+    if "%" in host or any(ord(ch) < 33 or ord(ch) == 127 for ch in host):
+        return _out_of_scope_message(
+            host,
+            context=context,
+            reason="encoded or control characters in host are rejected",
+        )
 
     port = parsed.port
     if port is not None and not (0 < int(port) < 65536):
