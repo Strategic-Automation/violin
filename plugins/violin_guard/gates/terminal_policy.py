@@ -354,7 +354,9 @@ def _has_target_literal_in_segment(seg: CommandSegment) -> bool:
     return False
 
 
-_READ_ONLY_ADMIN_SUBCOMMANDS = frozenset({"check-command", "generate-closeout", "validate-scope"})
+_READ_ONLY_ADMIN_SUBCOMMANDS = frozenset(
+    {"check-bootstrap", "check-command", "generate-closeout", "validate-scope"}
+)
 
 
 def _violin_admin_subcommand(seg: CommandSegment) -> str:

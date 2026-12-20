@@ -117,3 +117,30 @@ def test_http_proof_skips_header_injection_on_redirected_json_and_terminal_allow
     rewritten = normalize_http_proof_flags("curl -sS https://example.test/openapi.json > openapi.json")
     assert " -i" not in rewritten and "stderr" in rewritten
     assert block_terminal_command("python scripts/generate-closeout.py --eng-dir eng --target https://example.test") is None
+    assert block_terminal_command("python scripts/violin_guard.py check-bootstrap --eng-dir eng --host example.test") is None
+
+
+def test_vuln_research_close_flags_untested_openapi_families(tmp_path: Path) -> None:
+    import pytest
+
+    from plugins.violin_guard.handlers.ptt_gates import _validate_phase_exit
+
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="example.test") == 0
+    (eng / "state" / "ptt.md").write_text(
+        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-102 | [~] | Research | web-app | x |\n",
+        encoding="utf-8",
+    )
+    recon = eng / "evidence" / "recon"
+    recon.mkdir(parents=True, exist_ok=True)
+    (recon / "openapi.json").write_text(
+        json.dumps({"paths": {"/api/v1/admin/users": {"get": {}}, "/api/v1/uploads/file": {"post": {}}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="OWASP API9 inventory gap"):
+        _validate_phase_exit(eng, "PT-102", "[x]")
+    note = eng / "evidence" / "vuln-research" / "untested-routes.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("admin and uploads deferred out-of-scope for this test.\n", encoding="utf-8")
+    _validate_phase_exit(eng, "PT-102", "[x]")

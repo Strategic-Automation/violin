@@ -298,6 +298,28 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
         if unresolved:
             close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
         else:
+            untested_note = engagement / "evidence" / "vuln-research" / "untested-routes.md"
+            if not (untested_note.is_file() and untested_note.stat().st_size > 0):
+                from ..orchestrator import discover_schema_families
+
+                untested_families = [
+                    fam for fam in discover_schema_families(engagement) if fam["untested_ops"]
+                ]
+                if untested_families:
+                    summary = ", ".join(
+                        f"{fam['family']}({len(fam['untested_ops'])})" for fam in untested_families
+                    )
+                    total_untested = sum(len(fam["untested_ops"]) for fam in untested_families)
+                    sample_ops = ", ".join(
+                        op for fam in untested_families[:3] for op in fam["untested_ops"][:2]
+                    )
+                    close_errors.append(
+                        f"OWASP API9 inventory gap: {total_untested} discovered OpenAPI/Swagger "
+                        f"operation(s) have no execution receipt across families: {summary} "
+                        f"(e.g. {sample_ops}). Dispatch untested families in parallel batches of "
+                        "up to 4 via native delegate_task under violin_guard (no canary needed), "
+                        "or save a brief justification in evidence/vuln-research/untested-routes.md."
+                    )
             untested_disposals: list[str] = []
             for item in board:
                 if item.canonical_status() != "Rejected":
