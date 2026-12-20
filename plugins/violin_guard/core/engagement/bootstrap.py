@@ -75,6 +75,8 @@ _ARTIFACT_DIRECTORIES = (
     "evidence/reporting",
     "evidence/retrospective",
     "evidence/executions",
+    "reporting",
+    "retrospective",
 )
 
 
