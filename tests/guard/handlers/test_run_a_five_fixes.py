@@ -161,3 +161,12 @@ def test_submit_finding_supersedes_replaces_legacy_record(tmp_path: Path, monkey
     assert second["match_basis"] == "supersedes"
     assert second["receipt_paths"] == [r2]
     assert len(findings.load_findings(eng)) == 1
+
+
+def test_registry_invalid_arguments_includes_readable_error_summary() -> None:
+    from plugins.violin_guard.registry import TOOL_DEFINITIONS, _validated_handler
+
+    defn = next(t for t in TOOL_DEFINITIONS if t.name == "violin_record_ptt")
+    resp = json.loads(_validated_handler(defn)({"bogus": 1}))
+    assert resp["status"] == "invalid_arguments"
+    assert isinstance(resp["error"], str) and "bogus" in resp["error"] or "required" in resp["error"]

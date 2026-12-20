@@ -194,10 +194,16 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
                 exclude_unset=definition.model is schemas.RecordHypothesisArgsModel
             )
         except ValidationError as exc:
+            errs = exc.errors(include_input=False, include_url=False)
+            summary = "; ".join(
+                f"{'.'.join(str(p) for p in e.get('loc', ())) or 'args'}: {e.get('msg', 'invalid')}"
+                for e in errs
+            )
             return json.dumps(
                 {
                     "status": "invalid_arguments",
-                    "errors": exc.errors(include_input=False, include_url=False),
+                    "error": summary,
+                    "errors": errs,
                 },
                 ensure_ascii=False,
                 default=str,
