@@ -604,9 +604,13 @@ def _probe_tools_and_paths(
         "cli_environment_helper_exists": probe_set.is_file(cli_env_helper),
         "recommended_python": project_venv_python or sys_exe,
         "recommended_command": (
-            f"{project_venv_python} scripts/violin_guard.py"
-            if project_venv_python
-            else f"{sys_exe} scripts/violin_guard.py"
+            f"uv run --project {repo_root} python scripts/violin_guard.py"
+            if uv_available
+            else (
+                f"{project_venv_python} scripts/violin_guard.py"
+                if project_venv_python
+                else f"{sys_exe} scripts/violin_guard.py"
+            )
         ),
         "remediation": (
             None

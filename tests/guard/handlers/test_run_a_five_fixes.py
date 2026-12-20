@@ -275,3 +275,9 @@ def test_status_surfaces_untested_openapi_operations_in_vuln_research(tmp_path: 
     assert ops["total"] == 2
     assert ops["untested_count"] == 1
     assert ops["sample"] == ["DELETE /api/v1/admin/users/{id}"]
+
+
+def test_opaque_script_warning_flags_wrapper_scripts_only() -> None:
+    assert exec_handlers._opaque_script_warning("sh evidence/vuln-research/probe-auth.sh")
+    assert exec_handlers._opaque_script_warning("bash /tmp/req.sh GET /api/v1/users/")
+    assert exec_handlers._opaque_script_warning("curl -isS https://example.test/api/v1/users/") is None

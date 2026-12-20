@@ -29,6 +29,26 @@ from .base import (
 )
 
 _MAX_COMMAND_FILE_BYTES = 64 * 1024
+_OPAQUE_SCRIPT_RE = None
+
+
+def _opaque_script_warning(command: str) -> str | None:
+    """Warn when a target command wraps HTTP probes inside an opaque script file."""
+    import re
+
+    global _OPAQUE_SCRIPT_RE
+    if _OPAQUE_SCRIPT_RE is None:
+        _OPAQUE_SCRIPT_RE = re.compile(
+            r"(?:^|[;&|]\s*)(?:sh|bash|zsh|dash|python3?|node)\s+['\"]?[^\s'\"]+\.(?:sh|py|js|mjs|cjs)\b",
+            re.IGNORECASE,
+        )
+    if _OPAQUE_SCRIPT_RE.search(command):
+        return (
+            "Opaque script wrapper detected: the signed receipt records only the script filename, "
+            "not the exact target URL, HTTP method, or payload. Prefer direct curl -isS commands "
+            "via violin_exec / violin_exec_burst so receipts stay self-contained and reproducible."
+        )
+    return None
 
 
 def _shell_syntax_error(command: str) -> str | None:
@@ -204,6 +224,9 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             preflight_warnings = _stdout_only_output_warnings(
                 args["command"], args.get("evidence_outputs")
             )
+            wrapper_warning = _opaque_script_warning(args["command"])
+            if wrapper_warning:
+                preflight_warnings.append(wrapper_warning)
             if preflight_warnings:
                 extra["warnings"] = preflight_warnings
         if (
