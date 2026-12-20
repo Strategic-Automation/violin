@@ -65,10 +65,34 @@ def test_batch_multi_create_returns_distinct_sequential_ids_in_input_order(tmp_p
     assert response["status"] == "ok"
     assert response["count"] == 4
     assert response["results"] == [
-        {"index": 0, "id": "001", "action": "created", "status": "Candidate"},
-        {"index": 1, "id": "002", "action": "created", "status": "Likely"},
-        {"index": 2, "id": "005", "action": "created", "status": "Candidate"},
-        {"index": 3, "id": "003", "action": "created", "status": "Candidate"},
+        {
+            "index": 0,
+            "id": "001",
+            "action": "created",
+            "status": "Candidate",
+            "routed_skill": "identity-auth",
+        },
+        {
+            "index": 1,
+            "id": "002",
+            "action": "created",
+            "status": "Likely",
+            "routed_skill": "web-app",
+        },
+        {
+            "index": 2,
+            "id": "005",
+            "action": "created",
+            "status": "Candidate",
+            "routed_skill": "web-app",
+        },
+        {
+            "index": 3,
+            "id": "003",
+            "action": "created",
+            "status": "Candidate",
+            "routed_skill": "pentest",
+        },
     ]
 
     board = tmp_path / "hypotheses.md"
@@ -135,8 +159,20 @@ def test_batch_mixed_create_and_update_preserves_omitted_fields(tmp_path: Path) 
     assert batch["status"] == "ok"
     assert batch["count"] == 2
     assert batch["results"] == [
-        {"index": 0, "id": "001", "action": "updated", "status": "Validated"},
-        {"index": 1, "id": "002", "action": "created", "status": "Candidate"},
+        {
+            "index": 0,
+            "id": "001",
+            "action": "updated",
+            "status": "Validated",
+            "routed_skill": "web-app",
+        },
+        {
+            "index": 1,
+            "id": "002",
+            "action": "created",
+            "status": "Candidate",
+            "routed_skill": "web-app",
+        },
     ]
 
     board = tmp_path / "hypotheses.md"
@@ -377,9 +413,27 @@ def test_batch_preserves_sections_unrelated_records_and_extra_table_columns(
     assert resp["status"] == "ok"
     assert write_calls == 1
     assert resp["results"] == [
-        {"index": 0, "id": "002", "action": "updated", "status": "Likely"},
-        {"index": 1, "id": "003", "action": "created", "status": "Candidate"},
-        {"index": 2, "id": "004", "action": "created", "status": "Candidate"},
+        {
+            "index": 0,
+            "id": "002",
+            "action": "updated",
+            "status": "Likely",
+            "routed_skill": "pentest",
+        },
+        {
+            "index": 1,
+            "id": "003",
+            "action": "created",
+            "status": "Candidate",
+            "routed_skill": "pentest",
+        },
+        {
+            "index": 2,
+            "id": "004",
+            "action": "created",
+            "status": "Candidate",
+            "routed_skill": "pentest",
+        },
     ]
 
     persisted = board.read_text(encoding="utf-8")
@@ -488,8 +542,20 @@ def test_lost_response_retry_with_explicit_id_is_idempotent_and_documented(tmp_p
     )
     assert retry["status"] == "ok"
     assert retry["results"] == [
-        {"index": 0, "id": "001", "action": "updated", "status": "Candidate"},
-        {"index": 1, "id": "002", "action": "updated", "status": "Candidate"},
+        {
+            "index": 0,
+            "id": "001",
+            "action": "updated",
+            "status": "Candidate",
+            "routed_skill": "pentest",
+        },
+        {
+            "index": 1,
+            "id": "002",
+            "action": "updated",
+            "status": "Candidate",
+            "routed_skill": "pentest",
+        },
     ]
     records = hypotheses.parse_hypotheses(tmp_path / "hypotheses.md")
     assert [r.id for r in records] == ["001", "002"]

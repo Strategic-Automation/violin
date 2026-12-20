@@ -38,8 +38,8 @@ class RecordPttArgsModel(BaseModel):
     skill: str = Field(
         "",
         description=(
-            "Selected Violin skill. Optional in VULN_RESEARCH/EXPLOITATION when hypothesis_id "
-            "is supplied (auto-routed from the hypothesis vuln_class)."
+            "Selected Violin skill on every PTT update. Optional in VULN_RESEARCH/EXPLOITATION "
+            "when hypothesis_id is supplied (auto-routed from the hypothesis vuln_class)."
         ),
     )
     technique: str = Field(..., description="Concrete technique required on every PTT update")
