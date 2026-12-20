@@ -383,9 +383,9 @@ def handle_status(args, **kwargs):
     lanes_dir = Path(eng_dir) / "state" / "lanes"
     worker_lane_count = sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0
     orchestration_hint = (
-        "No worker lanes spawned yet in this engagement; delegate independent artifact "
-        "reviews, secondary-route checks, domain probes, and proof-capture tasks via "
-        "violin_worker_spawn (researcher/prober) and collect with violin_worker_collect."
+        "No sub-agent lanes recorded yet; Hermes native `delegate_task` (or optional "
+        "`violin_worker_spawn`/`violin_worker_collect`) works under violin_guard and "
+        "inherits the active task skill binding read-only — see references/platform-delegation.md."
         if current_phase in {"RECON", "VULN_RESEARCH", "EXPLOITATION"} and worker_lane_count == 0
         else ""
     )

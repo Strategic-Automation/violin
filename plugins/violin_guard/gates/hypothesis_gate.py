@@ -145,7 +145,7 @@ def check_skill_binding(
 ) -> HypothesisResult:
     """Require a delivered, current-context receipt binding for target work."""
     result = HypothesisResult()
-    binding = get_binding(eng_dir, task_id)
+    binding = get_binding(eng_dir, task_id, session_id)
     if not binding:
         result.add_error(
             f"skill receipt binding missing for active task {task_id} — "
@@ -153,18 +153,25 @@ def check_skill_binding(
             "this task), then re-run the command in the same session."
         )
         return result
-    if binding.get("session_id") != session_id:
+    from ..core.engagement import sessions as _sessions
+
+    owner_session = str(binding.get("session_id") or "")
+    inherited_by_child = (
+        owner_session != session_id
+        and bool(owner_session)
+        and _sessions.parent_of(eng_dir, session_id) == owner_session
+    )
+    if owner_session != session_id and not inherited_by_child:
         result.add_error(
             "skill receipt binding belongs to a different session — re-view the "
-            "skill in THIS session (skill_view) so the binding is re-issued here, "
-            "or pass the original session_id."
+            "skill in THIS session (skill_view) so the binding is re-issued here."
         )
-    # Generation is tracked per session: compare the binding against the
-    # named session's own context entry, never the legacy global pointer, and
-    # fail closed when that entry is absent or malformed.
+    # Generation is tracked per session: compare against the binding owner's
+    # context (parent's context when a verified child inherits it read-only).
     skills_doc = state.read_json(eng_dir / "state" / "skills.json")
     contexts = skills_doc.get("contexts")
-    entry = contexts.get(session_id) if isinstance(contexts, dict) else None
+    gen_session = owner_session if inherited_by_child else session_id
+    entry = contexts.get(gen_session) if isinstance(contexts, dict) else None
     if not isinstance(entry, dict):
         result.add_error(
             "skill context is missing for this session — prepare the selected "
