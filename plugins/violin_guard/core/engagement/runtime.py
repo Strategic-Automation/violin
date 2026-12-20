@@ -131,7 +131,15 @@ def reserve_sync_credit(
         current = sync.credit
         credit = max(0, current if current is not None else sync_credit_limit(phase))
         if credit < count:
-            raise ValueError(f"insufficient sync credit for burst: need {count}, have {credit}")
+            hint = (
+                f" (review pending batch {sync.pending.batch_id} with violin_review_batch to refresh credit)"
+                if sync.pending is not None
+                else ""
+            )
+            raise ValueError(
+                f"insufficient sync credit for burst: need {count}, have {credit} "
+                f"(can run <= {credit} command(s) now){hint}"
+            )
         if sync.reservations:
             raise ValueError(
                 "sync reservation still awaiting execution accounting; recover it before another burst"
