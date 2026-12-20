@@ -47,6 +47,35 @@ def _record_fingerprint(title: str, summary: str, stored_fp: str = "") -> str:
     return compute_finding_fingerprint(title=title, summary=summary)
 
 
+_SLASH_METHODS_RE = re.compile(
+    r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*/\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b",
+    re.IGNORECASE,
+)
+_TITLE_PATH_RE = re.compile(r"(?<![A-Za-z0-9._-])/(?:[A-Za-z0-9._~{}-]+/)+[A-Za-z0-9._~{}-]*")
+_PLURAL_SURFACE_RE = re.compile(r"\b(?:parameters|params|endpoints|routes)\b", re.IGNORECASE)
+_COMMA_AND_LIST_RE = re.compile(
+    r"\b[A-Za-z0-9_-]+,\s+[A-Za-z0-9_-]+(?:,\s*[A-Za-z0-9_-]+)*,?\s+and\s+[A-Za-z0-9_-]+\b"
+)
+
+
+def bundling_warnings(title: str) -> list[str]:
+    """Flag generic signs that a finding title bundles multiple distinct flaws."""
+    text = (title or "").strip()
+    if not text:
+        return []
+    found: list[str] = []
+    if _SLASH_METHODS_RE.search(text):
+        found.append("title combines multiple HTTP methods")
+    paths = list(dict.fromkeys(m.rstrip("/").lower() for m in _TITLE_PATH_RE.findall(text)))
+    if len(paths) >= 2:
+        found.append(f"title names {len(paths)} distinct paths ({', '.join(paths[:4])})")
+    if _PLURAL_SURFACE_RE.search(text):
+        found.append("title uses plural target surface nouns (parameters/params/endpoints/routes)")
+    if _COMMA_AND_LIST_RE.search(text):
+        found.append("title lists three or more items together")
+    return found
+
+
 def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
     """Load one canonical record per vulnerability for an engagement."""
     engagement = state.resolve_eng_dir(eng_dir)
@@ -359,6 +388,7 @@ def submit_finding(
             # verification response surface them instead of hiding the staleness.
             "stale_evidence": sorted(stale_paths),
             "warnings": _proof_byte_warnings(engagement, verified_paths, record["evidence_paths"]),
+            "bundling_warnings": bundling_warnings(title),
         }
 
 

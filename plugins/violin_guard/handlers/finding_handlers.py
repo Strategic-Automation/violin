@@ -17,10 +17,19 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         evidence_paths=args.get("evidence_paths") or [],
     )
     warnings = list(result.get("warnings") or [])
+    bundling = list(result.get("bundling_warnings") or [])
     # Sealed files a cited receipt no longer authenticates. Per-file semantics
     # keep the finding valid on its intact evidence, but the stale paths are
     # reported so the operator sees which sealed artifacts went stale.
     stale_evidence = list(result.get("stale_evidence") or [])
+    extra: dict[str, object] = {}
+    if bundling:
+        extra["bundling_warnings"] = bundling
+        extra["atomic_hint"] = (
+            "Possible bundled finding detected. Split into one standalone "
+            "violin_submit_finding call per distinct endpoint, HTTP method, "
+            "parameter, or root cause before closing REPORTING."
+        )
     return _json(
         "ok",
         finding_id=result["finding_id"],
@@ -34,4 +43,5 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         stale_evidence_count=len(stale_evidence),
         evidence_complete=not warnings,
         warnings=warnings,
+        **extra,
     )
