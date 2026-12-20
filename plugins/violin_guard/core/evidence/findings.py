@@ -309,6 +309,7 @@ def submit_finding(
     summary: str,
     receipt_paths: list[str],
     evidence_paths: list[str] | None = None,
+    supersedes: str | None = None,
 ) -> dict[str, Any]:
     """Persist one engagement finding with authenticated execution evidence."""
     engagement = state.resolve_eng_dir(eng_dir)
@@ -340,19 +341,28 @@ def submit_finding(
         fingerprint = compute_finding_fingerprint(title=title, summary=summary)
         match_basis = ""
         index = None
-        for position, stored in enumerate(records):
-            if _identity(str(stored.get("title") or "")) == _identity(title):
-                index, match_basis = position, "title"
-                break
-            stored_fp = _record_fingerprint(
-                str(stored.get("title") or ""),
-                str(stored.get("summary") or ""),
-                str(stored.get("fingerprint") or ""),
-            )
-            if fingerprint and stored_fp == fingerprint:
-                index, match_basis = position, "fingerprint"
-                break
+        if supersedes:
+            for position, stored in enumerate(records):
+                if str(stored.get("finding_id") or "") == supersedes:
+                    index, match_basis = position, "supersedes"
+                    break
+            if index is None:
+                raise ValueError(f"supersedes target {supersedes!r} was not found")
+        if index is None:
+            for position, stored in enumerate(records):
+                if _identity(str(stored.get("title") or "")) == _identity(title):
+                    index, match_basis = position, "title"
+                    break
+                stored_fp = _record_fingerprint(
+                    str(stored.get("title") or ""),
+                    str(stored.get("summary") or ""),
+                    str(stored.get("fingerprint") or ""),
+                )
+                if fingerprint and stored_fp == fingerprint:
+                    index, match_basis = position, "fingerprint"
+                    break
         previous = records[index] if index is not None else {}
+        replacing = match_basis == "supersedes"
         record = {
             "schema_version": 1,
             "finding_id": previous.get("finding_id") or _next_finding_id(records),
@@ -360,18 +370,24 @@ def submit_finding(
             "severity": severity,
             "summary": summary.strip(),
             "status": "validated",
-            "receipt_paths": list(
-                dict.fromkeys([*previous.get("receipt_paths", ()), *normalized_receipts])
+            "receipt_paths": (
+                normalized_receipts
+                if replacing
+                else list(dict.fromkeys([*previous.get("receipt_paths", ()), *normalized_receipts]))
             ),
-            "evidence_paths": list(
-                dict.fromkeys([*previous.get("evidence_paths", ()), *saved_evidence])
+            "evidence_paths": (
+                saved_evidence
+                if replacing
+                else list(dict.fromkeys([*previous.get("evidence_paths", ()), *saved_evidence]))
             ),
-            "execution_ids": list(
-                dict.fromkeys([*previous.get("execution_ids", ()), *execution_ids])
+            "execution_ids": (
+                execution_ids
+                if replacing
+                else list(dict.fromkeys([*previous.get("execution_ids", ()), *execution_ids]))
             ),
             "created_at": previous.get("created_at") or datetime.now(UTC).isoformat(),
             "engagement_id": engagement.name,
-            "fingerprint": previous.get("fingerprint") or fingerprint,
+            "fingerprint": fingerprint if replacing else (previous.get("fingerprint") or fingerprint),
         }
         record = schemas.FindingRecordModel.model_validate(record).model_dump()
         if index is None:

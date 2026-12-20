@@ -15,6 +15,7 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         summary=args["summary"],
         receipt_paths=args["receipt_paths"],
         evidence_paths=args.get("evidence_paths") or [],
+        supersedes=args.get("supersedes"),
     )
     warnings = list(result.get("warnings") or [])
     bundling = list(result.get("bundling_warnings") or [])

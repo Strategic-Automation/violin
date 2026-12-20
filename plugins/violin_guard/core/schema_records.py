@@ -134,6 +134,13 @@ class RecordDispositionsArgsModel(BaseModel):
         max_length=MAX_RECORD_BATCH_SIZE,
         description="Batch of 1-25 disposition entries validated atomically before persistence.",
     )
+    allow_partial: bool = Field(
+        default=False,
+        description=(
+            "When true, persist valid entries even if other entries fail validation, "
+            "returning rejected items separately."
+        ),
+    )
 
     @field_validator("eng_dir", mode="after")
     @classmethod

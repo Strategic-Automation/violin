@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import math
 import os
+import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -27,6 +29,42 @@ from .base import (
 )
 
 _MAX_COMMAND_FILE_BYTES = 64 * 1024
+
+
+def _shell_syntax_error(command: str) -> str | None:
+    """Return a concise shell syntax error via ``bash -n`` before consuming sync credit."""
+    bash_exe = shutil.which("bash")
+    if not bash_exe:
+        return None
+    try:
+        proc = subprocess.run(
+            [bash_exe, "-n"],
+            input=command,
+            text=True,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode == 0:
+        return None
+    return (proc.stderr or proc.stdout or f"shell syntax error (exit {proc.returncode})").strip()
+
+
+def _stdout_only_output_warnings(command: str, evidence_outputs: list[str] | None) -> list[str]:
+    """Warn when a declared evidence_outputs path is never named in the command text."""
+    warnings: list[str] = []
+    for raw in evidence_outputs or []:
+        rel = str(raw).strip()
+        if not rel:
+            continue
+        if rel not in command and Path(rel).name not in command:
+            warnings.append(
+                f"evidence_outputs path {rel!r} does not appear in command text; "
+                "ensure the command writes that file (e.g. redirect stdout with '> path')."
+            )
+    return warnings
 
 
 def _foreground_deadline() -> float | None:
@@ -160,8 +198,13 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             else ""
         )
         extra: dict[str, Any] = {}
+        preflight_warnings = _stdout_only_output_warnings(
+            args["command"], args.get("evidence_outputs")
+        )
         if res.get("evidence_warning"):
-            extra["warnings"] = [str(res["evidence_warning"])]
+            preflight_warnings.append(str(res["evidence_warning"]))
+        if preflight_warnings:
+            extra["warnings"] = preflight_warnings
         if (
             args.get("reduce_output")
             and execution_status in REVIEWABLE_RECEIPT_STATUSES
@@ -685,6 +728,21 @@ def handle_exec_burst(args: dict, **kwargs):
             "target": args.get("target"),
             "is_burst": True,
         }
+        syntax_err = _shell_syntax_error(cmd)
+        if syntax_err:
+            return _json(
+                "denied",
+                executed=0,
+                results=[
+                    {
+                        "index": idx + 1,
+                        "command": cmd,
+                        "status": "syntax_error",
+                        "errors": [syntax_err],
+                    }
+                ],
+                reason=f"command [{idx + 1}] shell syntax error (no sync credit consumed): {syntax_err}",
+            )
         cmd_result = _check_command_internal(cmd_args)
         exit_code = cmd_result.exit_code()
         status_name = "ok" if exit_code == 0 else "review" if exit_code == 2 else "block"

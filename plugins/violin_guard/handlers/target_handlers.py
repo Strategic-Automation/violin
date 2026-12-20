@@ -392,6 +392,12 @@ def handle_status(args, **kwargs):
     lane_summary = _build_lane_summary(
         eng_dir, args, kwargs, active=active, pending=pending, credit=credit
     )
+    recon_checklist_missing: list[str] = []
+    if current_phase == "RECON":
+        from .ptt_gates import recon_exit_missing
+
+        with contextlib.suppress(Exception):
+            recon_checklist_missing = recon_exit_missing(Path(eng_dir), force=True)
     payload: dict[str, object] = {
         "engagement": str(eng_dir),
         "assessment_depth": assessment_depth,
@@ -405,6 +411,7 @@ def handle_status(args, **kwargs):
             "EXPLOITATION PTT task"
         ),
         "phase_requirements": phase_requirements,
+        **({"recon_checklist_missing": recon_checklist_missing} if recon_checklist_missing else {}),
         "blockers": blockers,
         "pending_batch": {
             "batch_id": (pending or {}).get("batch_id"),
