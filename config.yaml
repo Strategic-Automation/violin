@@ -174,7 +174,7 @@ approvals:
     # full-path) while admitting benign discovery and benign pipes that merely
     # contain "sh" after a pipe (e.g. `... | grep -i shop`). The previous
     # overbroad "*curl*|*sh*" / "*wget*|*sh*" fnmatch globs were removed here
-    # (issue #252) because they cost a known class of false positives; the AST
+    # because they cost a known class of false positives; the AST
     # gate supersedes them without losing the security floor.
 
 security:
@@ -189,7 +189,7 @@ updates:
   backup_keep: 5
   non_interactive_local_changes: stash
 
-_config_version: 46
+_config_version: 59
 
 group_sessions_per_user: true
 

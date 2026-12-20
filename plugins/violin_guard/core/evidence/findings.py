@@ -294,7 +294,7 @@ def _proof_byte_warnings(
     )
     return [
         f"{lead} This warning does not block submission. Attach an authenticated "
-        "saved response file via evidence_paths, or make one decisive curl -i "
+        "saved response file via evidence_paths, or make one decisive curl -isS "
         "request through violin_exec and cite its receipt. Automatic -i capture "
         "applies only to supported shell HTTP clients, not arbitrary Python or "
         "other scripts."

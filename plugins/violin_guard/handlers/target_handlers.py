@@ -266,6 +266,8 @@ def _load_status_callback_route(eng_dir: Path) -> dict:
         return summary
     if not isinstance(loaded, dict):
         return diagnose_callback_route({})
+    if not _callback_hosts(loaded):
+        return {"status": "not_configured", "callback_hosts": [], "warnings": []}
     return diagnose_callback_route(loaded)
 
 

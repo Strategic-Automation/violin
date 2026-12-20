@@ -11,7 +11,9 @@ from pydantic import BaseModel, ValidationError
 
 from . import handlers
 from .core import schemas
+from .core.skills.skill_view import set_skill_view_dispatcher
 from .hooks import (
+    _get_session_engagement,
     _on_session_finalize_hook,
     _on_session_reset_hook,
     _post_compaction_hook,
@@ -22,6 +24,7 @@ from .hooks import (
     _subagent_stop_hook,
     _transform_tool_result_hook,
     set_in_delegated_child_resolver,
+    set_plugin_state_store,
 )
 
 
@@ -219,6 +222,23 @@ def register(ctx: Any) -> None:
     """Called once by the plugin loader during discovery."""
     handlers.set_subagent_lifecycle_resolver(lambda: getattr(ctx, "subagent_lifecycle", None))
     set_in_delegated_child_resolver(getattr(ctx, "in_delegated_child", None))
+    set_plugin_state_store(getattr(ctx, "state", None))
+    dispatch_tool = getattr(ctx, "dispatch_tool", None)
+    if callable(dispatch_tool):
+        set_skill_view_dispatcher(
+            lambda skill, task_id=None: dispatch_tool(
+                "skill_view",
+                {"name": skill, **({"task_id": task_id} if task_id else {})},
+            )
+        )
+    register_session_env = getattr(ctx, "register_session_env", None)
+    if callable(register_session_env):
+        register_session_env(
+            ["ENG_DIR"],
+            lambda session_id: (
+                {"ENG_DIR": hit} if (hit := _get_session_engagement(session_id)) else {}
+            ),
+        )
     for definition in TOOL_DEFINITIONS:
         ctx.register_tool(
             name=definition.name,

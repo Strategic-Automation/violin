@@ -75,6 +75,16 @@ def _engagement_keys(session_id: object, conversation_id: object = None) -> tupl
     return tuple(dict.fromkeys(key for key in ordered if key))
 
 
+_PLUGIN_STATE_STORE: Any = None
+_PLUGIN_STATE_KEY = "session_engagements"
+
+
+def set_plugin_state_store(store: Any) -> None:
+    """Bind Hermes ``ctx.state`` for durable session-to-engagement associations."""
+    global _PLUGIN_STATE_STORE
+    _PLUGIN_STATE_STORE = store
+
+
 def _record_session_engagement(
     session_id: object, eng_dir: object, conversation_id: object = None
 ) -> None:
@@ -89,14 +99,35 @@ def _record_session_engagement(
                 _SESSION_ENGAGEMENTS.pop(key, None)
         for key in keys:
             _SESSION_ENGAGEMENTS[key] = ed
+    if _PLUGIN_STATE_STORE is not None:
+        with contextlib.suppress(Exception):
+            current = _PLUGIN_STATE_STORE.get(_PLUGIN_STATE_KEY, {})
+            mapping = dict(current) if isinstance(current, dict) else {}
+            for key in keys:
+                mapping[key] = ed
+            if len(mapping) > _MAX_SESSION_ENGAGEMENTS:
+                for old in list(mapping.keys())[:-_MAX_SESSION_ENGAGEMENTS]:
+                    mapping.pop(old, None)
+            _PLUGIN_STATE_STORE.set(_PLUGIN_STATE_KEY, mapping)
 
 
 def _get_session_engagement(session_id: object, conversation_id: object = None) -> str:
-    for key in _engagement_keys(session_id, conversation_id):
+    keys = _engagement_keys(session_id, conversation_id)
+    for key in keys:
         with _SESSION_ENGAGEMENTS_LOCK:
             hit = _SESSION_ENGAGEMENTS.get(key, "")
         if hit:
             return hit
+    if _PLUGIN_STATE_STORE is not None and keys:
+        with contextlib.suppress(Exception):
+            current = _PLUGIN_STATE_STORE.get(_PLUGIN_STATE_KEY, {})
+            if isinstance(current, dict):
+                for key in keys:
+                    hit = str(current.get(key) or "")
+                    if hit:
+                        with _SESSION_ENGAGEMENTS_LOCK:
+                            _SESSION_ENGAGEMENTS[key] = hit
+                        return hit
     return ""
 
 

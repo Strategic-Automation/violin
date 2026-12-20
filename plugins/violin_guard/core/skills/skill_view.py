@@ -25,11 +25,21 @@ try:
 except ImportError:
     _hermes_skill_view = None
 
+_SKILL_VIEW_DISPATCHER: Callable[..., Any] | None = None
+
+
+def set_skill_view_dispatcher(dispatcher: Callable[..., Any] | None) -> None:
+    """Bind Hermes ``ctx.dispatch_tool('skill_view', ...)`` for host-isolated execution."""
+    global _SKILL_VIEW_DISPATCHER
+    _SKILL_VIEW_DISPATCHER = dispatcher
+
+
 __all__ = [
     "HermesSkillViewAdapter",
     "SkillViewReservation",
     "finish_skill_view",
     "reserve_skill_view",
+    "set_skill_view_dispatcher",
 ]
 
 
@@ -52,7 +62,7 @@ class HermesSkillViewAdapter:
 
     def view(self, skill: str, task_id: str | None = None) -> SkillViewResult:
         try:
-            view = self._view or _hermes_skill_view
+            view = self._view or _SKILL_VIEW_DISPATCHER or _hermes_skill_view
             if view is None:
                 return SkillViewResult(
                     False, error="skill_view unavailable: tools.skills_tool not found"
