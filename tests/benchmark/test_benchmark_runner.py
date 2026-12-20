@@ -55,7 +55,9 @@ def test_benchmark_runner_passes_explicit_provider_to_hermes(
     assert main() == 0
     output = capsys.readouterr().out
     assert "--provider openrouter" in output
-    assert "route every target request, including scripted traffic, through `violin_exec`" in output
+    assert "Perform an authorized security assessment of" in output
+    assert "never bundle" not in output
+    assert "route every target request" not in output
 
 
 def test_run_manifest_uses_explicit_source_metadata_without_git(
