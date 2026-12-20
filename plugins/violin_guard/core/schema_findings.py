@@ -35,7 +35,8 @@ class FindingClaimModel(BaseModel):
         description=(
             "Optional engagement-relative saved output files under evidence/ that hold the "
             "decisive request/response body (e.g. the exact payload or PII the receipt's "
-            "stdout only references). Cite the saved bytes supporting the vulnerability claim."
+            "stdout only references). Each entry must be sealed by a receipt cited in "
+            "receipt_paths in this same call; re-submitting a matching finding updates it in place."
         ),
     )
 
