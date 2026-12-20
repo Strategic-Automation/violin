@@ -198,13 +198,14 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             else ""
         )
         extra: dict[str, Any] = {}
-        preflight_warnings = _stdout_only_output_warnings(
-            args["command"], args.get("evidence_outputs")
-        )
         if res.get("evidence_warning"):
-            preflight_warnings.append(str(res["evidence_warning"]))
-        if preflight_warnings:
-            extra["warnings"] = preflight_warnings
+            extra["warnings"] = [str(res["evidence_warning"])]
+        else:
+            preflight_warnings = _stdout_only_output_warnings(
+                args["command"], args.get("evidence_outputs")
+            )
+            if preflight_warnings:
+                extra["warnings"] = preflight_warnings
         if (
             args.get("reduce_output")
             and execution_status in REVIEWABLE_RECEIPT_STATUSES
