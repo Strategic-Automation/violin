@@ -81,6 +81,12 @@ def normalize_http_proof_flags(command: str) -> str:
                 for token in tokens
             ):
                 capture_flag = "-w 'HTTP %{http_code}\\n'"
+            elif any(
+                tok.lower().endswith(".json") and (prev in {">", ">>"} or tok.startswith(">"))
+                for prev, tok in zip(["", *tokens], tokens, strict=False)
+            ):
+                # Never corrupt redirected JSON artifacts (e.g. openapi.json) with HTTP headers.
+                capture_flag = "-w '%{stderr}HTTP/%{http_version} %{http_code}\\n'"
         insertion = (segment.span[0] + client_match.end(), f" {capture_flag}")
         if insertion not in insertions:
             insertions.append(insertion)

@@ -172,7 +172,16 @@ def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, An
             "before browser or target activity is allowed"
         )
     tasks = ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md")
-    active = ptt.find_active_task(tasks)
+    active = None
+    if session_id:
+        caller_lane = sessions.lane_for_session(eng_dir, session_id)
+        if caller_lane != state.DEFAULT_LANE:
+            lane_info = state.get_lane(eng_dir, caller_lane) or {}
+            lane_task_id = str(lane_info.get("task_id") or "").strip()
+            if lane_task_id:
+                active = ptt.find_task_by_id(tasks, lane_task_id)
+    if active is None:
+        active = ptt.find_active_task(tasks)
     if not active:
         return "target activity requires exactly one active [~] PTT task"
     if not hook_session:
@@ -491,11 +500,21 @@ def _subagent_start_hook(
     parent = str(parent_session_id or "").strip()
     child = str(child_session_id or "").strip()
     if not parent or not child:
+        _LOGGER.warning(
+            "subagent_start missing session id (parent=%r, child=%r); lineage skipped",
+            parent,
+            child,
+        )
         return
     eng_dir = str(kwargs.get("eng_dir") or "") or _get_session_engagement(
         parent, kwargs.get("conversation_id")
     )
     if not eng_dir:
+        _LOGGER.warning(
+            "subagent_start could not resolve eng_dir for parent=%r child=%r; lineage skipped",
+            parent,
+            child,
+        )
         return
     _record_session_engagement(child, eng_dir, kwargs.get("conversation_id"))
     try:

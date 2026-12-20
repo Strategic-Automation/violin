@@ -127,7 +127,7 @@ def reserve_sync_credit(
         raise ValueError("a sync reservation must contain at least one command")
 
     def reserve(runtime: RuntimeState) -> str:
-        sync = _require_lane_sync(runtime, lane_id)
+        sync = _lane_or_create_sync(runtime, lane_id)
         current = sync.credit
         credit = max(0, current if current is not None else sync_credit_limit(phase))
         if credit < count:

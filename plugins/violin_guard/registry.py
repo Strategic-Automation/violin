@@ -240,6 +240,20 @@ def register(ctx: Any) -> None:
                 {"ENG_DIR": hit} if (hit := _get_session_engagement(session_id)) else {}
             ),
         )
+    register_system_prompt_section = getattr(ctx, "register_system_prompt_section", None)
+    if callable(register_system_prompt_section):
+        register_system_prompt_section(
+            "violin_orchestration",
+            (
+                "Violin multi-wave workflow: (1) complete exhaustive RECON in state/ptt.md "
+                "(status='[ ]' for planned sweeps); (2) fan out independent API families, JS/schema "
+                "analysis, and workflow probes in parallel via delegate_task under violin_guard "
+                "(direct curl -isS, never opaque wrapper scripts); (3) submit one atomic "
+                "violin_submit_finding per distinct flaw; (4) run a pre-closeout audit covering "
+                "every Validated hypothesis and untested schema operation."
+            ),
+            position="after_memory",
+        )
     for definition in TOOL_DEFINITIONS:
         ctx.register_tool(
             name=definition.name,

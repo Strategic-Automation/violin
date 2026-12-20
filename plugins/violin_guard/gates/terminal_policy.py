@@ -339,6 +339,10 @@ def _violin_admin_subcommand(seg: CommandSegment) -> str:
     script_index = None
     for index, word in enumerate(words):
         script = word.replace("\\", "/").removeprefix("./")
+        if script == "scripts/generate-closeout.py" or script.endswith(
+            "/scripts/generate-closeout.py"
+        ):
+            return "generate-closeout"
         if script == "scripts/violin_guard.py" or script.endswith("/scripts/violin_guard.py"):
             script_index = index
             break

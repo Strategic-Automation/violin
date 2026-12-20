@@ -446,6 +446,20 @@ def handle_status(args, **kwargs):
     elif current_phase == "VULN_RESEARCH":
         with contextlib.suppress(Exception):
             untested_schema_ops = _untested_schema_operations(Path(eng_dir))
+            if untested_schema_ops:
+                from ..orchestrator import build_wave_plan
+
+                plan = build_wave_plan(Path(eng_dir), "")
+                wave2 = next((w for w in plan["waves"] if w["name"] == "api_families"), None)
+                if wave2 and wave2["lanes"]:
+                    untested_schema_ops["recommended_lanes"] = [
+                        {
+                            "lane_id": lane["lane_id"],
+                            "skill": lane["skill"],
+                            "op_count": len(lane.get("operations") or []),
+                        }
+                        for lane in wave2["lanes"]
+                    ]
     payload: dict[str, object] = {
         "engagement": str(eng_dir),
         "assessment_depth": assessment_depth,

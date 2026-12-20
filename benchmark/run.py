@@ -115,6 +115,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Initialize engagement directory and print commands without executing Hermes CLI",
     )
     parser.add_argument(
+        "--orchestrate",
+        action="store_true",
+        help="Run deterministic 4-wave surface-driven orchestration (recon -> API families -> client/workflow -> closeout audit)",
+    )
+    parser.add_argument(
         "--target-isolation-id",
         default="",
         help="Target identity, e.g. escape-duck-store-online:<UTC launch time> (not a reset)",
@@ -437,6 +442,63 @@ def _profile_usage(
     return usage
 
 
+def _wave_prompt(wave: dict, eng_dir: Path, target: str) -> str:
+    """Build a generic wave kickoff prompt from discovered lane specs (zero target rules)."""
+    lines = [
+        f"Continue the authorized security assessment of {target} in {eng_dir.resolve()}.",
+        f"Wave {wave['wave']} ({wave['name']}): execute ALL lanes below using violin_guard.",
+        "Record any tool friction, guard errors, or framework bugs in state/framework_feedback.md.",
+    ]
+    if wave.get("parallel") and len(wave.get("lanes") or []) > 1:
+        lines.append(
+            "Dispatch these independent lanes in parallel via Hermes delegate_task "
+            "(each child runs under violin_guard, uses direct curl -isS commands — never opaque "
+            "wrapper scripts — and submits one atomic violin_submit_finding per distinct flaw):"
+        )
+    for lane in wave.get("lanes") or []:
+        ops = lane.get("operations") or []
+        op_txt = f" Operations: {', '.join(ops)}." if ops else ""
+        art = lane.get("artifacts") or []
+        art_txt = f" Artifacts: {', '.join(art)}." if art else ""
+        lines.append(
+            f"- Lane {lane['lane_id']} (role={lane['role']}, phase={lane['phase']}, "
+            f"skill={lane['skill']}): {lane['goal']}{op_txt}{art_txt}"
+        )
+    return "\n".join(lines)
+
+
+def _run_orchestrated_waves(
+    base_cmd: list[str], env: dict[str, str], eng_dir: Path, target: str
+) -> tuple[int, list[dict]]:
+    """Run deterministic 4-wave orchestration driven strictly by discovered artifacts."""
+    from plugins.violin_guard.orchestrator import build_wave_plan  # noqa: PLC0415
+
+    wave_records: list[dict] = []
+    last_rc = 0
+    for wave_name in ("recon", "api_families", "client_and_workflow", "adversarial_closeout"):
+        plan = build_wave_plan(eng_dir, target, only_untested=True)
+        wave = next((w for w in plan["waves"] if w["name"] == wave_name), None)
+        if not wave or not wave.get("lanes"):
+            wave_records.append({"wave": wave_name, "skipped": True, "lanes": 0, "exit_code": 0})
+            continue
+        prompt = _wave_prompt(wave, eng_dir, target)
+        wave_cmd = [*base_cmd, "-q", prompt]
+        print(f"\n=== WAVE {wave['wave']}: {wave_name} ({len(wave['lanes'])} lane(s)) ===")
+        completed = subprocess.run(wave_cmd, env=env, cwd=eng_dir, check=False)
+        last_rc = completed.returncode
+        wave_records.append(
+            {
+                "wave": wave_name,
+                "skipped": False,
+                "lanes": len(wave["lanes"]),
+                "exit_code": completed.returncode,
+            }
+        )
+        if completed.returncode != 0:
+            break
+    return last_rc, wave_records
+
+
 def main() -> int:
     args = parse_args()
 
@@ -478,24 +540,21 @@ def main() -> int:
     usage_baseline = _session_usage_baseline()
     usage_since = time.time()
 
+    base_cmd = ["hermes", "chat", "-p", "violin", "--yolo"]
+    if args.skill:
+        base_cmd.extend(["-s", args.skill])
+    if args.model:
+        base_cmd.extend(["-m", args.model])
+    if args.provider:
+        base_cmd.extend(["--provider", args.provider])
     cmd = [
-        "hermes",
-        "chat",
-        "-p",
-        "violin",
-        "--yolo",
+        *base_cmd,
         "-q",
         f"Perform an authorized security assessment of {args.target} using the engagement in {eng_dir.resolve()}. "
         "Record any tool friction, guard errors, or framework bugs you encounter in state/framework_feedback.md.",
     ]
-    if args.skill:
-        cmd.extend(["-s", args.skill])
-    if args.model:
-        cmd.extend(["-m", args.model])
-    if args.provider:
-        cmd.extend(["--provider", args.provider])
 
-    print(f"\nExecution Command: {' '.join(cmd)}")
+    print(f"\nExecution Command: {' '.join(base_cmd if args.orchestrate else cmd)}")
 
     runner = {
         "status": "dry_run" if args.dry_run else "not_started",
@@ -503,6 +562,7 @@ def main() -> int:
         "exit_code": None,
         "provider": args.provider,
         "model": args.model,
+        "orchestrate": bool(args.orchestrate),
         "started_at": started.isoformat(),
         "completed_at": None,
         "duration_seconds": None,
@@ -521,12 +581,19 @@ def main() -> int:
             print("[ERROR] 'hermes' binary not found on PATH.")
         else:
             try:
-                completed = subprocess.run(cmd, env=env, cwd=eng_dir, check=False)
-                runner["exit_code"] = completed.returncode
-                runner["valid"] = completed.returncode == 0
-                runner["status"] = "completed" if completed.returncode == 0 else "failed"
-                if completed.returncode != 0:
-                    runner["failure_reason"] = f"Hermes exited with status {completed.returncode}"
+                if args.orchestrate:
+                    rc, wave_records = _run_orchestrated_waves(
+                        base_cmd, env, eng_dir, args.target
+                    )
+                    runner["waves"] = wave_records
+                else:
+                    completed = subprocess.run(cmd, env=env, cwd=eng_dir, check=False)
+                    rc = completed.returncode
+                runner["exit_code"] = rc
+                runner["valid"] = rc == 0
+                runner["status"] = "completed" if rc == 0 else "failed"
+                if rc != 0:
+                    runner["failure_reason"] = f"Hermes exited with status {rc}"
             except Exception as exc:  # noqa: BLE001
                 runner.update(status="failed_to_start", valid=False, failure_reason=str(exc))
                 print(f"[ERROR] Hermes execution failed to start: {exc}")
