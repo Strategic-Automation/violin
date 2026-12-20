@@ -21,6 +21,7 @@ from ..core.evidence.receipt_integrity import (
     seal_execution_receipt,
     verify_runtime_receipt,
 )
+from . import execution_concurrency
 from .execution_support import (
     ACTIVE_BACKGROUND_STATES,
     MAX_OUTPUT_BYTES,
@@ -75,6 +76,11 @@ def _finalize_execution(
     """
     with state.lock_file(manifest_path):
         record = state.read_json(manifest_path)
+        # Every terminal path lands here, so the engagement target slot is
+        # released exactly once for the execution, whether it finished in the
+        # foreground, was reaped by the background monitor, or recovered as
+        # lost/timed-out by status()/cancel().
+        execution_concurrency.release_slot(engagement, str(record.get("execution_id") or ""))
         if record.get("history_recorded"):
             return _attach_unproduced_diagnostics(record)
         if record.get("receipt_kind") == "execution" or any(

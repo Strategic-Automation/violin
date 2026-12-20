@@ -11,7 +11,7 @@ from typing import Any
 from ..core.engagement import ptt, state
 from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES
 from ..core.evidence.reducers import infer_command_tool, infer_reducer_spec, reduce_evidence
-from ..engine import execution
+from ..engine import execution, execution_concurrency
 from ..engine.execution_support import _unproduced_evidence_warning, _validate_evidence_outputs
 from .base import (
     _check_command_internal,
@@ -117,6 +117,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             command=args["command"],
             eng_dir=args["eng_dir"],
             phase=args["phase"],
+            target=args.get("target", ""),
             backend=args.get("backend", "auto"),
             timeout_seconds=args.get("timeout_seconds", 180),
             cwd=args.get("cwd", ""),
@@ -191,6 +192,14 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             hints=result.hints,
             **extra,
             **res,
+        )
+    except execution_concurrency.SlotLimitError as exc:
+        return _json(
+            "concurrency_limit_reached",
+            executed=False,
+            error=str(exc),
+            active_slots=exc.active_count,
+            limit=exc.limit,
         )
     except Exception as exc:
         return _json("execution_failed", error=str(exc), executed=False)
