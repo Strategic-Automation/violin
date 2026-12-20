@@ -380,6 +380,15 @@ def handle_status(args, **kwargs):
     )
 
     active_lanes = state.list_active_lanes(eng_dir)
+    lanes_dir = Path(eng_dir) / "state" / "lanes"
+    worker_lane_count = sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0
+    orchestration_hint = (
+        "No worker lanes spawned yet in this engagement; delegate independent artifact "
+        "reviews, secondary-route checks, domain probes, and proof-capture tasks via "
+        "violin_worker_spawn (researcher/prober) and collect with violin_worker_collect."
+        if current_phase in {"RECON", "VULN_RESEARCH", "EXPLOITATION"} and worker_lane_count == 0
+        else ""
+    )
     lane_summary = _build_lane_summary(
         eng_dir, args, kwargs, active=active, pending=pending, credit=credit
     )
@@ -411,6 +420,8 @@ def handle_status(args, **kwargs):
         "heartbeat_reason": state.get_heartbeat_reason(eng_dir),
         "command_count": counts["commands"],
         "message_count": counts["messages"],
+        "worker_lane_count": worker_lane_count,
+        "orchestration_hint": orchestration_hint,
         "skill": _build_status_skill_summary(
             session_id,
             binding,
