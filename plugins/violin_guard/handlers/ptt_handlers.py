@@ -131,9 +131,14 @@ def _validate_hypothesis_context(
             "[-]": "cancel/close",
             "[!]": "block/review",
         }.get(requested_status, "update")
+        existing_ids = [
+            f"H-{item.id}"
+            for item in hypotheses.parse_hypotheses(_eng_path(str(eng_dir)) / "hypotheses.md")[:8]
+        ]
+        avail = f" (existing: {', '.join(existing_ids)})" if existing_ids else ""
         raise ValueError(
             f"hypothesis_id is required to start, update, or close {phase.value} PTT work "
-            f"(attempted transition: {transition} with status {requested_status!r}); "
+            f"(attempted transition: {transition} with status {requested_status!r}){avail}; "
             "create or select a canonical H-XXX hypothesis first and pass hypothesis_id='H-XXX'"
         )
     if not hypothesis_id:
@@ -161,12 +166,13 @@ def _validate_record_ptt_inputs(
 
     if not task or not note:
         raise ValueError("task id and non-empty lifecycle note required")
-    if not skill or not technique:
-        raise ValueError("skill and technique are required before a PTT update")
+    if not technique:
+        raise ValueError("technique is required before a PTT update")
     if pending:
         raise ValueError(
-            f"target batch {pending.get('batch_id')} is pending; "
-            "use violin_review_batch instead of violin_record_ptt"
+            f"target batch {pending.get('batch_id')} is pending; call "
+            f"violin_review_batch(eng_dir=..., id={pending.get('ptt_task_id')!r}, "
+            f"batch_id={pending.get('batch_id')!r}, ...) instead of violin_record_ptt"
         )
 
     hypothesis_id = str(args.get("hypothesis_id") or "").strip()
@@ -240,6 +246,15 @@ def _validate_record_ptt_inputs(
         vulnerability_class, candidate_source = handoffs.handoff_route_context(
             args["eng_dir"], str(task)
         )
+    if not skill:
+        from ..core.skills.skill_policy import resolve_skill_route
+
+        decision = resolve_skill_route(
+            phase.value, vulnerability_class or None, candidate_source or None
+        )
+        skill = decision.selected or ""
+    if not skill:
+        raise ValueError("skill and technique are required before a PTT update")
 
     return task, note, skill, technique, phase, hypothesis_id, vulnerability_class, candidate_source
 
@@ -365,10 +380,19 @@ def _apply_ptt_task_transition(
             payload["routing_advisory"] = routing_advisory
         return payload
 
-    # Closing an active task outside of a batch
+    # Closing an active task (or folding a queued same-phase [ ] sub-task) outside a batch
     if status in {"[x]", "[-]"}:
-        if existing.status != "[~]":
+        active_task = ptt.find_active_task(doc)
+        same_phase_queued = (
+            existing.status == "[ ]"
+            and active_task is not None
+            and ptt.normalize_phase(existing.phase) == ptt.normalize_phase(active_task.phase)
+        )
+        if existing.status != "[~]" and not same_phase_queued:
             raise ValueError("only the active [~] task may be closed outside a batch")
+        if same_phase_queued:
+            ptt.update_task(ptt_file, task, status, note)
+            return {"task_id": task, "task_closed": True}
         if status == "[x]" and (result_disposition is not None or negative_confidence is not None):
             depth = load_assessment_depth(_eng_path(eng_dir))
             conf_errors = evaluate_negative_confidence(

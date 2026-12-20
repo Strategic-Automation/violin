@@ -35,7 +35,13 @@ class RecordPttArgsModel(BaseModel):
     note: str = Field(
         ..., description="Non-empty lifecycle note describing this start, review, or close"
     )
-    skill: str = Field(..., description="Selected Violin skill required on every PTT update")
+    skill: str = Field(
+        "",
+        description=(
+            "Selected Violin skill. Optional in VULN_RESEARCH/EXPLOITATION when hypothesis_id "
+            "is supplied (auto-routed from the hypothesis vuln_class)."
+        ),
+    )
     technique: str = Field(..., description="Concrete technique required on every PTT update")
     hypothesis_id: str = Field(
         "", description="Required for every VULN_RESEARCH PTT start, update, or close"

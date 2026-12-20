@@ -79,12 +79,12 @@ def bundling_warnings(title: str) -> list[str]:
         found.append(f"title names {len(paths)} distinct paths ({', '.join(paths[:4])})")
     elif _CONJOINED_AFTER_PATH_RE.search(text):
         found.append("title conjoins a path with a second endpoint or sibling surface")
+    if _SLASH_PAREN_RE.search(text):
+        found.append("title groups multiple slash-separated items in parentheses")
     if _PLURAL_SURFACE_RE.search(text):
         found.append("title uses plural target surface nouns (parameters/params/endpoints/routes)")
     if _COMMA_AND_LIST_RE.search(text):
         found.append("title lists three or more items together")
-    if _SLASH_PAREN_RE.search(text):
-        found.append("title groups multiple slash-separated items in parentheses")
     return found
 
 
@@ -343,7 +343,10 @@ def submit_finding(
         )
         stale_paths.update(evidence.stale)
 
-    evidence_paths = evidence_paths or []
+    evidence_paths = list(evidence_paths or [])
+    if not evidence_paths and verified_paths:
+        # Derive authenticated evidence directly from receipts so callers cannot drift.
+        evidence_paths = list(dict.fromkeys(verified_paths))
     saved_evidence = _verified_evidence_files(
         engagement,
         evidence_paths,

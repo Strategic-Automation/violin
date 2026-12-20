@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 from typing import Any
@@ -164,6 +165,41 @@ def _handle_review_batch_skill_reservation(
     return updated_args, None
 
 
+def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | None:
+    """Summarize remaining close-gate items proactively so models avoid blind close errors."""
+    root = Path(eng_dir)
+    if phase_value == "RECON":
+        from .ptt_gates import recon_exit_missing
+
+        missing = recon_exit_missing(root, force=True)
+        return {
+            "phase": "RECON",
+            "ready_to_close": not missing,
+            "missing_recon": missing,
+        }
+    if phase_value == "VULN_RESEARCH":
+        from ..core.engagement import hypotheses as hyp_mod
+        from ..orchestrator import discover_schema_families
+
+        untested = [
+            {"family": fam["family"], "skill": fam["skill"], "count": len(fam["untested_ops"])}
+            for fam in discover_schema_families(root)
+            if fam["untested_ops"]
+        ]
+        unresolved = [
+            f"H-{item.id}"
+            for item in hyp_mod.parse_hypotheses(root / "hypotheses.md")
+            if item.canonical_status() in {"Candidate", "Likely"}
+        ]
+        return {
+            "phase": "VULN_RESEARCH",
+            "ready_to_close": not untested and not unresolved,
+            "untested_api_families": untested,
+            "unresolved_hypotheses": unresolved,
+        }
+    return None
+
+
 def _execute_batch_review(
     engagement: Path,
     pending: dict[str, Any],
@@ -314,6 +350,21 @@ def _execute_batch_review(
             "newly_blocked": newly_blocked,
             "summary": deferred_summary,
         }
+    if context["status"] == "[~]":
+        with contextlib.suppress(Exception):
+            review_phase = (
+                ptt.normalize_phase(reviewed_task.phase).value
+                if (
+                    reviewed_task := ptt.find_task_by_id(
+                        ptt.parse_ptt(engagement / "state" / "ptt.md"), context["task_id"]
+                    )
+                )
+                and reviewed_task.phase
+                else str(context.get("phase") or "")
+            )
+            readiness = _build_close_readiness(str(engagement), review_phase)
+            if readiness is not None:
+                payload["close_readiness"] = readiness
     return _json("ok", **payload)
 
 
