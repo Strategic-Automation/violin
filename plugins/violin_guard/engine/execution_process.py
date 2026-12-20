@@ -474,6 +474,8 @@ def execute(
     """Execute with exclusive ownership of each declared output until finalization."""
     engagement = _resolve_engagement(eng_dir)
     declared_outputs = _validate_evidence_outputs(engagement, evidence_outputs)
+    for rel in declared_outputs:
+        (engagement / rel).parent.mkdir(parents=True, exist_ok=True)
     output_locks = _EvidenceOutputLocks(engagement, declared_outputs)
     try:
         return _execute(

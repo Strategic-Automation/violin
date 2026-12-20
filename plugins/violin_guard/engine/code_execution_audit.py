@@ -233,12 +233,17 @@ def execution_class(source: object) -> str:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             if any(
-                alias.name.split(".", 1)[0] not in _LOCAL_ANALYSIS_IMPORTS for alias in node.names
+                alias.name not in _LOCAL_ANALYSIS_IMPORTS
+                and alias.name.split(".", 1)[0] not in _LOCAL_ANALYSIS_IMPORTS
+                for alias in node.names
             ):
                 return "target_touching"
         elif isinstance(node, ast.ImportFrom):
-            root = (node.module or "").split(".", 1)[0]
-            if not root or root not in _LOCAL_ANALYSIS_IMPORTS:
+            module = node.module or ""
+            root = module.split(".", 1)[0]
+            if not root or (
+                module not in _LOCAL_ANALYSIS_IMPORTS and root not in _LOCAL_ANALYSIS_IMPORTS
+            ):
                 return "target_touching"
         elif isinstance(node, ast.Name) and node.id in _TARGET_CAPABLE_NAMES:
             return "target_touching"
