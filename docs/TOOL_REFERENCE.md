@@ -26,3 +26,8 @@ in CI with `python scripts/check_tool_inventory.py --check`.
 | `violin_status` | Read-only status for the required engagement directory (pass ``eng_dir``), current task and phase, command requirements, pending commands, blockers, exact next actions, skill-load and heartbeat state, phase-aware sync credit, and runtime/preflight diagnostics. |
 | `violin_record_checkpoint` | Record an authoritative engagement continuity snapshot to state/checkpoint.json and state/phase-summary.md. |
 | `violin_manage_deferred` | Record, reactivate, resolve, or list first-class deferred testing records. |
+| `violin_worker_spawn` | Spawn one non-blocking async worker lane backed by ctx.subagent_lifecycle. |
+| `violin_worker_status` | Read-only lifecycle status for one spawned worker lane. |
+| `violin_worker_steer` | Send one steering message to a running worker lane. |
+| `violin_worker_cancel` | Request cancellation of one worker lane. |
+| `violin_worker_collect` | Collect a worker lane's terminal result, optionally waiting up to a deadline. |
