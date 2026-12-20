@@ -190,7 +190,7 @@ def test_schema_one_receipts_are_not_migrated_or_reused(tmp_path: Path) -> None:
     assert binding is None
     assert "unavailable" in reason
     assert reservation.owner
-    assert data["schema_version"] == 3
+    assert data["schema_version"] == 4
     assert data["bindings"] == {}
 
 
@@ -248,7 +248,11 @@ def test_binding_readiness_compares_the_bindings_own_session(tmp_path: Path) -> 
 
     state_path = tmp_path / "state" / "skills.json"
     data = json.loads(state_path.read_text(encoding="utf-8"))
-    data["context"]["session_id"] = "advanced-context"
+    data["contexts"]["advanced-context"] = {
+        "generation": 0,
+        "parent_session_id": None,
+        "updated_at": data["contexts"]["session-a"]["updated_at"],
+    }
     state_path.write_text(json.dumps(data), encoding="utf-8")
 
     binding, reason = binding_readiness(tmp_path, task_id="PT-001", session_id="session-a")
@@ -271,7 +275,11 @@ def test_skill_binding_layers_agree_on_the_bound_session(tmp_path: Path) -> None
 
     state_path = tmp_path / "state" / "skills.json"
     data = json.loads(state_path.read_text(encoding="utf-8"))
-    data["context"]["session_id"] = "advanced-context"
+    data["contexts"]["advanced-context"] = {
+        "generation": 0,
+        "parent_session_id": None,
+        "updated_at": data["contexts"]["session-a"]["updated_at"],
+    }
     state_path.write_text(json.dumps(data), encoding="utf-8")
 
     binding, reason = binding_readiness(tmp_path, task_id="PT-001", session_id="session-a")

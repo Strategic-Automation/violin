@@ -9,8 +9,10 @@ from typing import Any
 
 from ...core.skills.skill_policy import validate_skill_selection
 from .skill_receipt_store import (
+    _advance_session_generation,
     _context,
     _delivery_key,
+    _get_session_generation,
     _is_sha256_digest,
     _load,
     _mutate,
@@ -186,9 +188,7 @@ def advance_context_generation(eng_dir: str | Path, session_id: str) -> int:
     """Invalidate active bindings after Hermes context reset/compression."""
 
     def advance(data: dict[str, Any]) -> int:
-        _context(data, session_id.strip())
-        data["context"]["generation"] = int(data["context"].get("generation") or 0) + 1
-        return data["context"]["generation"]
+        return _advance_session_generation(data, session_id.strip())
 
     return _mutate(eng_dir, advance)
 
@@ -237,7 +237,6 @@ def binding_readiness(
     data, recovered = _load(_path(eng_dir))
     if recovered:
         return None, "skill receipt state is unavailable; prepare the selected skill again"
-    context = data.get("context") or {}
     binding = (data.get("bindings") or {}).get(task_id)
     if not binding:
         return None, "the active PTT task has no delivered skill binding"
@@ -246,7 +245,13 @@ def binding_readiness(
     # cross-session echo of another context's id does not read as ready.
     if str(binding.get("session_id") or "") != session_id:
         return None, "the skill binding belongs to a different session"
-    if int(binding.get("context_generation", -1)) != int(context.get("generation") or 0):
+    # Generation is tracked per session, so compare the binding's
+    # generation against THIS session's context, never the legacy global
+    # pointer; one session's reset must not stale another session's binding.
+    current_gen = _get_session_generation(data, session_id)
+    if current_gen is None:
+        return None, "skill context is missing for this session; prepare the selected skill again"
+    if int(binding.get("context_generation", -1)) != current_gen:
         return None, "the skill binding is stale after a context reset"
     delivery = (data.get("deliveries") or {}).get(binding.get("delivery_id"))
     if not delivery or delivery.get("status") != "delivered":
