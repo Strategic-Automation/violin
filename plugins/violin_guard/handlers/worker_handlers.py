@@ -181,7 +181,7 @@ def _lane_context(
     phase: str,
     extra_context: str,
 ) -> str:
-    evidence_dir = f"evidence/{phase}/{lane_id}/"
+    evidence_dir = f"evidence/{phase.lower().replace('_', '-')}/{lane_id}/"
     lines = [
         "You are a spawned worker lane. Operate only within your granted toolsets.",
         f"engagement_dir: {eng.as_posix()}",
@@ -194,6 +194,13 @@ def _lane_context(
         "hypotheses.md, state/sessions.json, state/lanes/*).",
         "Report findings back to the orchestrator lane by finishing with a concise summary.",
     ]
+    if role == "prober":
+        lines.append(
+            "Call violin_status(eng_dir=...) first. Route target traffic through "
+            "violin_exec/violin_exec_burst declaring evidence_outputs under your lane "
+            "evidence directory, and if a skill-binding mismatch blocks execution, report "
+            "the exact command plan and blocker instead of editing state/ptt.md."
+        )
     if extra_context:
         lines.append(f"operator_context: {extra_context}")
     return "\n".join(lines)
