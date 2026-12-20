@@ -142,22 +142,39 @@ def test_submit_finding_supersedes_replaces_legacy_record(tmp_path: Path, monkey
     state.ensure_dir(eng / "evidence")
     r1 = _write_receipt(eng, "r1", b"HTTP/1.1 200 OK\n\nold\n")
     r2 = _write_receipt(eng, "r2", b"HTTP/1.1 200 OK\n\nnew\n")
-    first = findings.submit_finding(
-        eng,
-        title="SQL injection in GET /api/v1/items (color & sort params)",
-        severity="Critical",
-        summary="Bundled legacy finding.",
-        receipt_paths=[r1],
-    )
+    with pytest.raises(ValueError, match="Bundled finding rejected"):
+        findings.submit_finding(
+            eng,
+            title="SQL injection in GET /api/v1/items (color & sort params)",
+            severity="Critical",
+            summary="Bundled legacy finding.",
+            receipt_paths=[r1],
+        )
+    # Seed a pre-existing legacy bundled record directly, then supersede it atomically.
+    legacy = {
+        "schema_version": 1,
+        "finding_id": "FIND-001",
+        "title": "SQL injection in GET /api/v1/items (color & sort params)",
+        "severity": "Critical",
+        "summary": "Bundled legacy finding.",
+        "status": "validated",
+        "receipt_paths": [r1],
+        "evidence_paths": [],
+        "execution_ids": ["r1"],
+        "created_at": "2026-12-20T00:00:00+00:00",
+        "engagement_id": eng.name,
+        "fingerprint": "",
+    }
+    (eng / "evidence" / "findings.jsonl").write_text(json.dumps(legacy) + "\n", encoding="utf-8")
     second = findings.submit_finding(
         eng,
         title="SQL injection in GET /api/v1/items (sort parameter)",
         severity="Critical",
         summary="Atomic replacement finding.",
         receipt_paths=[r2],
-        supersedes=first["finding_id"],
+        supersedes="FIND-001",
     )
-    assert second["finding_id"] == first["finding_id"]
+    assert second["finding_id"] == "FIND-001"
     assert second["match_basis"] == "supersedes"
     assert second["receipt_paths"] == [r2]
     assert len(findings.load_findings(eng)) == 1

@@ -56,6 +56,7 @@ _PLURAL_SURFACE_RE = re.compile(r"\b(?:parameters|params|endpoints|routes)\b", r
 _COMMA_AND_LIST_RE = re.compile(
     r"\b[A-Za-z0-9_-]+,\s+[A-Za-z0-9_-]+(?:,\s*[A-Za-z0-9_-]+)*,?\s+and\s+[A-Za-z0-9_-]+\b"
 )
+_SLASH_PAREN_RE = re.compile(r"\([a-z0-9_-]+/[a-z0-9_-]+(?:/[a-z0-9_-]+)*(?:\s+[^)]*)?\)")
 _CONJOINED_AFTER_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9._-])/(?:[A-Za-z0-9._~{}-]+/)+[A-Za-z0-9._~{}-]+\s+(?:and|&)\s+"
     r"(?!via\b|in\b|on\b|to\b|the\b|a\b|an\b|when\b|with\b|is\b|are\b|allows?\b|"
@@ -82,6 +83,8 @@ def bundling_warnings(title: str) -> list[str]:
         found.append("title uses plural target surface nouns (parameters/params/endpoints/routes)")
     if _COMMA_AND_LIST_RE.search(text):
         found.append("title lists three or more items together")
+    if _SLASH_PAREN_RE.search(text):
+        found.append("title groups multiple slash-separated items in parentheses")
     return found
 
 
@@ -312,6 +315,13 @@ def submit_finding(
     supersedes: str | None = None,
 ) -> dict[str, Any]:
     """Persist one engagement finding with authenticated execution evidence."""
+    bundling = bundling_warnings(title)
+    if bundling:
+        raise ValueError(
+            "Bundled finding rejected — submit one standalone violin_submit_finding call "
+            "per distinct endpoint, HTTP method, parameter, or root cause: "
+            + "; ".join(bundling)
+        )
     engagement = state.resolve_eng_dir(eng_dir)
     normalized_receipts = list(
         dict.fromkeys(value.strip() for value in receipt_paths if value.strip())
@@ -416,7 +426,6 @@ def submit_finding(
             # verification response surface them instead of hiding the staleness.
             "stale_evidence": sorted(stale_paths),
             "warnings": _proof_byte_warnings(engagement, verified_paths, record["evidence_paths"]),
-            "bundling_warnings": bundling_warnings(title),
         }
 
 

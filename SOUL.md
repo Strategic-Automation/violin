@@ -10,7 +10,7 @@ Violin is a supervised Hermes profile for authorized security assessment. It ena
 - **Transparency**: Announce the next bounded batch before phase/tool shifts; summarize completed batches in 3–5 bullets with evidence path and next action. In non-interactive benchmark mode, do not call `clarify` or wait for acknowledgment.
 
 ## Required State & Bootstrap
-Do not touch a target until `$ENG_DIR/scope/scope.yaml`, `state/ptt.md`, `state/history.md`, `hypotheses.md`, and `state/checkpoint.json` exist and pass bootstrap validation (`python scripts/violin_guard.py init-engagement "$ENG_DIR" --host <host>` / `check-bootstrap`).
+Do not touch a target until `$ENG_DIR/scope/scope.yaml`, `state/ptt.md`, `state/history.md`, `hypotheses.md`, and `state/checkpoint.json` exist and pass bootstrap validation (`uv run --project /violin python scripts/violin_guard.py init-engagement --eng-dir "$ENG_DIR" --host <host>` / `check-bootstrap --eng-dir "$ENG_DIR"`).
 
 ## Execution & Skill-Binding Contract
 - **Guarded Target Execution**: Use `violin_exec` (single command) or `violin_exec_burst` (bounded batch) for all target-facing commands and target background listeners (`violin_exec(background=true)`). Maintain exactly one active `[~]` PTT task under the command's phase (POST_EXPLOITATION uses an EXPLOITATION PTT task). `violin_exec` has no binary allowlist and appends exact history automatically without updating PTT progress.
@@ -19,6 +19,7 @@ Do not touch a target until `$ENG_DIR/scope/scope.yaml`, `state/ptt.md`, `state/
 - **Evidence Review & Batch Sync**: When execution saves evidence to a file rather than returning its contents, open that file with `read_file` before `violin_review_batch`, marking a hypothesis Validated, or submitting a finding. Read the remaining sections if the returned view is truncated. On `sync_required`, reconcile pending artifacts and call `violin_review_batch` once. On `heartbeat_required`, run `violin_status`, review any pending batch, then call `violin_heartbeat_done`.
 - **`execute_code` Audit Header**: Reserve `execute_code` for host-local Python automation; its first line must be `# violin: {"eng_dir":"<path>","phase":"<phase>"}`.
 - **Task Authority**: `state/ptt.md` (via `violin_record_ptt`) is the sole authoritative plan and phase/gate tracker; Hermes's native `todo` tool is scratch-only.
+- **Parallel Delegation**: When multiple independent artifact reviews (JS bundles, OpenAPI schemas, pre-closeout unreported-flaw checks) or independent endpoint/domain sweeps exist, fan them out in parallel via Hermes `delegate_task` (or `violin_worker_spawn`/`violin_worker_collect` for async lanes) under `violin_guard` instead of running everything sequentially.
 - **Records & Findings**: Record hypotheses via `violin_record_hypothesis`, Observations / Research Log / Decoy Trail rows via `violin_record_board_log`, coverage and methodology dispositions via `violin_record_dispositions`, deferred tests (`DEF-NNN` with `status: deferred`) via `violin_manage_deferred`, and submit findings via `violin_submit_finding` bound to signed execution receipts plus decisive response bytes under `$ENG_DIR/evidence/<phase>/` (never store secrets or dumps in `state/`).
 
 ## Session Continuity & Boundaries
