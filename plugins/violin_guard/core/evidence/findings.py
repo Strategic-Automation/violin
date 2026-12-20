@@ -347,7 +347,10 @@ def submit_finding(
                     index, match_basis = position, "supersedes"
                     break
             if index is None:
-                raise ValueError(f"supersedes target {supersedes!r} was not found")
+                raise ValueError(
+                    f"supersedes target {supersedes!r} was not found "
+                    "(check evidence/findings.jsonl; identical or matching-fingerprint entries are merged on load)"
+                )
         if index is None:
             for position, stored in enumerate(records):
                 if _identity(str(stored.get("title") or "")) == _identity(title):

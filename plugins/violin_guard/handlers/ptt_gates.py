@@ -103,7 +103,10 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     missing: list[str] = []
     if len(recon_ptt_tasks) < 2:
         missing.append(
-            "recon plan in PTT (add planned RECON sweep tasks in state/ptt.md via violin_record_ptt before scanning)"
+            f"recon plan in PTT (RECON needs >= 2 tasks in state/ptt.md, found {len(recon_ptt_tasks)}; "
+            "add a queued sweep task with status='[ ]', e.g. "
+            "violin_record_ptt(id='PT-104', phase='RECON', status='[ ]', skill='pentest', "
+            "technique='recon', title='...', note='...'))"
         )
     if has_domain_or_host and not any(
         re.search(
