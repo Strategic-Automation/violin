@@ -50,6 +50,7 @@ _TOOL_COUNT_WORDS = {
     18: "Eighteen",
     19: "Nineteen",
     20: "Twenty",
+    21: "Twenty-one",
 }
 
 

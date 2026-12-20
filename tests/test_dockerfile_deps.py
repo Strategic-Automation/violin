@@ -24,7 +24,8 @@ def test_dockerfile_installs_plugin_python_dependencies_with_specifiers() -> Non
         "--frozen --no-dev --extra ddgs --python 3.14" in dockerfile
     )
     assert (
-        "uv pip freeze --python /opt/hermes/bin/python > /tmp/hermes_constraints.txt" in dockerfile
+        "uv pip freeze --python /opt/hermes/bin/python | grep -Ev '^-e | @ file://' > /tmp/hermes_constraints.txt"
+        in dockerfile
     )
     assert (
         "uv pip install --python /opt/hermes/bin/python --no-upgrade "

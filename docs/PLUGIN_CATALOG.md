@@ -1,6 +1,6 @@
 # Hermes Plugin Catalog Submission (`violin-guard`)
 
-This note documents the `NousResearch/hermes-agent` plugin-catalog readiness for `plugins/violin_guard/` (#365, #377).
+This note documents the `NousResearch/hermes-agent` plugin-catalog readiness for `plugins/violin_guard/`.
 
 ## Manifest & Public-Surface Readiness
 
