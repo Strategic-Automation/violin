@@ -23,8 +23,10 @@ def test_dockerfile_installs_plugin_python_dependencies_with_specifiers() -> Non
         "UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /opt/hermes-agent "
         "--frozen --no-dev --extra ddgs --python 3.14" in dockerfile
     )
-    assert "from ruamel.yaml import YAML" in dockerfile
-    assert "grep -Ev '^-e | @ file://' > /tmp/hermes_constraints.txt" in dockerfile
+    assert (
+        "uv pip freeze --python /opt/hermes/bin/python | grep -Ev '^-e | @ file://' > /tmp/hermes_constraints.txt"
+        in dockerfile
+    )
     assert (
         "uv pip install --python /opt/hermes/bin/python --no-upgrade "
         "-c /tmp/hermes_constraints.txt -r /tmp/violin_guard_reqs.txt" in dockerfile
@@ -58,3 +60,5 @@ def test_plugin_manifest_python_dependencies_have_version_floors() -> None:
 
     assert "filelock>=4.3.0,<5" in deps
     assert by_name["filelock"].specifier == SpecifierSet(">=4.3.0,<5")
+    assert "cryptography>=50.0.0,<52" in deps
+    assert by_name["cryptography"].specifier == SpecifierSet(">=50.0.0,<52")

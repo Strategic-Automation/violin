@@ -289,7 +289,7 @@ def test_burst_requires_authorization_before_any_execution(
     executed: list[str] = []
     reservations: list[int] = []
 
-    def reserve_credit(eng_dir, phase, count):
+    def reserve_credit(eng_dir, phase, count, *, lane_id="default"):
         reservations.append(count)
         return None
 

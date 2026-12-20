@@ -348,20 +348,20 @@ def resolve_handoff_route(
 
     target_phase = _compatible_target_phase(route.phase, requested_phase)
     caller_vuln, caller_source = routable_context(vulnerability_class, candidate_source)
-    eff_vuln = caller_vuln
-    eff_source = caller_source
+    eff_vuln = caller_vuln or route.vuln_class
+    eff_source = caller_source or route.candidate_source
     decision = resolve_skill_route(
         target_phase,
         eff_vuln or None,
         eff_source or None,
     )
-    if decision.mismatch_reasons or decision.selected != route.to_skill:
-        eff_vuln = route.vuln_class
-        eff_source = route.candidate_source
-        decision = resolve_skill_route(
-            target_phase,
-            eff_vuln or None,
-            eff_source or None,
+    if (decision.mismatch_reasons or decision.selected != route.to_skill) and (
+        caller_vuln or caller_source
+    ):
+        reasons = "; ".join(decision.mismatch_reasons) or f"routed {decision.selected!r}"
+        raise ValueError(
+            f"handoff trigger {route.trigger!r} context conflicts with route "
+            f"({route.to_skill!r}): {reasons}"
         )
     if decision.mismatch_reasons or decision.selected != route.to_skill:
         reasons = "; ".join(decision.mismatch_reasons) or f"routed {decision.selected!r}"

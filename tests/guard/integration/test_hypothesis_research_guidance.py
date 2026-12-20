@@ -211,6 +211,7 @@ def test_check_command_routes_research_hint_to_active_task_hypothesis(tmp_path):
         "| PT-001 | [~] | Exploit Task | testing H-002 |\n",
         encoding="utf-8",
     )
+    bind_active_task(tmp_path, "test-session", skill="pentest", hypothesis_id="H-002")
     # H-001 has research; active task links H-002 which has NO research.
     (tmp_path / "hypotheses.md").write_text(
         "# Hypothesis Board\n\n## Active Theories\n\n"

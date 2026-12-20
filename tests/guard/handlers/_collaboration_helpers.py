@@ -52,3 +52,6 @@ def _pending_batch(eng: Path) -> None:
     )
     history.append_history(eng, command, "RECON", 0, manifest.relative_to(eng).as_posix())
     record_started_command(eng, command)
+    recon_dir = eng / "evidence" / "recon"
+    recon_dir.mkdir(parents=True, exist_ok=True)
+    (recon_dir / "nmap-ports.txt").write_text("80/tcp open http\n", encoding="utf-8")

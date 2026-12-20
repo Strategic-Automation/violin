@@ -282,6 +282,16 @@ def test_profiles_produce_materially_different_obligations_and_provenance(tmp_pa
     assert "depth:network:udp-discovery" in deep_keys
     assert "depth:network:ipv6-surface" in deep_keys
     assert "depth:auth:session-and-privilege-matrix" in deep_keys
+    assert "depth:input:parameter-injection-matrix" in deep_keys
+    assert "depth:logic:business-rule-abuse" in deep_keys
+    assert "depth:client:stored-sink-verification" in deep_keys
+    for key in (
+        "depth:input:parameter-injection-matrix",
+        "depth:logic:business-rule-abuse",
+        "depth:client:stored-sink-verification",
+    ):
+        assert key not in quick_keys
+        assert key not in standard_keys
     assert "service:10.10.10.10:tcp:443:auth-session" in deep_keys
     assert "service:10.10.10.10:tcp:50001:protocol-security" in deep_keys
 
@@ -296,6 +306,9 @@ def test_profiles_produce_materially_different_obligations_and_provenance(tmp_pa
     assert deep_provenance["post /api/v1/auth/login"] == "client_scope"
     assert deep_provenance["service:10.10.10.10:tcp:443:identification"] == "discovered_surface"
     assert deep_provenance["depth:network:exhaustive-tcp-ports"] == "depth_profile"
+    assert deep_provenance["depth:input:parameter-injection-matrix"] == "depth_profile"
+    assert deep_provenance["depth:logic:business-rule-abuse"] == "depth_profile"
+    assert deep_provenance["depth:client:stored-sink-verification"] == "depth_profile"
     assert all(
         spec.provenance == "baseline_methodology"
         for spec in expansions["deep"].methodology_obligations
@@ -433,6 +446,31 @@ def test_quick_report_includes_explicit_limitations_notice_and_provenance(tmp_pa
     )
     assert "- **Assessment Depth:** `standard`" in std_report
     assert "## Limitations" not in std_report
+
+
+def test_deep_input_logic_and_client_obligations_respect_roe_forbidden_actions(
+    tmp_path: Path,
+) -> None:
+    eng = tmp_path / "deep-input-logic-client-roe"
+    _write_scope(
+        eng,
+        assessment_depth="deep",
+        obligations=["GET /api/v1/health"],
+        forbidden_actions=["injection testing", "business logic abuse", "stored xss testing"],
+        confirmed=True,
+    )
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+
+    matrix = yaml.safe_load((eng / "state" / "coverage-matrix.yaml").read_text(encoding="utf-8"))[
+        "coverage"
+    ]
+    for key in (
+        "depth:input:parameter-injection-matrix",
+        "depth:logic:business-rule-abuse",
+        "depth:client:stored-sink-verification",
+    ):
+        assert matrix[key]["status"] == "blocked", key
+        assert "guard" in matrix[key]["evidence_or_reason"].lower(), matrix[key]
 
 
 def test_mid_engagement_depth_change_is_auditable_and_non_mutating(tmp_path: Path) -> None:

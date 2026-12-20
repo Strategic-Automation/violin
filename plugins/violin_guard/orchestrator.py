@@ -1,0 +1,142 @@
+"""Generic OpenAPI/Swagger surface grouping for parallel sub-agent lane planning.
+
+Reads discovered engagement schemas and execution receipts to surface untested API
+path families with generic specialist skill routing. Contains zero target-specific
+rules or evaluator knowledge.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+__all__ = [
+    "discover_schema_families",
+    "route_skill_for_family",
+]
+
+_HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
+
+_FAMILY_SKILL_HINTS: tuple[tuple[re.Pattern[str], tuple[str, str]], ...] = (
+    (
+        re.compile(r"auth|login|token|jwt|totp|mfa|2fa|oauth|session|user|admin|role|profile"),
+        ("identity-auth", "idor-access-control"),
+    ),
+    (re.compile(r"upload|import|export|fetch|webhook|url|file|avatar|media"), ("web-app", "ssrf")),
+    (
+        re.compile(r"product|search|filter|query|sort|catalog|review|comment|testimonial"),
+        ("web-app", "sqli"),
+    ),
+    (
+        re.compile(r"cart|order|checkout|coupon|referral|billing|payment|credit|wallet|price"),
+        ("business-logic", "workflow-state-abuse"),
+    ),
+)
+
+
+def route_skill_for_family(family: str) -> tuple[str, str]:
+    """Select a generic specialist skill and default technique for an API path family."""
+    key = family.strip().lower()
+    for pattern, choice in _FAMILY_SKILL_HINTS:
+        if pattern.search(key):
+            return choice
+    return ("pentest", "recon")
+
+
+def _load_openapi_spec(eng_dir: Path) -> dict[str, Any] | None:
+    recon_dir = eng_dir / "evidence" / "recon"
+    if not recon_dir.is_dir():
+        return None
+    specs = sorted(recon_dir.rglob("*openapi*.json")) + sorted(recon_dir.rglob("*swagger*.json"))
+    for spec_path in specs:
+        try:
+            raw = spec_path.read_text(encoding="utf-8", errors="replace")
+            if "{" not in raw:
+                continue
+            parsed = json.loads(raw[raw.index("{") :])
+        except (OSError, ValueError):
+            continue
+        if isinstance(parsed, dict) and isinstance(parsed.get("paths"), dict):
+            return parsed
+    return None
+
+
+def _family_for_path(path: str) -> str:
+    parts = [p for p in path.strip("/").split("/") if p and not p.startswith("{")]
+    # Skip common API version prefixes (/api/v1/users -> users).
+    idx = 0
+    while idx < len(parts) and re.fullmatch(r"api|v\d+(?:\.\d+)?", parts[idx], re.I):
+        idx += 1
+    if idx < len(parts):
+        return parts[idx].lower()
+    return parts[0].lower() if parts else "root"
+
+
+def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
+    """Return ``(method, command_lower)`` pairs from execution receipts."""
+    exec_dir = eng_dir / "evidence" / "executions"
+    if not exec_dir.is_dir():
+        return []
+    method_re = re.compile(r"(?:-x|--request)\s+['\"]?([a-z]+)", re.I)
+    rows: list[tuple[str, str]] = []
+    for rec in exec_dir.glob("*.json"):
+        try:
+            data = json.loads(rec.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        cmd = str(data.get("command") or "")
+        low = cmd.lower()
+        match = method_re.search(cmd)
+        if match:
+            method = match.group(1).lower()
+        elif re.search(r"(?:\s-d\s|--data(?:-raw|-binary|-urlencode)?\s|\s-f\s|--form\s)", low):
+            method = "post"
+        else:
+            method = "get"
+        rows.append((method, low))
+    return rows
+
+
+def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
+    """Group discovered OpenAPI/Swagger operations by path family with method+path tested status."""
+    root = Path(eng_dir)
+    spec = _load_openapi_spec(root)
+    if spec is None:
+        return []
+    exec_rows = _tested_exec_commands(root)
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for path, item in sorted(spec["paths"].items()):
+        if not isinstance(item, dict):
+            continue
+        family = _family_for_path(path)
+        pat = re.compile(
+            re.escape(re.sub(r"\{[^}]+\}", "___", path.lower())).replace("___", r"[^/?\s'\"]+")
+        )
+        seen_methods = {method for method, cmd in exec_rows if pat.search(cmd)}
+        for method in sorted(item):
+            if method.lower() in _HTTP_METHODS:
+                grouped[family].append(
+                    {
+                        "op": f"{method.upper()} {path}",
+                        "tested": method.lower() in seen_methods,
+                    }
+                )
+    families: list[dict[str, Any]] = []
+    for family in sorted(grouped):
+        ops = grouped[family]
+        untested = [entry["op"] for entry in ops if not entry["tested"]]
+        skill, technique = route_skill_for_family(family)
+        families.append(
+            {
+                "family": family,
+                "skill": skill,
+                "technique": technique,
+                "total_ops": len(ops),
+                "untested_ops": untested,
+                "all_ops": [entry["op"] for entry in ops],
+            }
+        )
+    return families

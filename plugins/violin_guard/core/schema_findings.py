@@ -45,6 +45,14 @@ class SubmitFindingArgsModel(FindingClaimModel):
     """Submit an engagement finding backed by authenticated execution evidence."""
 
     eng_dir: str
+    supersedes: str | None = Field(
+        default=None,
+        pattern=r"^FIND-\d{3,}$",
+        description=(
+            "Optional existing FIND-XXX id to replace atomically (for correcting or "
+            "splitting a legacy bundled finding without leaving a stale duplicate)."
+        ),
+    )
 
 
 class FindingRecordModel(FindingClaimModel):

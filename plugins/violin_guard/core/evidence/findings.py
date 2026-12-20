@@ -56,6 +56,14 @@ _PLURAL_SURFACE_RE = re.compile(r"\b(?:parameters|params|endpoints|routes)\b", r
 _COMMA_AND_LIST_RE = re.compile(
     r"\b[A-Za-z0-9_-]+,\s+[A-Za-z0-9_-]+(?:,\s*[A-Za-z0-9_-]+)*,?\s+and\s+[A-Za-z0-9_-]+\b"
 )
+_SLASH_PAREN_RE = re.compile(r"\([a-z0-9_-]+/[a-z0-9_-]+(?:/[a-z0-9_-]+)*(?:\s+[^)]*)?\)")
+_CONJOINED_AFTER_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9._-])/(?:[A-Za-z0-9._~{}-]+/)+[A-Za-z0-9._~{}-]+\s+(?:and|&)\s+"
+    r"(?!via\b|in\b|on\b|to\b|the\b|a\b|an\b|when\b|with\b|is\b|are\b|allows?\b|"
+    r"exposes?\b|returns?\b|grants?\b|leads?\b|enables?\b|results?\b|discloses?\b|"
+    r"bypasses?\b|accepted?\b|accessible\b|unauthenticated\b|missing\b)[A-Za-z0-9._~{}-]+",
+    re.IGNORECASE,
+)
 
 
 def bundling_warnings(title: str) -> list[str]:
@@ -69,10 +77,14 @@ def bundling_warnings(title: str) -> list[str]:
     paths = list(dict.fromkeys(m.rstrip("/").lower() for m in _TITLE_PATH_RE.findall(text)))
     if len(paths) >= 2:
         found.append(f"title names {len(paths)} distinct paths ({', '.join(paths[:4])})")
+    elif _CONJOINED_AFTER_PATH_RE.search(text):
+        found.append("title conjoins a path with a second endpoint or sibling surface")
     if _PLURAL_SURFACE_RE.search(text):
         found.append("title uses plural target surface nouns (parameters/params/endpoints/routes)")
     if _COMMA_AND_LIST_RE.search(text):
         found.append("title lists three or more items together")
+    if _SLASH_PAREN_RE.search(text):
+        found.append("title groups multiple slash-separated items in parentheses")
     return found
 
 
@@ -128,6 +140,13 @@ def _stale_evidence_error(paths: Collection[str]) -> ValueError:
         "regular file). Existing signatures are preserved; re-run the probe to "
         "produce evidence and a receipt that authenticate the current bytes."
     )
+
+
+def verified_receipt(
+    engagement: Path, receipt_path: str
+) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
+    """Verify and return a receipt payload and its authenticated evidence paths."""
+    return _verified_receipt(engagement, receipt_path)
 
 
 def _verified_receipt(
@@ -285,7 +304,7 @@ def _proof_byte_warnings(
     )
     return [
         f"{lead} This warning does not block submission. Attach an authenticated "
-        "saved response file via evidence_paths, or make one decisive curl -i "
+        "saved response file via evidence_paths, or make one decisive curl -isS "
         "request through violin_exec and cite its receipt. Automatic -i capture "
         "applies only to supported shell HTTP clients, not arbitrary Python or "
         "other scripts."
@@ -300,8 +319,16 @@ def submit_finding(
     summary: str,
     receipt_paths: list[str],
     evidence_paths: list[str] | None = None,
+    supersedes: str | None = None,
 ) -> dict[str, Any]:
     """Persist one engagement finding with authenticated execution evidence."""
+    bundling = bundling_warnings(title)
+    if bundling:
+        raise ValueError(
+            "Bundled finding rejected — submit one standalone violin_submit_finding call "
+            "per distinct endpoint, HTTP method, parameter, or root cause: "
+            + "; ".join(bundling)
+        )
     engagement = state.resolve_eng_dir(eng_dir)
     normalized_receipts = list(
         dict.fromkeys(value.strip() for value in receipt_paths if value.strip())
@@ -331,19 +358,31 @@ def submit_finding(
         fingerprint = compute_finding_fingerprint(title=title, summary=summary)
         match_basis = ""
         index = None
-        for position, stored in enumerate(records):
-            if _identity(str(stored.get("title") or "")) == _identity(title):
-                index, match_basis = position, "title"
-                break
-            stored_fp = _record_fingerprint(
-                str(stored.get("title") or ""),
-                str(stored.get("summary") or ""),
-                str(stored.get("fingerprint") or ""),
-            )
-            if fingerprint and stored_fp == fingerprint:
-                index, match_basis = position, "fingerprint"
-                break
+        if supersedes:
+            for position, stored in enumerate(records):
+                if str(stored.get("finding_id") or "") == supersedes:
+                    index, match_basis = position, "supersedes"
+                    break
+            if index is None:
+                raise ValueError(
+                    f"supersedes target {supersedes!r} was not found "
+                    "(check evidence/findings.jsonl; identical or matching-fingerprint entries are merged on load)"
+                )
+        if index is None:
+            for position, stored in enumerate(records):
+                if _identity(str(stored.get("title") or "")) == _identity(title):
+                    index, match_basis = position, "title"
+                    break
+                stored_fp = _record_fingerprint(
+                    str(stored.get("title") or ""),
+                    str(stored.get("summary") or ""),
+                    str(stored.get("fingerprint") or ""),
+                )
+                if fingerprint and stored_fp == fingerprint:
+                    index, match_basis = position, "fingerprint"
+                    break
         previous = records[index] if index is not None else {}
+        replacing = match_basis == "supersedes"
         record = {
             "schema_version": 1,
             "finding_id": previous.get("finding_id") or _next_finding_id(records),
@@ -351,18 +390,24 @@ def submit_finding(
             "severity": severity,
             "summary": summary.strip(),
             "status": "validated",
-            "receipt_paths": list(
-                dict.fromkeys([*previous.get("receipt_paths", ()), *normalized_receipts])
+            "receipt_paths": (
+                normalized_receipts
+                if replacing
+                else list(dict.fromkeys([*previous.get("receipt_paths", ()), *normalized_receipts]))
             ),
-            "evidence_paths": list(
-                dict.fromkeys([*previous.get("evidence_paths", ()), *saved_evidence])
+            "evidence_paths": (
+                saved_evidence
+                if replacing
+                else list(dict.fromkeys([*previous.get("evidence_paths", ()), *saved_evidence]))
             ),
-            "execution_ids": list(
-                dict.fromkeys([*previous.get("execution_ids", ()), *execution_ids])
+            "execution_ids": (
+                execution_ids
+                if replacing
+                else list(dict.fromkeys([*previous.get("execution_ids", ()), *execution_ids]))
             ),
             "created_at": previous.get("created_at") or datetime.now(UTC).isoformat(),
             "engagement_id": engagement.name,
-            "fingerprint": previous.get("fingerprint") or fingerprint,
+            "fingerprint": fingerprint if replacing else (previous.get("fingerprint") or fingerprint),
         }
         record = schemas.FindingRecordModel.model_validate(record).model_dump()
         if index is None:
@@ -388,7 +433,6 @@ def submit_finding(
             # verification response surface them instead of hiding the staleness.
             "stale_evidence": sorted(stale_paths),
             "warnings": _proof_byte_warnings(engagement, verified_paths, record["evidence_paths"]),
-            "bundling_warnings": bundling_warnings(title),
         }
 
 

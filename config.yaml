@@ -13,7 +13,7 @@ delegation:
   max_concurrent_children: 4
   max_spawn_depth: 1
   independent_completions: true
-  oneshot_max_children: 4
+  oneshot_max_children: 0
 
 tool_loop_guardrails:
   warnings_enabled: true
@@ -68,35 +68,46 @@ memory:
   nudge_interval: 0
 
 skills:
+  auto_load:
+    - pentest
   write_approval: true
   guard_agent_created: true
   creation_nudge_interval: 0
-  # Hermes v0.21.5/v2026.9.24 has no bundled-skill allowlist, so unwanted
+  # Hermes v0.21.5–v1.0.7 has no bundled-skill allowlist, so unwanted
   # bundled skills are excluded via disabled below.
   disabled:
     - airtable
+    - apple-notes
+    - apple-reminders
     - architecture-diagram
     - arxiv
     - ascii-art
     - ascii-video
     - baoyu-infographic
+    - blocked-page-recovery
     - blogwatcher
     - claude-code
     - claude-design
     - codebase-inspection
     - codex
     - comfyui
+    - competitor-news-monitor
     - computer-use
     - design-md
+    - document-to-action-items
     - dogfood
+    - email-inbox-triage
     - excalidraw
+    - findmy
     - gif-search
+    - github
     - github-auth
     - github-code-review
     - github-issues
     - github-pr-workflow
     - github-repo-management
     - google-workspace
+    - grounded-citations
     - heartmula
     - hermes-agent
     - hermes-agent-skill-authoring
@@ -104,11 +115,14 @@ skills:
     - himalaya
     - huggingface-hub
     - humanizer
+    - imessage
     - jupyter-live-kernel
     - llama-cpp
     - llm-wiki
     - manim-video
     - maps
+    - meeting-action-items
+    - microsoft-office
     - nano-pdf
     - node-inspect-debugger
     - notion
@@ -117,13 +131,16 @@ skills:
     - opencode
     - openhue
     - p5js
+    - pdf
     - petdex
     - plan
     - polymarket
     - popular-web-designs
     - powerpoint
     - pretext
+    - product-price-monitor
     - requesting-code-review
+    - sdlc-review
     - segment-anything-model
     - simplify-code
     - sketch
@@ -134,7 +151,9 @@ skills:
     - teams-meeting-pipeline
     - test-driven-development
     - touchdesigner-mcp
+    - weekly-review-planning
     - weights-and-biases
+    - xurl
     - youtube-content
     - yuanbao
 
@@ -157,14 +176,14 @@ approvals:
     # full-path) while admitting benign discovery and benign pipes that merely
     # contain "sh" after a pipe (e.g. `... | grep -i shop`). The previous
     # overbroad "*curl*|*sh*" / "*wget*|*sh*" fnmatch globs were removed here
-    # (issue #252) because they cost a known class of false positives; the AST
+    # because they cost a known class of false positives; the AST
     # gate supersedes them without losing the security floor.
 
 security:
   redact_secrets: true
 
-web_search:
-  provider: duckduckgo
+web:
+  search_backend: ddgs
 
 
 updates:
@@ -172,7 +191,7 @@ updates:
   backup_keep: 5
   non_interactive_local_changes: stash
 
-_config_version: 46
+_config_version: 59
 
 group_sessions_per_user: true
 

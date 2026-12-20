@@ -10,6 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     tini \
     dnsutils \
+    whois \
     jq \
     nmap \
     gobuster \
@@ -57,10 +58,8 @@ RUN mkdir -p /root/.local/bin \
 
 
 # Install uv and pinned Hermes v1.0.7 into a Python 3.14 environment.
-# Hermes v1.0.7 declares requires-python >=3.11,<3.15; keep the CLI runtime on
-# 3.14 and parse plugin.yaml with ruamel.yaml (Hermes v1.0.7 no longer ships
-# pyyaml in its base environment). Filter editable file:// lines from uv pip
-# freeze before passing them as constraints.
+# Hermes v1.0.7 declares requires-python >=3.11,<3.15 and gates its core
+# dependencies on python_version >= '3.14'; keep the CLI runtime on 3.14.
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
     && ln -sf /root/.local/bin/uv /usr/local/bin/uv \
     && ln -sf /root/.local/bin/uvx /usr/local/bin/uvx

@@ -49,7 +49,9 @@ def _saturate(eng_dir: Path, count: int) -> None:
 def _patch_burst_preflight(monkeypatch, released: list | None = None) -> None:
     monkeypatch.setattr(exec_handlers, "_check_command_internal", lambda args: CheckResult())
     monkeypatch.setattr(exec_handlers.state, "is_local_bookkeeping_command", lambda command: False)
-    monkeypatch.setattr(exec_handlers.state, "reserve_sync_credit", lambda *args: "reservation")
+    monkeypatch.setattr(
+        exec_handlers.state, "reserve_sync_credit", lambda *args, **kwargs: "reservation"
+    )
     if released is not None:
         monkeypatch.setattr(
             exec_handlers.state,

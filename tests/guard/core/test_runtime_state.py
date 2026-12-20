@@ -63,7 +63,7 @@ def test_unknown_runtime_schema_fails_closed(tmp_path: Path) -> None:
     engagement_state = tmp_path / "engagement" / "state"
     engagement_state.mkdir(parents=True)
     (engagement_state / "runtime.json").write_text(
-        json.dumps({"schema_version": 3, "sync": {"credit": 10}}), encoding="utf-8"
+        json.dumps({"schema_version": 99, "sync": {"credit": 10}}), encoding="utf-8"
     )
 
     with pytest.raises(RuntimeStateError, match="malformed or unsupported"):

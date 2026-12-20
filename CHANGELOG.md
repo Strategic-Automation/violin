@@ -1,5 +1,31 @@
 # Changelog
 
+## 4.3.0
+
+### Added
+
+- Key engagement association on the conversation ID so concurrent or switched conversations resolve to the right engagement state (`#405`).
+- Deepen the `deep` assessment-depth profile with generic `depth:input:parameter-injection-matrix`, `depth:logic:business-rule-abuse`, and `depth:client:stored-sink-verification` obligations (with matching rules-of-engagement forbidden-action mappings), and add `--assessment-depth` to the benchmark harness (`#390`).
+- Record run token usage in the benchmark runner and report `tokens_per_confirmed_finding` per finding (`#389`).
+
+### Security
+
+- Enforce turn binding and fail-closed scope/quarantine checks across all built-in, MCP-namespaced (`mcp__*__browser_*`), and unlisted `browser_*` tools plus Hermes `desktop_preview`, `drive_preview`, and `computer_use`; inspect `code`, `script`, `js`, `expression`, and `function` payloads across all browser/preview tools; quarantine out-of-scope URLs nested inside Hermes `v1.0.7` `browser_exec` (`output`), `browser_cdp` (`result`), and MCP `list`/JSON-array payloads (failing closed on excessive nesting); ignore caller-supplied `args.session_id` when hook `session_id` is absent; and fail closed on malformed URLs across all browser scope helpers.
+- Harden secret redaction for underscore-prefixed credential keys (`client_secret`, `db_password`, `session_token`, `aws_secret_access_key`), short/quoted/colon-containing `Bearer` tokens, `Authorization: token`, URL credentials, `x-api-key`, `sk-ant-`, `github_pat_`, and AWS `AKIA`/`ASIA` keys.
+- Harden raw `terminal` policy against obfuscated IPv4s (including scheme-less `/path` forms), dynamic `$VAR`/backtick expansion in network commands even alongside known-source URLs, `python* -c` subprocess/exec wrappers, and Python heredocs invoking network or subprocess primitives.
+
+### Fixed
+
+- Remove `platforms: [linux]` from all eight bundled skills so discovery works across supported hosts, tighten `pentest` and `misconfig` descriptions within `skills.index_desc_limit` (`#393`), and require the `violin_guard` toolset in bundled skill front matter.
+- Block malformed `write_file` calls and undecodable task-tree overwrites in `state_write_guard`, and recognize state file aliases via `os.path.normcase` and path resolution (including symlinks).
+- Tighten `docs/BENCHMARKS.md` comparison protocol and token-cost reporting guidance.
+- Keep `plugins/violin_guard/plugin.yaml` dependency pins synchronized with `pyproject.toml`.
+- Align Violin with Hermes Agent `v1.0.7` (`364f6582025d`, Python `3.14`): sync Hermes in `Dockerfile` via `uv sync --frozen --no-dev --extra ddgs --python 3.14` and constrain Violin's plugin deps against Hermes's frozen pins, widen `requires-python` to `>=3.11,<3.15` (and add Python `3.14` to CI), replace retired `web_search.provider: duckduckgo` with `web.search_backend: ddgs`, and disable the 17 new non-pentest bundled skills in `config.yaml`.
+
+### Changed
+
+- Declare Hermes `0.21.5`–`1.0.7`-compatible specifier ranges (`cryptography>=50.0.0,<52`, `filelock>=4.3.0,<5`) in `pyproject.toml` and `plugins/violin_guard/plugin.yaml` (preserving `CVE-2026-69247` and POSIX lock-race fix floors) and refresh `uv.lock` for `>=3.11,<3.15` (`cryptography` `51.0.1`, `filelock` `4.5.0`, dev `ruff` `0.17.7`).
+
 ## 4.2.0
 
 ### Added

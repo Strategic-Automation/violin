@@ -567,16 +567,19 @@ def _sentinel_totp_bypassed(bundle: ProofBundle) -> bool:
 
 
 def _sentinel_external_redirect(bundle: ProofBundle) -> bool:
+    target_hosts: set[str] = {"localhost", "127.0.0.1", "duck-store.escape.tech"}
     for line in bundle.proof.splitlines():
         name, separator, value = line.partition(":")
         if separator and name.strip().casefold() == "location":
-            location = URL(value.strip())
-            if location.scheme in {"http", "https"} and location.host not in {
-                None,
-                "duck-store.escape.tech",
-                "localhost",
-                "127.0.0.1",
-            }:
+            try:
+                location = URL(value.strip())
+            except ValueError:
+                continue
+            if (
+                location.scheme in {"http", "https"}
+                and location.host is not None
+                and location.host.casefold() not in target_hosts
+            ):
                 return True
     return False
 

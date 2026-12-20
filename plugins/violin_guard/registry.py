@@ -11,9 +11,12 @@ from pydantic import BaseModel, ValidationError
 
 from . import handlers
 from .core import schemas
+from .core.skills.skill_view import set_skill_view_dispatcher
 from .hooks import (
+    _get_session_engagement,
     _on_session_finalize_hook,
     _on_session_reset_hook,
+    _post_compaction_hook,
     _post_tool_call_hook,
     _pre_llm_call_hook,
     _pre_tool_call_hook,
@@ -21,6 +24,7 @@ from .hooks import (
     _subagent_stop_hook,
     _transform_tool_result_hook,
     set_in_delegated_child_resolver,
+    set_plugin_state_store,
 )
 
 
@@ -194,10 +198,16 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
                 exclude_unset=definition.model is schemas.RecordHypothesisArgsModel
             )
         except ValidationError as exc:
+            errs = exc.errors(include_input=False, include_url=False)
+            summary = "; ".join(
+                f"{'.'.join(str(p) for p in e.get('loc', ())) or 'args'}: {e.get('msg', 'invalid')}"
+                for e in errs
+            )
             return json.dumps(
                 {
                     "status": "invalid_arguments",
-                    "errors": exc.errors(include_input=False, include_url=False),
+                    "error": summary,
+                    "errors": errs,
                 },
                 ensure_ascii=False,
                 default=str,
@@ -212,6 +222,41 @@ def register(ctx: Any) -> None:
     """Called once by the plugin loader during discovery."""
     handlers.set_subagent_lifecycle_resolver(lambda: getattr(ctx, "subagent_lifecycle", None))
     set_in_delegated_child_resolver(getattr(ctx, "in_delegated_child", None))
+    set_plugin_state_store(getattr(ctx, "state", None))
+    dispatch_tool = getattr(ctx, "dispatch_tool", None)
+    if callable(dispatch_tool):
+        set_skill_view_dispatcher(
+            lambda skill, task_id=None: dispatch_tool(
+                "skill_view",
+                {"name": skill},
+                task_id=None,
+            )
+        )
+    register_session_env = getattr(ctx, "register_session_env", None)
+    if callable(register_session_env):
+        register_session_env(
+            ["ENG_DIR"],
+            lambda session_id: (
+                {"ENG_DIR": hit} if (hit := _get_session_engagement(session_id)) else {}
+            ),
+        )
+    register_system_prompt_section = getattr(ctx, "register_system_prompt_section", None)
+    if callable(register_system_prompt_section):
+        register_system_prompt_section(
+            "violin_orchestration",
+            (
+                "Violin native parallel workflow: (1) complete exhaustive RECON in state/ptt.md "
+                "(status='[ ]' for planned sweeps); (2) in VULN_RESEARCH, call violin_status to "
+                "read untested_schema_ops.recommended_lanes and immediately dispatch independent "
+                "endpoint families, JS/schema audit, and workflow probes in parallel batches of up "
+                "to 4 via native delegate_task (guarded violin_exec/violin_exec_burst in child "
+                "sessions is already supported — no canary test needed; each child gets its own "
+                "isolated lane automatically); (3) use direct curl -isS, never opaque wrapper "
+                "scripts, and submit one atomic violin_submit_finding per distinct flaw; (4) run "
+                "a pre-closeout audit covering every Validated hypothesis and untested operation."
+            ),
+            position="after_memory",
+        )
     for definition in TOOL_DEFINITIONS:
         ctx.register_tool(
             name=definition.name,
@@ -226,6 +271,7 @@ def register(ctx: Any) -> None:
     ctx.register_hook("transform_tool_result", _transform_tool_result_hook)
     ctx.register_hook("pre_llm_call", _pre_llm_call_hook)
     ctx.register_hook("on_session_reset", _on_session_reset_hook)
+    ctx.register_hook("post_compaction", _post_compaction_hook)
     ctx.register_hook("on_session_finalize", _on_session_finalize_hook)
     ctx.register_hook("subagent_start", _subagent_start_hook)
     ctx.register_hook("subagent_stop", _subagent_stop_hook)

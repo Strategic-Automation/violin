@@ -127,7 +127,7 @@ kid = "key:dbuser"
 | **hashcat** | `hashcat -m 16500 <token> <wordlist>` | Offline brute force of weak HMAC secrets |
 | **jwt-cracker** | Simple brute force for very weak secrets | Node.js CLI tool |
 | **curl** | Manual token manipulation and endpoint testing | Primary tool for sending forged tokens |
-| **python3 (PyJWT)** | `python3 -c "import jwt; jwt.decode(t, key, algorithms=['HS256'])"` | Decode and test via code_execution |
+| **python3 (PyJWT)** | `python3 -c "import jwt; jwt.decode(t, key, algorithms=['HS256'])"` | Decode and test via `execute_code` |
 
 > ⚠️ **jwt_tool flags to avoid:** `-I` (injection/exploit) without explicit authorization. Stick to read-only analysis flags.
 

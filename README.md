@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>48 playbooks · 23 references · 13 templates · required execution guard · Hermes-native</b>
+  <b>48 playbooks · 24 references · 13 templates · required execution guard · Hermes-native</b>
 </p>
 
 Violin is a Hermes-native penetration-testing profile for **supervised,

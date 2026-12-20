@@ -122,11 +122,14 @@ def test_leaves_xargs_wrapped_probe_untouched():
 
 
 def test_injects_status_for_probe_followed_by_logical_and():
-    """The response file remains a body, while stdout records the status."""
+    """Non-JSON proof files keep literal HTTP headers; JSON files stay parseable with -w."""
     cmd = "curl -sS -o body.txt https://duck-store.escape.tech/ && wc -c body.txt"
     out = normalize_http_proof_flags(cmd)
-    assert "-w 'HTTP %{http_code}\\n'" in out
-    assert "curl -i" not in out
+    assert "curl -i" in out
+    json_cmd = "curl -sS -o body.json https://duck-store.escape.tech/openapi.json && wc -c body.json"
+    json_out = normalize_http_proof_flags(json_cmd)
+    assert "-w 'HTTP %{http_code}\\n'" in json_out
+    assert "curl -i" not in json_out
 
 
 def test_preserves_quoted_url_fragments():

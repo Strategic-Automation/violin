@@ -6,7 +6,7 @@
     <title>Tool reference — Violin</title>
     <meta
       name="description"
-      content="21 registered Hermes tools share one guarded execution boundary. Select a tool to see its purpose and context."
+      content="Twenty-one registered Hermes tools share one guarded execution boundary. Select a tool to see its purpose and context."
     />
     <link
       rel="canonical"
@@ -16,7 +16,7 @@
     <meta property="og:title" content="Tool reference — Violin" />
     <meta
       property="og:description"
-      content="21 registered Hermes tools share one guarded execution boundary. Select a tool to see its purpose and context."
+      content="Twenty-one registered Hermes tools share one guarded execution boundary. Select a tool to see its purpose and context."
     />
     <meta
       property="og:url"
@@ -107,7 +107,7 @@
             <p class="eyebrow">Violin / Documentation</p>
             <h1>Tool reference</h1>
             <p class="intro">
-              21 registered Hermes tools share one guarded execution
+              Twenty-one registered Hermes tools share one guarded execution
               boundary. Select a tool to see its purpose and context.
             </p>
           </div>
@@ -255,48 +255,50 @@
               <summary><code>violin_worker_spawn</code></summary>
               <div class="disclosure-body">
                 <p>
-                  Launch a non-blocking, role-restricted worker lane backed by
-                  Hermes subagent lifecycle with strict toolset allowlists
+                  Spawn a guarded asynchronous worker lane with role-scoped
+                  toolsets and isolated lane state
                 </p>
-                <p class="muted">Context: Worker Orchestration</p>
+                <p class="muted">Context: Async Workers</p>
               </div>
             </details>
             <details class="disclosure tool">
               <summary><code>violin_worker_status</code></summary>
               <div class="disclosure-body">
                 <p>
-                  Check live lifecycle state for a persisted worker lane handle
+                  Inspect status, progress, and lane metadata for active or
+                  completed async worker lanes
                 </p>
-                <p class="muted">Context: Worker Orchestration</p>
+                <p class="muted">Context: Async Workers</p>
               </div>
             </details>
             <details class="disclosure tool">
               <summary><code>violin_worker_steer</code></summary>
               <div class="disclosure-body">
                 <p>
-                  Queue a steering note for a running worker lane at its next
-                  iteration boundary
+                  Send course-correction instructions to a running async worker
+                  lane
                 </p>
-                <p class="muted">Context: Worker Orchestration</p>
+                <p class="muted">Context: Async Workers</p>
               </div>
             </details>
             <details class="disclosure tool">
               <summary><code>violin_worker_cancel</code></summary>
               <div class="disclosure-body">
                 <p>
-                  Request cooperative cancellation of a worker lane and record
-                  its terminal status when confirmed
+                  Cancel a running async worker lane cleanly and record final
+                  state
                 </p>
-                <p class="muted">Context: Worker Orchestration</p>
+                <p class="muted">Context: Async Workers</p>
               </div>
             </details>
             <details class="disclosure tool">
               <summary><code>violin_worker_collect</code></summary>
               <div class="disclosure-body">
                 <p>
-                  Collect a worker lane result without blocking when not ready
+                  Collect completed async worker outputs, evidence paths, and
+                  lineage summaries for lead review
                 </p>
-                <p class="muted">Context: Worker Orchestration</p>
+                <p class="muted">Context: Async Workers</p>
               </div>
             </details>
           </section>

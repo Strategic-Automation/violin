@@ -11,7 +11,11 @@ from typing import Any
 
 from ..core.engagement import handoffs, hypotheses, state
 from ..core.skills.skill_catalog import skill_spec
-from ..core.skills.skill_policy import routable_context, validate_skill_selection
+from ..core.skills.skill_policy import (
+    compute_routing_advisory,
+    routable_context,
+    validate_skill_selection,
+)
 from ..core.skills.skill_receipts import (
     complete_delivery,
     get_binding,
@@ -81,10 +85,55 @@ def _bound_route_context(eng_dir: str | Path, task_id: str) -> tuple[str, str]:
     return handoffs.handoff_route_context(eng_dir, task_id)
 
 
-_REPEAT_CALL_NOTE = (
-    "the transition is not applied yet - call violin_record_ptt again with the identical "
-    "arguments to apply it"
-)
+def _resolve_and_record_routing_advisory(
+    eng_dir: str | Path,
+    *,
+    task_id: str,
+    phase: str,
+    active_skill: str,
+    vuln_class: str,
+    candidate_source: str,
+    technique: str,
+    hypothesis_id: str = "",
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Compute a routing advisory and emit it once per unique recommendation.
+
+    Returns ``(advisory_candidate, recorded_advisory)``.
+    """
+    advisory_source = candidate_source
+    if hypothesis_id and not advisory_source:
+        hyp_record = hypotheses.find_by_id(_eng_path(str(eng_dir)) / "hypotheses.md", hypothesis_id)
+        if hyp_record is not None:
+            advisory_source = hyp_record.candidate_source
+    candidate = compute_routing_advisory(
+        phase=phase,
+        active_skill=active_skill,
+        vuln_class=vuln_class,
+        candidate_source=advisory_source,
+        technique=technique,
+    )
+    if candidate is None:
+        return None, None
+    recorded = state.record_routing_advisory_once(
+        eng_dir,
+        task_id=task_id,
+        current_binding=candidate["current_binding"],
+        recommended_skill=candidate["recommended_skill"],
+        routing_basis=candidate["routing_basis"],
+        advisory=candidate["advisory"],
+        rebind_required=candidate["rebind_required"],
+    )
+    return candidate, recorded
+
+
+def _repeat_call_note(tool_name: str = "violin_record_ptt") -> str:
+    return (
+        f"the transition is not applied yet - call {tool_name} again with the identical "
+        "arguments to apply it"
+    )
+
+
+_REPEAT_CALL_NOTE = _repeat_call_note()
 
 
 def _prepare_skill_reservation_payload(
@@ -98,6 +147,7 @@ def _prepare_skill_reservation_payload(
     candidate_source: str | None = None,
     extra_fields: dict[str, Any] | None = None,
     adapter_cls: Any = HermesSkillViewAdapter,
+    tool_name: str = "violin_record_ptt",
 ) -> tuple[Any, str | None, str | None]:
     if not vulnerability_class and not candidate_source:
         vulnerability_class, candidate_source = _bound_route_context(eng_dir, task_id)
@@ -107,6 +157,7 @@ def _prepare_skill_reservation_payload(
     if policy.mismatch_reasons:
         raise ValueError("; ".join(policy.mismatch_reasons))
 
+    repeat_note = _repeat_call_note(tool_name)
     spec = skill_spec(skill)
     session_id = state.resolve_session_id(eng_dir) or session_fallback
     view_reservation = reserve_skill_view(
@@ -121,7 +172,7 @@ def _prepare_skill_reservation_payload(
         early_resp = _json(
             "skill_preparing",
             transition_applied=False,
-            next_step=_REPEAT_CALL_NOTE,
+            next_step=repeat_note,
             **(extra_fields or {}),
             skill={"name": skill, "digest": None},
         )
@@ -136,7 +187,7 @@ def _prepare_skill_reservation_payload(
             early_resp = _json(
                 "skill_unavailable",
                 transition_applied=False,
-                next_step=_REPEAT_CALL_NOTE,
+                next_step=repeat_note,
                 **(extra_fields or {}),
                 skill={
                     "name": skill,
@@ -172,7 +223,7 @@ def _prepare_skill_reservation_payload(
                 early_resp = _json(
                     "skill_preparing",
                     transition_applied=False,
-                    next_step=_REPEAT_CALL_NOTE,
+                    next_step=repeat_note,
                     **(extra_fields or {}),
                     skill={
                         "name": skill,
@@ -191,7 +242,7 @@ def _prepare_skill_reservation_payload(
         early_resp = _json(
             "skill_prepared",
             transition_applied=False,
-            next_step=_REPEAT_CALL_NOTE,
+            next_step=repeat_note,
             **(extra_fields or {}),
             skill={
                 "name": skill,
@@ -244,35 +295,38 @@ def _log_guard_friction(eng_dir: Path, result, command: str) -> None:
     if not rows:
         return
     guard_file = eng_dir / "state" / "guard_feedback.md"
-    existing = (
-        guard_file.read_text(encoding="utf-8", errors="replace") if guard_file.exists() else ""
-    )
     now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-    lines = []
-    for category, issue in rows:
-        safe = str(issue).replace("|", "\\|").replace("\n", " ").strip()
-        if safe in existing:  # avoid spam from repeated identical failures
-            continue
-        lines.append(
-            f"| {now} | {category} | {safe} | "
-            f"command blocked: {command[:100]} | "
-            f"use violin_record_hypothesis / violin_record_ptt / violin_exec with valid inputs |"
+    with state.lock_file(guard_file):
+        existing = (
+            guard_file.read_text(encoding="utf-8", errors="replace") if guard_file.exists() else ""
         )
-    if not lines:
-        return
-    with state.lock_file(guard_file), guard_file.open("a", encoding="utf-8") as fh:
-        if not existing:
-            fh.write(
-                "# Violin Guard Friction Log\n"
-                "\n"
-                "Automated guard block/review records. This file is distinct from the "
-                "agent-maintained state/framework_feedback.md table by design: the guard "
-                "never writes into the file the agent patches.\n"
-                "\n"
-                "| Timestamp | Category | Issue | Impact | Prevention |\n"
-                "|---|---|---|---|---|\n"
+        lines = []
+        for category, issue in rows:
+            safe = str(issue).replace("|", "\\|").replace("\n", " ").strip()
+            if (
+                f"| {category} | {safe} |" in existing
+            ):  # avoid spam from repeated identical failures
+                continue
+            lines.append(
+                f"| {now} | {category} | {safe} | "
+                f"command blocked: {command[:100]} | "
+                f"use violin_record_hypothesis / violin_record_ptt / violin_exec with valid inputs |"
             )
-        fh.write("\n".join(lines) + "\n")
+        if not lines:
+            return
+        with guard_file.open("a", encoding="utf-8") as fh:
+            if not existing:
+                fh.write(
+                    "# Violin Guard Friction Log\n"
+                    "\n"
+                    "Automated guard block/review records. This file is distinct from the "
+                    "agent-maintained state/framework_feedback.md table by design: the guard "
+                    "never writes into the file the agent patches.\n"
+                    "\n"
+                    "| Timestamp | Category | Issue | Impact | Prevention |\n"
+                    "|---|---|---|---|---|\n"
+                )
+            fh.write("\n".join(lines) + "\n")
 
 
 def _check_command_internal(args: dict[str, Any]) -> cmd_module.CheckResult:

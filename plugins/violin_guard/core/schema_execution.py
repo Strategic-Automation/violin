@@ -203,7 +203,11 @@ class ExecBurstArgsModel(BaseModel):
         1,
         ge=1,
         le=16,
-        description=("Maximum concurrent commands within the engagement target concurrency limit"),
+        description=(
+            "Maximum concurrent commands within the engagement target concurrency limit. "
+            "Requires omitting burst-level evidence_outputs when > 1 (keep max_parallel=1 "
+            "when declaring shared evidence_outputs)."
+        ),
     )
 
 

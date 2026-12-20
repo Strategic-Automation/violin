@@ -174,7 +174,8 @@ def evaluate_negative_confidence(
                 "confirming target_reached, checks_loaded, and meaningful_observations; supply that "
                 "checklist when this batch's negative result is the whole basis for closing. If the "
                 "batch also produced positive results, dispose it 'positive' — or 'inconclusive' — "
-                "and record the negative sub-result in the review note instead)"
+                "and record the negative sub-result in the review note instead; template: "
+                '{"target_reached": true, "checks_loaded": true, "meaningful_observations": true})'
             )
             return tuple(errors)
 
