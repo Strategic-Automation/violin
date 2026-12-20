@@ -77,3 +77,9 @@ def test_redaction_is_stable_for_overlapping_and_already_redacted_values() -> No
     assert redact_text(expected) == expected
     assert redact_single_line(value) == expected.replace("\n", " ")
     assert redact_single_line(expected) == expected.replace("\n", " ")
+
+
+def test_authorization_yaml_block_key_is_not_redacted_across_newline() -> None:
+    yaml_text = "gates:\n  authorization:\n    status: tested\n"
+    assert redact_text(yaml_text) == yaml_text
+    assert "dXNlcjpwYXNz" not in redact_text("Authorization: Basic dXNlcjpwYXNz")
