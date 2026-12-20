@@ -254,8 +254,8 @@ timing difference alone is not proof. Stop on unexpected state, throttling,
 degradation, or any effect outside the fixture.
 
 Target-touching requests must remain under the registered `violin_*` guard
-tools. Delegates may analyze saved request/response artifacts only; they must
-not issue concurrent requests to the target.
+tools; see `skills/pentest/references/platform-delegation.md` for delegated
+work rules (never unguarded raw traffic or orchestrator-file edits).
 
 > Manual `curl` PoC payloads (price/negative/qty, workflow-skip) are in §Detection and §Safe Proof of Concept — reuse those rather than duplicating.
 
