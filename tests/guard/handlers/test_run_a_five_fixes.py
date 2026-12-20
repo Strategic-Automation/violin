@@ -214,3 +214,30 @@ def test_deferred_candidate_hypothesis_does_not_deadlock_vuln_research_close(
         encoding="utf-8",
     )
     ptt_gates._validate_phase_exit(eng, "PT-102", "[x]")
+
+
+def test_record_ptt_rejects_conflicting_phase_on_existing_task(tmp_path: Path) -> None:
+    from plugins.violin_guard.handlers.ptt_handlers import handle_record_ptt
+
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    (eng / "state" / "ptt.md").write_text(
+        "## Phase: EXPLOITATION\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-103 | [ ] | Exploit | pentest | x |\n",
+        encoding="utf-8",
+    )
+    resp = json.loads(
+        handle_record_ptt(
+            {
+                "eng_dir": str(eng),
+                "id": "PT-103",
+                "phase": "REPORTING",
+                "status": "[ ]",
+                "skill": "pentest",
+                "technique": "reporting",
+                "note": "Write report",
+            }
+        )
+    )
+    assert resp["status"] == "error"
+    assert "EXPLOITATION" in resp["error"] and "REPORTING" in resp["error"]

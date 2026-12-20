@@ -176,7 +176,16 @@ def _validate_record_ptt_inputs(
     if requested_status == "[~]" and active and active.id != task:
         _validate_phase_exit(_eng_path(args["eng_dir"]), active.id, "[x]")
     selected = next((item for item in doc if item.id == task), None)
-    selected_phase = selected.phase if selected else str(args.get("phase") or "")
+    requested_phase = str(args.get("phase") or "").strip()
+    if selected and requested_phase:
+        stored_norm = ptt.normalize_phase(selected.phase)
+        req_norm = ptt.normalize_phase(requested_phase)
+        if stored_norm != req_norm:
+            raise ValueError(
+                f"PTT task {task!r} already exists under phase {stored_norm.value}; "
+                f"use a fresh task id to create a {req_norm.value} task"
+            )
+    selected_phase = selected.phase if selected else requested_phase
     if not selected_phase:
         raise ValueError(f"phase is required when creating PTT task {task!r}")
     try:

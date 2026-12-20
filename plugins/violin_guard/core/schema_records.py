@@ -132,7 +132,11 @@ class RecordDispositionsArgsModel(BaseModel):
         ...,
         min_length=1,
         max_length=MAX_RECORD_BATCH_SIZE,
-        description="Batch of 1-25 disposition entries validated atomically before persistence.",
+        description=(
+            "Batch of 1-25 disposition entries validated atomically before persistence. "
+            "Entries with result_disposition='negative' require negative_confidence: "
+            '{"target_reached": true, "checks_loaded": true, "meaningful_observations": true}.'
+        ),
     )
     allow_partial: bool = Field(
         default=False,
