@@ -117,6 +117,13 @@ def _finalize_execution(
                     stderr_p.unlink()
                 record.setdefault("evidence_paths", {})["stderr"] = None
         record["declared_evidence_outputs"] = _produced_outputs(engagement, record)
+        empty_outputs = [
+            rel
+            for rel in record["declared_evidence_outputs"]
+            if (engagement / rel).is_file() and (engagement / rel).stat().st_size == 0
+        ]
+        if empty_outputs:
+            record["empty_evidence_outputs"] = empty_outputs
         record["terminal"] = terminal
         state.atomic_json(manifest_path, record)
         command = str(record.get("command") or "")
