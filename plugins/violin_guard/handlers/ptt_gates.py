@@ -260,6 +260,13 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     + ". Submit findings whose receipts authenticate at least one "
                     "runtime-evidence path."
                 )
+            if len(reported_proofs) < len(validated):
+                raise ValueError(
+                    f"REPORTING cannot close: {len(validated)} Validated hypotheses but only "
+                    f"{len(reported_proofs)} finding(s) submitted in evidence/findings.jsonl. "
+                    "Submit one standalone finding per distinct validated flaw instead of "
+                    "sharing one finding's receipt across multiple hypotheses."
+                )
         scope_path = engagement / "scope" / "scope.yaml"
         scope_data = (
             yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
