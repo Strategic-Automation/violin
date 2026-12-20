@@ -108,3 +108,31 @@ def test_redaction_covers_underscore_keys_short_and_quoted_bearer_url_creds_and_
     ):
         assert leaked not in redacted, f"leaked {leaked!r} in {redacted!r}"
     assert redact_text(redacted) == redacted
+
+
+def test_redaction_preserves_bearer_prose_json_structure_and_uppercase_url_creds() -> None:
+    import json
+
+    for prose in (
+        "The bearer token is invalid",
+        "Bearer of bad news",
+        "Uses bearer authentication with JWTs",
+    ):
+        assert redact_text(prose) == prose
+
+    uppercase_url = "HTTP://alice:topsecret@example.test/api"
+    redacted_url = redact_text(uppercase_url)
+    assert "topsecret" not in redacted_url
+    assert "alice" not in redacted_url
+    assert redacted_url == f"HTTP://{REDACTED}:{REDACTED}@example.test/api"
+    assert redact_text(redacted_url) == redacted_url
+
+    for raw_json in (
+        '{"Authorization": "Bearer mysecret123"}',
+        '{"Authorization": "token mysecret123"}',
+    ):
+        redacted_json = redact_text(raw_json)
+        assert "mysecret123" not in redacted_json
+        parsed = json.loads(redacted_json)
+        assert REDACTED_TOKEN in parsed["Authorization"]
+        assert redact_text(redacted_json) == redacted_json

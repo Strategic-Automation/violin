@@ -153,3 +153,22 @@ def test_initialized_recon_evidence_matches_the_playbook_layout(tmp_path: Path) 
 
     for subphase in ("passive", "tech", "active"):
         assert (engagement / "evidence" / "recon" / subphase).is_dir()
+
+
+def test_benchmark_runner_assessment_depth_cli_and_scope_override() -> None:
+    fixture_path = (
+        Path(__file__).resolve().parents[2] / "benchmark" / "targets" / "duck-store" / "scope.yaml"
+    )
+    fixture_before = fixture_path.read_text(encoding="utf-8")
+
+    assert parse_args([]).assessment_depth is None
+    for depth in ("quick", "standard", "deep"):
+        assert parse_args(["--assessment-depth", depth]).assessment_depth == depth
+    with pytest.raises(SystemExit):
+        parse_args(["--assessment-depth", "ultra"])
+
+    default_scope = _scope_for_target("https://duck-store.escape.tech")
+    deep_scope = _scope_for_target("https://duck-store.escape.tech", assessment_depth="deep")
+    assert default_scope["engagement"].get("assessment_depth") == "standard"
+    assert deep_scope["engagement"]["assessment_depth"] == "deep"
+    assert fixture_path.read_text(encoding="utf-8") == fixture_before

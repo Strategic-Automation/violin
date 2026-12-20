@@ -15,7 +15,6 @@ from typing import NoReturn
 _DEPENDENCY_MODULES = {
     "bashlex",
     "cryptography",
-    "duckduckgo_search",
     "filelock",
     "markdown_it",
     "netaddr",

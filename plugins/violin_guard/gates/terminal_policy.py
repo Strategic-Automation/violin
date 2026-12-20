@@ -136,7 +136,31 @@ _NETWORK_MODULE_RE = re.compile(
     re.IGNORECASE,
 )
 _HEX_IPV4_RE = re.compile(r"0x[0-9a-f]{7,8}", re.IGNORECASE)
-_SHORT_IPV4_RE = re.compile(r"(?:\d{1,3}\.){1,2}\d{1,3}")
+_OBFUSCATED_IP_SKIP_FLAGS = frozenset(
+    {
+        "-m",
+        "--max-time",
+        "--connect-timeout",
+        "--retry",
+        "--retry-delay",
+        "--retry-max-time",
+        "--speed-time",
+        "--speed-limit",
+        "--keepalive-time",
+        "--expect100-timeout",
+        "-i",
+        "-W",
+        "-c",
+        "-t",
+        "--timeout",
+        "--wait",
+        "-o",
+        "--output",
+    }
+)
+_UV_RUN_VALUE_FLAGS = frozenset(
+    {"--project", "--python", "--with", "--directory", "--env-file", "-p", "-C"}
+)
 _SUBPROCESS_NETWORK_CALL_RE = re.compile(
     r"\b(?:subprocess|os\.system|os\.popen|os\.exec\w*|pty\.spawn)\b",
     re.IGNORECASE,
@@ -292,13 +316,32 @@ def _dynamic_init_host(seg: CommandSegment) -> bool:
     return False
 
 
+def _segment_runs_python(seg: CommandSegment) -> bool:
+    """Return True when a command segment directly or via ``uv run`` launches Python."""
+    if seg.executable.startswith("python") or seg.executable == "py":
+        return True
+    if seg.executable == "uv" and "run" in seg.words[1:]:
+        run_idx = seg.words.index("run", 1)
+        skip_next = False
+        for token in seg.words[run_idx + 1 :]:
+            if skip_next:
+                skip_next = False
+                continue
+            if token in _UV_RUN_VALUE_FLAGS:
+                skip_next = True
+                continue
+            if token.startswith("-"):
+                continue
+            base = token.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+            return base.startswith("python") or base == "py"
+    return False
+
+
 def _is_local_package_import_check(seg: CommandSegment) -> bool:
     """Return True if command is a local package availability probe (e.g. python3 -c 'import requests')."""
-    if seg.executable not in _SCRIPT_INTERPRETERS:
-        return False
     if _url_hosts(seg.raw_text) or _IPV4_RE.search(seg.raw_text):
         return False
-    if seg.executable not in {"python", "python3", "py"} or "-c" not in seg.words:
+    if not _segment_runs_python(seg) or "-c" not in seg.words:
         return False
     index = seg.words.index("-c") + 1
     if index >= len(seg.words):
@@ -310,8 +353,36 @@ def _is_local_package_import_check(seg: CommandSegment) -> bool:
     return bool(body) and all(isinstance(node, ast.Import | ast.ImportFrom) for node in body)
 
 
+def _iter_host_candidate_words(words: list[str]) -> list[str]:
+    """Return argument tokens excluding known non-host option values."""
+    candidates: list[str] = []
+    skip_next = False
+    for word in words[1:]:
+        if skip_next:
+            skip_next = False
+            continue
+        if word in _OBFUSCATED_IP_SKIP_FLAGS:
+            skip_next = True
+            continue
+        if "=" in word and word.split("=", 1)[0] in _OBFUSCATED_IP_SKIP_FLAGS:
+            continue
+        candidates.append(word)
+    return candidates
+
+
+def _parse_inet_aton_part(part: str) -> tuple[int, bool] | None:
+    """Parse one inet_aton numeric component into ``(value, is_obfuscated_radix)``."""
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+", part):
+        return int(part, 16), True
+    if re.fullmatch(r"0[0-7]+", part):
+        return int(part, 8), True
+    if re.fullmatch(r"0|[1-9][0-9]*", part):
+        return int(part, 10), False
+    return None
+
+
 def _word_is_obfuscated_ip(word: str) -> bool:
-    """Detect hex, decimal-integer, or shortened IPv4 literals passed to network tools."""
+    """Detect hex, decimal-integer, octal, or shortened IPv4 literals passed to network tools."""
     value = word.strip("'\"()[]{}<>,")
     if "://" in value:
         try:
@@ -326,18 +397,28 @@ def _word_is_obfuscated_ip(word: str) -> bool:
             authority = authority.split(":", 1)[0]
     if _HEX_IPV4_RE.fullmatch(authority):
         return True
-    if authority.isdigit() and 2**24 <= int(authority) <= 2**32 - 1:
-        return True
-    if _SHORT_IPV4_RE.fullmatch(authority):
-        parts = authority.split(".")
-        if len(parts) in {2, 3} and all(0 <= int(part) <= 255 for part in parts):
-            return True
-    return False
+    parts = authority.split(".")
+    if len(parts) not in {1, 2, 3, 4}:
+        return False
+    parsed = [_parse_inet_aton_part(part) for part in parts]
+    if any(item is None for item in parsed):
+        return False
+    values = [item for item in parsed if item is not None]
+    if len(values) == 1:
+        val, _is_obf = values[0]
+        return 2**24 <= val <= 2**32 - 1
+    if len(values) == 2:
+        (a, _), (b, _) = values
+        return 0 <= a <= 255 and 0 <= b <= 2**24 - 1
+    if len(values) == 3:
+        (a, _), (b, _), (c, _) = values
+        return 0 <= a <= 255 and 0 <= b <= 255 and 0 <= c <= 2**16 - 1
+    return all(0 <= v <= 255 for v, _ in values) and any(obf for _, obf in values)
 
 
 def _python_invokes_network_tool(seg: CommandSegment) -> bool:
     """Detect Python -c snippets launching a network CLI binary via subprocess/os.system."""
-    if not (seg.executable.startswith("python") or seg.executable == "py") or "-c" not in seg.words:
+    if not _segment_runs_python(seg) or "-c" not in seg.words:
         return False
     index = seg.words.index("-c") + 1
     if index >= len(seg.words):
@@ -381,7 +462,7 @@ def _block_terminal_segment(seg: CommandSegment) -> str | None:
         return None
 
     if (
-        executable in _SCRIPT_INTERPRETERS
+        (executable in _SCRIPT_INTERPRETERS or _segment_runs_python(seg))
         and _NETWORK_MODULE_RE.search(segment_text)
         and not _is_local_package_import_check(seg)
     ):
@@ -391,7 +472,7 @@ def _block_terminal_segment(seg: CommandSegment) -> str | None:
         return _message("script invokes a network CLI binary in the raw terminal command")
 
     if executable in _NETWORK_COMMANDS and any(
-        _word_is_obfuscated_ip(word) for word in seg.words[1:]
+        _word_is_obfuscated_ip(word) for word in _iter_host_candidate_words(seg.words)
     ):
         return _message("obfuscated IP literal detected in a raw network command")
 
@@ -458,10 +539,9 @@ def block_terminal_command(command: str) -> str | None:
             message = block_terminal_command(body)
             if message:
                 return message
-        elif any(
-            seg.executable.startswith("python") or seg.executable == "py"
-            for seg in parse_bash_segments(head)
-        ) and (_NETWORK_MODULE_RE.search(body) or _SUBPROCESS_NETWORK_CALL_RE.search(body)):
+        elif any(_segment_runs_python(seg) for seg in parse_bash_segments(head)) and (
+            _NETWORK_MODULE_RE.search(body) or _SUBPROCESS_NETWORK_CALL_RE.search(body)
+        ):
             return _message("network-capable script primitive detected in heredoc body")
 
     tainted_variables = {
