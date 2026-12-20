@@ -64,6 +64,7 @@ capabilities:
     - transform_tool_result
     - pre_llm_call
     - on_session_reset
+    - post_compaction
     - on_session_finalize
     - subagent_start
     - subagent_stop

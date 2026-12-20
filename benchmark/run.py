@@ -39,6 +39,8 @@ _HERMES_ENV_ALLOWLIST = frozenset(
         "APPDATA",
         "COLORTERM",
         "COMSPEC",
+        "HERMES_CONCURRENT_TOOL_TIMEOUT_S",
+        "HERMES_HOME",
         "HERMES_YOLO_MODE",
         "HOME",
         "HOSTNAME",

@@ -170,3 +170,47 @@ def test_registry_invalid_arguments_includes_readable_error_summary() -> None:
     resp = json.loads(_validated_handler(defn)({"bogus": 1}))
     assert resp["status"] == "invalid_arguments"
     assert isinstance(resp["error"], str) and "bogus" in resp["error"] or "required" in resp["error"]
+
+
+def test_deferred_candidate_hypothesis_does_not_deadlock_vuln_research_close(
+    tmp_path: Path,
+) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    (eng / "state" / "ptt.md").write_text(
+        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-102 | [~] | Research | pentest | x |\n",
+        encoding="utf-8",
+    )
+    (eng / "hypotheses.md").write_text(
+        "## Active Theories\n\n### H-005: Stored XSS\n- **Status:** Candidate\n"
+        "- **Cheapest test:** Load rendered DOM\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="H-005"):
+        ptt_gates._validate_phase_exit(eng, "PT-102", "[x]")
+
+    (eng / "state" / "deferred.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "deferred": [
+                    {
+                        "id": "DEF-001",
+                        "hypothesis_id": "005",
+                        "status": "waiting",
+                        "reason": "No browser renderer available.",
+                        "activate_when": {
+                            "capability": "required_artifact_available",
+                            "target": "rendered DOM",
+                        },
+                        "evidence": ["evidence/vuln-research/xss.txt"],
+                        "origin_phase": "VULN_RESEARCH",
+                        "created_at": "2026-12-20T00:00:00+00:00",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ptt_gates._validate_phase_exit(eng, "PT-102", "[x]")

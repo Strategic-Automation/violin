@@ -475,15 +475,73 @@ def _subagent_stop_hook(
         )
 
 
-def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
-    """Lifecycle heartbeat: tick the message counter before each LLM call."""
-    if eng_dir:
-        with contextlib.suppress(Exception):
-            state.tick_message(str(eng_dir))
-            if not (session_id and sessions.is_child_session(str(eng_dir), str(session_id))):
-                state.record_session_id(str(eng_dir), session_id)
-            if session_id:
-                _record_session_engagement(session_id, eng_dir, kwargs.get("conversation_id"))
+_COMPACTION_REMINDERS: set[str] = set()
+_COMPACTION_REMINDERS_LOCK = threading.Lock()
+
+
+def _pre_llm_call_hook(
+    session_id: Any = None, eng_dir: Any = None, **kwargs: Any
+) -> dict[str, str] | None:
+    """Lifecycle heartbeat: resolve eng_dir from session state, tick messages, surface reminders."""
+    resolved_eng = str(
+        eng_dir
+        or _get_session_engagement(
+            session_id, kwargs.get("conversation_id") or kwargs.get("parent_session_id")
+        )
+        or ""
+    ).strip()
+    if not resolved_eng:
+        return None
+    reminders: list[str] = []
+    with contextlib.suppress(Exception):
+        state.tick_message(resolved_eng)
+        if not (session_id and sessions.is_child_session(resolved_eng, str(session_id))):
+            state.record_session_id(resolved_eng, session_id)
+        if session_id:
+            _record_session_engagement(session_id, resolved_eng, kwargs.get("conversation_id"))
+        sid = str(session_id or "")
+        with _COMPACTION_REMINDERS_LOCK:
+            if sid and sid in _COMPACTION_REMINDERS:
+                _COMPACTION_REMINDERS.discard(sid)
+                reminders.append(
+                    "Context compaction occurred: re-read state/checkpoint.json, state/ptt.md, "
+                    "and call violin_status before target execution."
+                )
+        pending = state.get_pending_sync(resolved_eng)
+        if pending:
+            reminders.append(
+                f"Pending sync batch {pending.get('batch_id')} awaits violin_review_batch."
+            )
+        if state.has_heartbeat_pending(resolved_eng):
+            reminders.append(
+                "Heartbeat pending: call violin_status, review any pending batch, then call violin_heartbeat_done."
+            )
+    if reminders:
+        return {"context": " ".join(reminders)}
+    return None
+
+
+def _post_compaction_hook(
+    session_id: Any = None, old_session_id: Any = None, eng_dir: Any = None, **kwargs: Any
+) -> None:
+    """Hook: context compaction (auto or /compress) — advance generation and queue reminder."""
+    _abandon_execute_code_receipts(old_session_id or session_id, "context compacted")
+    resolved_eng = str(
+        eng_dir
+        or _get_session_engagement(session_id, kwargs.get("conversation_id"))
+        or _get_session_engagement(old_session_id, kwargs.get("conversation_id"))
+        or ""
+    ).strip()
+    if not resolved_eng:
+        return
+    with contextlib.suppress(Exception):
+        if session_id and sessions.is_child_session(resolved_eng, str(session_id)):
+            return
+        advance_context_generation(resolved_eng, str(session_id or old_session_id or "compaction"))
+        if session_id:
+            _record_session_engagement(session_id, resolved_eng, kwargs.get("conversation_id"))
+            with _COMPACTION_REMINDERS_LOCK:
+                _COMPACTION_REMINDERS.add(str(session_id))
 
 
 def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
@@ -518,6 +576,7 @@ def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwa
 __all__ = [
     "_on_session_finalize_hook",
     "_on_session_reset_hook",
+    "_post_compaction_hook",
     "_post_tool_call_hook",
     "_pre_llm_call_hook",
     "_pre_tool_call_hook",

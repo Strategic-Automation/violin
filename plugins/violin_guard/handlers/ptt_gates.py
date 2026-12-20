@@ -275,23 +275,27 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                             )
                         close_errors.append(message + ". " + " ".join(hints))
 
+        deferred_hyps = {
+            str(entry.get("hypothesis_id") or "").strip().upper().removeprefix("H-")
+            for entry in deferred.list_deferred(engagement)
+            if entry.get("hypothesis_id")
+            and str(entry.get("status") or "waiting").strip().lower() != "resolved"
+        }
         unresolved = [
             f"H-{item.id}"
             for item in board
-            if item.canonical_status() == "Candidate"
-            or (
-                item.canonical_status() == "Likely"
-                and not (item.cve_research.strip() and item.exploit_research.strip())
+            if item.id.upper().removeprefix("H-") not in deferred_hyps
+            and (
+                item.canonical_status() == "Candidate"
+                or (
+                    item.canonical_status() == "Likely"
+                    and not (item.cve_research.strip() and item.exploit_research.strip())
+                )
             )
         ]
         if unresolved:
             close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
         else:
-            deferred_hyps = {
-                str(entry.get("hypothesis_id") or "").strip().upper().removeprefix("H-")
-                for entry in deferred.list_deferred(engagement)
-                if entry.get("hypothesis_id")
-            }
             untested_disposals: list[str] = []
             for item in board:
                 if item.canonical_status() != "Rejected":

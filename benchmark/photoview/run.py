@@ -219,7 +219,10 @@ def main(argv: list[str] | None = None) -> int:
     ended = datetime.now(UTC)
     try:
         usage = (
-            collect_usage(Path("/root/.hermes"), started.timestamp())
+            collect_usage(
+                Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")),
+                started.timestamp(),
+            )
             if not args.dry_run
             else {"source": "dry run", "actual_cost_usd": None}
         )
