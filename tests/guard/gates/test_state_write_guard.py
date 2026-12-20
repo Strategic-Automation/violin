@@ -154,7 +154,10 @@ def test_state_write_hook_recognizes_relative_symlink_to_task_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ptt = tmp_path / "ptt.md"
-    original = "| PT-001 | [ ] | Task | Notes |\n"
+    original = (
+        "## Phase: RECON\n\n| ID | Status | Task | Skill | Notes |\n"
+        "|---|---|---|---|---|\n| PT-001 | [ ] | Task | pentest | Notes |\n"
+    )
     ptt.write_text(original, encoding="utf-8")
     alias = tmp_path / "notes.md"
     try:
