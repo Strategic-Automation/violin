@@ -56,6 +56,13 @@ _PLURAL_SURFACE_RE = re.compile(r"\b(?:parameters|params|endpoints|routes)\b", r
 _COMMA_AND_LIST_RE = re.compile(
     r"\b[A-Za-z0-9_-]+,\s+[A-Za-z0-9_-]+(?:,\s*[A-Za-z0-9_-]+)*,?\s+and\s+[A-Za-z0-9_-]+\b"
 )
+_CONJOINED_AFTER_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9._-])/(?:[A-Za-z0-9._~{}-]+/)+[A-Za-z0-9._~{}-]+\s+(?:and|&)\s+"
+    r"(?!via\b|in\b|on\b|to\b|the\b|a\b|an\b|when\b|with\b|is\b|are\b|allows?\b|"
+    r"exposes?\b|returns?\b|grants?\b|leads?\b|enables?\b|results?\b|discloses?\b|"
+    r"bypasses?\b|accepted?\b|accessible\b|unauthenticated\b|missing\b)[A-Za-z0-9._~{}-]+",
+    re.IGNORECASE,
+)
 
 
 def bundling_warnings(title: str) -> list[str]:
@@ -69,6 +76,8 @@ def bundling_warnings(title: str) -> list[str]:
     paths = list(dict.fromkeys(m.rstrip("/").lower() for m in _TITLE_PATH_RE.findall(text)))
     if len(paths) >= 2:
         found.append(f"title names {len(paths)} distinct paths ({', '.join(paths[:4])})")
+    elif _CONJOINED_AFTER_PATH_RE.search(text):
+        found.append("title conjoins a path with a second endpoint or sibling surface")
     if _PLURAL_SURFACE_RE.search(text):
         found.append("title uses plural target surface nouns (parameters/params/endpoints/routes)")
     if _COMMA_AND_LIST_RE.search(text):

@@ -54,6 +54,120 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
     phase = ptt.normalize_phase(task.phase)
     board = hypotheses.parse_hypotheses(engagement / "hypotheses.md")
 
+    if phase.value == "RECON":
+        scope_path = engagement / "scope" / "scope.yaml"
+        scope_data = (
+            yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
+        )
+        raw_depth = ""
+        has_http_target = False
+        has_domain_or_host = False
+        has_network_target = False
+        passive_only = False
+        if isinstance(scope_data, dict):
+            eng_cfg = scope_data.get("engagement")
+            if isinstance(eng_cfg, dict):
+                raw_depth = str(eng_cfg.get("assessment_depth") or "").strip().lower()
+                passive_only = raw_depth == "passive"
+            targets_cfg = scope_data.get("targets")
+            raw_urls: list[str] = []
+            raw_domains: list[str] = []
+            raw_ips: list[str] = []
+            if isinstance(targets_cfg, dict):
+                for key in ("urls", "in_scope_urls", "include"):
+                    vals = targets_cfg.get(key)
+                    if isinstance(vals, list):
+                        raw_urls.extend(str(v) for v in vals)
+                for key in ("domains", "hosts"):
+                    vals = targets_cfg.get(key)
+                    if isinstance(vals, list):
+                        raw_domains.extend(str(v) for v in vals)
+                for key in ("ips", "ip_addresses", "cidrs", "networks"):
+                    vals = targets_cfg.get(key)
+                    if isinstance(vals, list):
+                        raw_ips.extend(str(v) for v in vals)
+            has_http_target = any(
+                u.strip().lower().startswith(("http://", "https://")) for u in raw_urls
+            )
+            has_domain_or_host = bool(raw_domains) or has_http_target
+            has_network_target = bool(raw_ips) or has_domain_or_host
+        recon_dir = engagement / "evidence" / "recon"
+        exec_dir = engagement / "evidence" / "executions"
+        has_recon_activity = (
+            raw_depth in {"exhaustive", "deep"}
+            or (recon_dir.is_dir() and any(p.is_file() for p in recon_dir.rglob("*")))
+            or (exec_dir.is_dir() and any(p.is_file() for p in exec_dir.rglob("*.json")))
+        )
+        if has_network_target and raw_depth != "quick" and has_recon_activity:
+            files = (
+                [p for p in recon_dir.rglob("*") if p.is_file() and p.stat().st_size > 0]
+                if recon_dir.is_dir()
+                else []
+            )
+            names_lower = [p.name.lower() for p in files]
+            missing: list[str] = []
+            if not any(re.search(r"plan|strategy|recon-plan", n) for n in names_lower):
+                missing.append(
+                    "recon plan (evidence/recon/plan.md with attributed seeds, RoE posture, hypotheses, ordered sweeps, and delegation)"
+                )
+            if has_domain_or_host and not any(
+                re.search(
+                    r"dns|domain|subdomain|subfinder|dig|amass|crt|vhost|whois|rdap|asn|hosts",
+                    n,
+                )
+                for n in names_lower
+            ):
+                missing.append(
+                    "domain/DNS/host attribution (WHOIS/RDAP/CT/DNS records, vhost or subdomain check)"
+                )
+            inv = engagement / "state" / "service-inventory.jsonl"
+            has_service_inv = (inv.is_file() and inv.stat().st_size > 0) or any(
+                re.search(
+                    r"nmap|masscan|naabu|rustscan|tls|ssl|cert|port|service|banner|testssl|openssl|waf",
+                    n,
+                )
+                for n in names_lower
+            )
+            if not passive_only and not has_service_inv:
+                missing.append(
+                    "port/service/TLS/protection discovery (state/service-inventory.jsonl or nmap/tls capture under evidence/recon/)"
+                )
+            if has_http_target:
+                if not any(
+                    re.search(
+                        r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive",
+                        n,
+                    )
+                    for n in names_lower
+                ):
+                    missing.append(
+                        "crawler/metadata/API-schema check (robots.txt, sitemap.xml, /.well-known/, openapi/graphql/docs, or archive leads)"
+                    )
+                if not any(
+                    re.search(r"\.js$|bundle|script|asset|spa|frontend|source[-_]?map", n)
+                    for n in names_lower
+                ):
+                    missing.append(
+                        "client-side JS bundle / source-map discovery (save bundle or note none present)"
+                    )
+                if not any(
+                    re.search(
+                        r"options|verb|method|routes|ffuf|gobuster|ferox|dirsearch|kiterunner|arjun|wordlist|paths|param",
+                        n,
+                    )
+                    for n in names_lower
+                ):
+                    missing.append(
+                        "secondary HTTP methods / hidden params / non-obvious route check (OPTIONS/HEAD/PUT/PATCH/DELETE or route probe)"
+                    )
+            if missing:
+                raise ValueError(
+                    "RECON cannot close yet for this scope — "
+                    "save evidence under evidence/recon/ (or state/service-inventory.jsonl) for: "
+                    + "; ".join(missing)
+                    + ". Consult references/recon-matrix.md and save a short note file if a category is genuinely absent, passive-only, or excluded by RoE."
+                )
+
     if phase.value == "VULN_RESEARCH":
         scope_path = engagement / "scope" / "scope.yaml"
         scope_data = (

@@ -734,8 +734,10 @@ def handle_exec_burst(args: dict, **kwargs):
 
         caller_lane = _sessions.lane_for_session(eng_dir, str(kwargs.get("session_id") or ""))
         try:
-            reservation_id = state.reserve_sync_credit(
-                eng_dir, phase, required_slots, lane_id=caller_lane
+            reservation_id = (
+                state.reserve_sync_credit(eng_dir, phase, required_slots, lane_id=caller_lane)
+                if caller_lane and caller_lane != "default"
+                else state.reserve_sync_credit(eng_dir, phase, required_slots)
             )
         except ValueError as exc:
             return _json(
