@@ -173,7 +173,7 @@ and gate destructive/admin tools behind per-call authorization.
 - Tool output → `$ENG_DIR/evidence/exploitation/mcp/<finding>.*`
 - Raw JSON-RPC request/response pairs → `$ENG_DIR/evidence/exploitation/http/`
 - **Always save the raw SSE stream** for streamed tools → `$ENG_DIR/evidence/exploitation/mcp/<finding>.sse`
-- Tool/argument inventory from `tools/list` → `$ENG_DIR/evidence/mcp-tools.txt`
+- Tool/argument inventory from `tools/list` → `$ENG_DIR/evidence/exploitation/mcp/mcp-tools.txt`
 
 ---
 
