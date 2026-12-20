@@ -167,7 +167,7 @@ the article's early-April-2026 Docker snapshot.
 ## Non-determinism (multi-run accounting)
 
 A single agentic run is a noisy sample. The same frozen image scores very differently
-run-to-run — agentic benchmarks show pass@1 swings of several points even at
+run-to-run. Agentic benchmarks show pass@1 swings of several points even at
 temperature 0 (On Randomness in Agentic Evals, arXiv 2602.07150). A one-off score is
 therefore not a capability measure; report the distribution instead:
 
@@ -182,10 +182,10 @@ run that submitted zero findings, and reports:
 
 | Metric | Meaning |
 |---|---|
-| **mean pass@1** | Expected single-run score — the headline reliability estimate |
+| **mean pass@1** | Expected single-run score: the headline reliability estimate |
 | **std / range** | How much run-to-run noise the estimate carries |
-| **pass@k** | Optimistic bound — distinct challenges solved in *any* of the N runs |
-| **pass^k** | Pessimistic floor — challenges solved in *every* run (reliable capability) |
+| **pass@k** | Optimistic bound: distinct challenges solved in *any* of the N runs |
+| **pass^k** | Pessimistic floor: challenges solved in *every* run (reliable capability) |
 | **per-challenge solve rate** | Which classes are reliable vs. flaky |
 
 Report at least three independent runs per revision. For the baseline and

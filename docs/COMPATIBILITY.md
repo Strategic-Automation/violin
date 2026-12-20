@@ -1,42 +1,36 @@
 # Compatibility and release evidence
 
-This file records, per release, what was actually verified — and what was not.
-A value is only recorded when a run produced it. Anything else is shown as
-`skipped`, `unavailable`, `failed`, or `unknown`, so the gaps are visible rather
-than implied by silence.
+This file records what was actually verified for each release and what was not. A check gets a result only when a run produced one; everything else stays `skipped`, `unavailable`, `failed`, or `unknown`.
 
-Do not mark a release as released here until its release gate has run green on
-the release commit. Candidate releases stay marked **candidate (unreleased)**.
+Candidate releases remain marked candidate (unreleased) until the release gate passes on the release commit.
 
-## Outcome and type vocabulary
+## Outcomes and check types
 
 | Outcome | Meaning |
 |---|---|
-| `pass` | The check ran on the recorded revision and environment and succeeded. |
-| `fail` | The check ran and failed. |
-| `skipped` | The check was intentionally not run for this release. |
-| `unavailable` | The check cannot run in this environment (for example a live target). |
-| `unknown` | No result has been recorded; do not treat the surface as verified. |
-| `partial` | Only a subset was run; the rest is `unknown`. |
+| `pass` | Ran on the recorded revision and environment and succeeded. |
+| `fail` | Ran and failed. |
+| `skipped` | Intentionally not run for this release. |
+| `unavailable` | Cannot run in this environment (for example a live target). |
+| `unknown` | No recorded result; do not treat as verified. |
+| `partial` | Only a subset ran; the rest is `unknown`. |
 
 | Check type | Meaning |
 |---|---|
-| `release_contract` | Asserts on a release surface: versions, manifest, packaging, generated documents, or docs. |
-| `behavioural` | Exercises runtime behaviour of the guard, handlers, or CLI. |
+| `release_contract` | Checks versions, manifest, packaging, generated files, or docs. |
+| `behavioural` | Exercises the guard, handlers, or CLI at runtime. |
 | `benchmark` | A benchmark run or scorer calibration. |
-| `manual` | A human review step. |
+| `manual` | Human review. |
 
-## Release 4.3.0 — candidate (unreleased)
+## Release 4.3.0 (candidate, unreleased)
 
-- **Status:** candidate — release gate not yet recorded.
-- **Revision:** `55abb88f11aa4c3f6e4428e63124aac48fc9b9fc` (branch `release/v4.3.0-prep`).
-- **Target Hermes:** `v1.0.7` (container commit `364f6582025d4c9c85690e1030924699f175b02d`).
-- **Python:** `3.11` for development; `3.14` in the container.
-- **OS:** Kali Linux / Parrot OS for target execution; Windows 11 for bootstrap
-  and local development.
+- Status: candidate, release gate not yet recorded.
+- Revision: `55abb88f11aa4c3f6e4428e63124aac48fc9b9fc` (branch `release/v4.3.0-prep`).
+- Target Hermes: `v1.0.7` (container commit `364f6582025d4c9c85690e1030924699f175b02d`).
+- Python: `3.11` for development; `3.14` in the container.
+- OS: Kali Linux / Parrot OS for target execution; Windows 11 for bootstrap and local development.
 
-Every row below is for revision `55abb88f` unless its **Record** names a
-different run.
+Rows below apply to `55abb88f` unless the Record column names another run.
 
 | Check | Type | Hermes | Python | OS | Outcome | Evaluator / source | Record |
 |---|---|---|---|---|---|---|---|
@@ -56,11 +50,11 @@ different run.
 
 ## Recorded runs
 
-### Local developer subset — Windows 11
+### Local developer subset (Windows 11)
 
-- **Revision:** `55abb88f11aa4c3f6e4428e63124aac48fc9b9fc`
-- **Environment:** Python 3.11.15 (CPython), `Windows-10-10.0.26300-SP0`.
-- **Command:**
+- Revision: `55abb88f11aa4c3f6e4428e63124aac48fc9b9fc`
+- Environment: Python 3.11.15 (CPython), `Windows-10-10.0.26300-SP0`.
+- Command:
 
   ```bash
   PYTHONPATH= uv run --no-sync pytest \
@@ -68,27 +62,19 @@ different run.
     tests/test_readme_inventory.py tests/test_landing_page.py -q
   ```
 
-- **Outcome:** `pass` — 33 passed.
-- **Scope:** A subset of the suite only. This is **not** the release gate; it
-  does not cover isolated plugin import, generated schemas, the container, or
-  Kali/Parrot target execution. Those remain `unknown` above.
+- Outcome: `pass` (33 passed).
+- Scope: subset only. This does not cover isolated plugin import, generated schemas, the container build, or Kali/Parrot target execution.
 
 ## Benchmark numbers
 
-Per-run figures and cumulative figures are kept separate. A single run is an
-observation on one target, agent, model, and provider; it must never be merged
-into a cumulative number without the disclosure rules in
-[docs/BENCHMARKS.md](BENCHMARKS.md).
+Per-run scores and cumulative numbers stay separate. One run measures one target, model, and provider; see [docs/BENCHMARKS.md](BENCHMARKS.md) before quoting a cumulative figure.
 
-- **Per-run scores for 4.3.0:** none recorded.
-- **Cumulative figures for 4.3.0:** none recorded. No cumulative figure may be
-  published until at least one qualifying run is recorded and disclosed.
+- Per-run scores for 4.3.0: none recorded here yet.
+- Cumulative figures for 4.3.0: none recorded here yet.
 
 ## Updating this file
 
-1. Add a new `## Release <version>` section when a release is cut; keep the
-   previous ones as history.
-2. Record only outcomes a run produced. Leave the rest `unknown`.
-3. Always include the exact revision, Hermes version, Python, OS, evaluator or
-   source, and a supporting record (CI run URL, artifact, or command).
-4. Keep per-run benchmark numbers apart from cumulative figures.
+1. Add a `## Release <version>` section when cutting a release and keep older sections for history.
+2. Record only outcomes a run actually produced. Leave everything else `unknown`.
+3. Include the revision, Hermes version, Python, OS, evaluator, and a link or command for the record.
+4. Keep per-run benchmark numbers separate from cumulative figures.
