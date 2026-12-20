@@ -66,3 +66,13 @@ def test_review_batch_docstring_names_next_technique() -> None:
 
     doc = ReviewBatchArgsModel.__doc__ or ""
     assert "next_technique" in doc and "no `technique`" in doc
+
+
+def test_urllib_parse_stays_local_analysis() -> None:
+    from plugins.violin_guard.engine.code_execution_audit import execution_class
+
+    assert execution_class("from urllib.parse import urlparse\nprint(urlparse('/a'))\n") == (
+        "local_analysis"
+    )
+    assert execution_class("import urllib.request\n") == "target_touching"
+    assert execution_class("import socket\n") == "target_touching"

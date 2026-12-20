@@ -337,9 +337,13 @@ def handle_status(args, **kwargs):
     )
 
     depth_error: str | None = None
+    coverage_obligation_keys: list[str] = []
     try:
         depth_summary = depth_profiles.summarize_depth_profile(eng_dir)
         assessment_depth: str | None = str(depth_summary["assessment_depth"])
+        coverage_obligation_keys = list(
+            depth_profiles.expand_coverage_obligations(eng_dir).obligation_keys
+        )
     except ValueError as exc:
         depth_error = str(exc)
         assessment_depth = None
@@ -383,6 +387,7 @@ def handle_status(args, **kwargs):
         "engagement": str(eng_dir),
         "assessment_depth": assessment_depth,
         "depth_profile": depth_summary,
+        "coverage_obligation_keys": coverage_obligation_keys,
         "current_task": active.id if active else None,
         "current_task_title": active.title if active else None,
         "current_phase": current_phase,
