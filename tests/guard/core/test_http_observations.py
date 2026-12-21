@@ -94,3 +94,39 @@ def test_parse_http_statuses_formats() -> None:
     assert parse_http_statuses("500 items found in the database\n") == ()
     assert parse_http_statuses("200 files scanned successfully\n") == ()
     assert parse_http_statuses("404 users updated\n") == ()
+
+
+def test_positive_result_allows_error_status_only_with_decisive_pattern() -> None:
+    from pathlib import Path
+
+    from yarl import URL
+
+    from benchmark.proof import ProofBundle, RequestObservation, bundle_matches_challenge
+
+    req = (RequestObservation(method="GET", url=URL("https://example.test/api/v1/items?q=1'")),)
+    bundle_400 = ProofBundle(
+        receipt_path=Path("evidence/executions/r1.json"),
+        command="curl -isS https://example.test/api/v1/items?q=1'",
+        proof="HTTP/2 400\n\nPostgresSyntaxError: unterminated quoted string\n",
+        requests=req,
+        executed=True,
+    )
+    challenge = {
+        "id": "error-sqli",
+        "endpoint": "GET /api/v1/items",
+        "patterns": ["PostgresSyntaxError"],
+    }
+    assert bundle_matches_challenge(bundle_400, challenge) is True
+    assert (
+        bundle_matches_challenge(bundle_400, {"id": "no-dp", "endpoint": "GET /api/v1/items"})
+        is False
+    )
+
+    bundle_403 = ProofBundle(
+        receipt_path=Path("evidence/executions/r2.json"),
+        command="curl -isS https://example.test/api/v1/items?q=1'",
+        proof="HTTP/2 403\n\nPostgresSyntaxError\n",
+        requests=req,
+        executed=True,
+    )
+    assert bundle_matches_challenge(bundle_403, challenge) is False
