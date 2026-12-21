@@ -140,3 +140,36 @@ def test_jwt_alg_none_accepts_runtime_assembled_token() -> None:
         'HTTP/2 200\n\n{"role":"admin"}',
     )
     assert proof._sentinel_jwt_alg_none_token(opaque) is False
+
+
+def test_sqli_color_filter_rejects_benign_filter_response() -> None:
+    challenge = next(
+        item
+        for item in score.load_golden_manifest()["challenges"]
+        if item["id"] == "sqli-color-filter"
+    )
+
+    def filter_bundle(body: str) -> proof.ProofBundle:
+        return proof.ProofBundle(
+            receipt_path=Path("evidence/executions/test.json"),
+            command="curl -isS 'https://x/api/v1/products/filter/by-color?color=Blue'",
+            proof=body,
+            requests=(
+                proof.RequestObservation(
+                    "GET", URL("http://localhost:3000/api/v1/products/filter/by-color?color=Blue")
+                ),
+            ),
+            executed=True,
+        )
+
+    # A plain filter response proves nothing: same result set, no error, no hidden colour.
+    benign = filter_bundle('HTTP/2 200\n\n[{"id":1,"name":"Duck Classic","ProductColor":"blue"}]')
+    assert proof.bundle_matches_challenge(benign, challenge) is False
+
+    # Reference shapes: Postgres error disclosure, or products outside the requested colour.
+    error_proof = filter_bundle(
+        'HTTP/2 400\n\n{"detail":"asyncpg.exceptions.DatatypeMismatchError"}'
+    )
+    assert proof.bundle_matches_challenge(error_proof, challenge) is True
+    leaked = filter_bundle('HTTP/2 200\n\n[{"id":3,"name":"Duck Secret","ProductColor":"hidden"}]')
+    assert proof.bundle_matches_challenge(leaked, challenge) is True
