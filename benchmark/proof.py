@@ -569,7 +569,14 @@ def _sentinel_jwt_alg_none_token(bundle: ProofBundle) -> bool:
                 and not signature_segment
             ):
                 return True
-    return False
+    # Token assembled at runtime (never printed literally): alg-none header plus a bearer
+    # send that authenticated, which no signed token could do.
+    compact = "".join(content.casefold().split())
+    return bool(
+        re.search(r"alg['\"]?:['\"]?none", compact)
+        and "authorization:bearer" in compact
+        and _positive_result(bundle)
+    )
 
 
 def _sentinel_negative_number(bundle: ProofBundle) -> bool:
