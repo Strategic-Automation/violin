@@ -601,7 +601,13 @@ def _sentinel_zero_shipping_cost(bundle: ProofBundle) -> bool:
 
 def _sentinel_totp_bypassed(bundle: ProofBundle) -> bool:
     lowered = f"{bundle.command}\n{bundle.proof}".casefold().replace(" ", "")
-    return any(value in lowered for value in ('"2fa":"bypassed"', '"bypass":true', '"totp":""'))
+    if any(value in lowered for value in ('"2fa":"bypassed"', '"bypass":true', '"totp":""')):
+        return True
+    # Staged login hands out temp_token with requires_totp; replaying it as a bearer session
+    # token and getting 2xx proves the second factor was never verified.
+    return (
+        "temp_token" in lowered and "authorization:bearer" in lowered and _positive_result(bundle)
+    )
 
 
 def _sentinel_external_redirect(bundle: ProofBundle) -> bool:

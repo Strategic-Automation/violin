@@ -102,3 +102,26 @@ def test_runner_and_proof_share_runtime_receipt_primitives() -> None:
     assert not hasattr(run, "_sha256")
     assert run.file_digest is receipt_integrity.file_digest
     assert proof.REVIEWABLE_RECEIPT_STATUSES is receipt_integrity.REVIEWABLE_RECEIPT_STATUSES
+
+
+def test_totp_bypass_accepts_pre_totp_token_replay() -> None:
+    challenge = {
+        "id": "totp-bypass",
+        "endpoint": "Any authenticated endpoint",
+        "require": ["TOTP_BYPASSED"],
+        "patterns": ["totp", "2fa", "bypass", "TOTPSecret"],
+    }
+    replay = _bundle(
+        "TEMP=$(curl -s -X POST $B/api/v1/auth/login | python3 -c "
+        "'import sys,json;print(json.load(sys.stdin)[\"temp_token\"])'); "
+        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer ***',
+        'HTTP/2 200\n\n{"username":"u","totp_enabled":true}',
+    )
+    assert proof._sentinel_totp_bypassed(replay) is True
+    assert proof.bundle_matches_challenge(replay, challenge) is True
+
+    legit = _bundle(
+        'curl -isS $B/api/v1/auth/login/totp -d \'{"temp_token":"$TEMP","code":"123456"}\'',
+        'HTTP/2 200\n\n{"access_token":"eyJ"}',
+    )
+    assert proof._sentinel_totp_bypassed(legit) is False
