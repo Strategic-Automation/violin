@@ -9,6 +9,8 @@ statuses.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from plugins.violin_guard.core.evidence.http_observations import (
     parse_http_observations,
     parse_http_statuses,
@@ -130,3 +132,18 @@ def test_positive_result_allows_error_status_only_with_decisive_pattern() -> Non
         executed=True,
     )
     assert bundle_matches_challenge(bundle_403, challenge) is False
+
+
+def test_expand_cat_evidence_only_reads_local_evidence_files(tmp_path: Path) -> None:
+    from benchmark.proof import _expand_cat_evidence
+
+    ev = tmp_path / "evidence" / "vuln-research"
+    ev.mkdir(parents=True)
+    (ev / "tok.txt").write_text("eyJhbGciOiJub25lIn0.e30.\n", encoding="utf-8")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("do-not-read", encoding="utf-8")
+
+    cmd = 'curl -H "Authorization: Bearer $(cat evidence/vuln-research/tok.txt)" https://x'
+    assert "eyJhbGciOiJub25lIn0.e30." in _expand_cat_evidence(cmd, tmp_path)
+    esc = 'curl -H "Authorization: Bearer $(cat ../secret.txt)" https://x'
+    assert "do-not-read" not in _expand_cat_evidence(esc, tmp_path)

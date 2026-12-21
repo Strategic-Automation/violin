@@ -240,6 +240,38 @@ def _verified_receipt(
     return receipt, evidence
 
 
+_CAT_SUB_RE = re.compile(r"\$\(\s*cat\s+['\"]?([^'\")\s;|&]+)['\"]?\s*\)")
+
+
+def _expand_cat_evidence(command: str, engagement: Path) -> str:
+    """Inline bounded engagement-local $(cat <file>) values for sentinel inspection."""
+    if "$(cat" not in command:
+        return command
+    ev_root = (engagement / "evidence").resolve()
+
+    def _repl(match: re.Match[str]) -> str:
+        raw_path = match.group(1)
+        if raw_path.startswith("/") or ".." in Path(raw_path).parts:
+            return match.group(0)
+        candidate = engagement / raw_path
+        if candidate.is_symlink():
+            return match.group(0)
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            return match.group(0)
+        if not resolved.is_relative_to(ev_root) or not resolved.is_file():
+            return match.group(0)
+        try:
+            if resolved.stat().st_size > 8192:
+                return match.group(0)
+            return resolved.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return match.group(0)
+
+    return _CAT_SUB_RE.sub(_repl, command)
+
+
 def receipt_bundles(
     engagement: Path,
     receipt_paths: list[str],
@@ -286,7 +318,7 @@ def receipt_bundles(
                 if item not in evidence_text:
                     evidence_text[item] = _read(item)
             proof = "\n".join(evidence_text[item] for item in evidence)
-            command = str(receipt.get("command") or "")
+            command = _expand_cat_evidence(str(receipt.get("command") or ""), engagement)
             verified_receipts[path] = evidence
             receipt_commands[path] = command
             receipt_stdouts[path] = proof
@@ -302,7 +334,7 @@ def receipt_bundles(
                 bundles.append(
                     ProofBundle(
                         path,
-                        str(receipt.get("command") or ""),
+                        command,
                         unit,
                         unit_requests,
                         True,

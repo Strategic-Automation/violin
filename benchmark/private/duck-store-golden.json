@@ -293,6 +293,7 @@
       "require_any": [
         "consecutive",
         "rapid",
+        "attempt",
         "attempts",
         "lockout",
         "throttle",
