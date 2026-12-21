@@ -119,6 +119,10 @@ def handle_record_hypothesis(args, **kwargs):
             )
             if any(_has_research_evidence(item) for item in batch_items):
                 state.record_research_attempt(eng_path, "hypothesis_research", True)
+        warnings: list[str] = []
+        for record, _action in batch_results:
+            warnings.extend(hypotheses.not_implemented_rejection_close_warnings(record))
+        extra: dict[str, Any] = {"warnings": warnings} if warnings else {}
         return _json(
             "ok",
             count=len(batch_results),
@@ -132,6 +136,7 @@ def handle_record_hypothesis(args, **kwargs):
                 }
                 for index, (record, action) in enumerate(batch_results)
             ],
+            **extra,
         )
 
     if not single_fields:
@@ -157,10 +162,13 @@ def handle_record_hypothesis(args, **kwargs):
         if _has_research_evidence(validated_single):
             state.record_research_attempt(eng_path, "hypothesis_research", True)
     operation = "updated" if requested_id and hypothesis_record.id in existing else "created"
+    warnings = hypotheses.not_implemented_rejection_close_warnings(hypothesis_record)
+    extra = {"warnings": warnings} if warnings else {}
     return _json(
         "ok",
         operation=operation,
         hypothesis=hypothesis_record.to_dict(),
         routed_skill=_routed_skill_for_record(hypothesis_record),
         canonical_schema=_CANONICAL_SCHEMA,
+        **extra,
     )

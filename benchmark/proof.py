@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import contextlib
+import email
 import json
 import re
 import shlex
+import string
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
@@ -16,7 +19,11 @@ from typing import Any
 
 from yarl import URL
 
-from benchmark.python_requests import python_request_observations
+from benchmark.python_requests import (
+    python_builds_alg_none_jwt,
+    python_request_observations,
+    python_source_is_non_network_helper,
+)
 from plugins.violin_guard.core.commands.bash_ast import parse_bash_segments
 from plugins.violin_guard.core.evidence.http_observations import (
     HTTP_METHODS,
@@ -84,6 +91,8 @@ def _scripted_flow_requests(
         if arguments and arguments[0] == "-c" and len(arguments) > 1:
             observed = _python_request_observations(arguments[1])
             if not observed:
+                if python_source_is_non_network_helper(arguments[1]):
+                    continue
                 return None
             requests.extend(observed)
         elif arguments and arguments[0].endswith(".py"):
@@ -555,6 +564,73 @@ def _sentinel_admin_admin_credentials(bundle: ProofBundle) -> bool:
     return json_credentials or form_credentials
 
 
+_CURL_HEADER_PARSER = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+_CURL_HEADER_PARSER.add_argument("-H", "--header", action="append", default=[])
+
+
+def _inline_python_snippets(segments: list[Any]) -> Iterator[str]:
+    for segment in segments:
+        if segment.executable not in {"python", "python3"} or "-c" not in segment.words:
+            continue
+        code_index = segment.words.index("-c") + 1
+        if code_index < len(segment.words):
+            yield segment.words[code_index]
+
+
+def _curl_bearer_tokens(segments: list[Any]) -> list[str]:
+    tokens: list[str] = []
+    for segment in segments:
+        if segment.executable != "curl":
+            continue
+        parsed = None
+        with contextlib.suppress(argparse.ArgumentError, SystemExit):
+            parsed, _ = _CURL_HEADER_PARSER.parse_known_args(segment.words[1:])
+        if parsed is None:
+            continue
+        for header in parsed.header:
+            auth = email.message_from_string(header).get("authorization")
+            if auth and auth.strip().casefold().startswith("bearer "):
+                tokens.append(auth.strip()[7:].strip())
+    return tokens
+
+
+def _dynamic_alg_none_bearer(command: str) -> bool:
+    """True only when a curl Bearer token itself is assembled from an alg=none JWT snippet."""
+    if not command or "bearer" not in command.casefold():
+        return False
+    segments = parse_bash_segments(command)
+    bearer_tokens = _curl_bearer_tokens(segments)
+    if not bearer_tokens:
+        return False
+    assignments: dict[str, str] = {}
+    for segment in segments:
+        assignments.update(segment.assignments)
+    for token in bearer_tokens:
+        resolved = string.Template(token).safe_substitute(assignments).strip()
+        if resolved.startswith("$(") and resolved.endswith(")"):
+            inner_segments = parse_bash_segments(resolved[2:-1])
+            if any(
+                python_builds_alg_none_jwt(code) == (True, True)
+                for code in _inline_python_snippets(inner_segments)
+            ):
+                return True
+            continue
+        # Variable-assembled unsigned token ($H.$P.) only matches if the referenced
+        # header/payload assignment itself builds an alg=none header.
+        parts = resolved.split(".")
+        if len(parts) == 3 and parts[0] and parts[1] and not parts[2]:
+            header_var = re.fullmatch(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", parts[0])
+            header_src = assignments.get(header_var.group(1), "") if header_var else parts[0]
+            if header_src.startswith("$(") and header_src.endswith(")"):
+                header_src = header_src[2:-1]
+            if any(
+                python_builds_alg_none_jwt(code)[0]
+                for code in _inline_python_snippets(parse_bash_segments(header_src))
+            ):
+                return True
+    return False
+
+
 def _sentinel_jwt_alg_none_token(bundle: ProofBundle) -> bool:
     content = f"{bundle.command}\n{bundle.proof}"
     for match in re.finditer(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", content):
@@ -569,14 +645,7 @@ def _sentinel_jwt_alg_none_token(bundle: ProofBundle) -> bool:
                 and not signature_segment
             ):
                 return True
-    # Token assembled at runtime (never printed literally): alg-none header plus a bearer
-    # send that authenticated, which no signed token could do.
-    compact = "".join(content.casefold().split())
-    return bool(
-        re.search(r"alg['\"]?:['\"]?none", compact)
-        and "authorization:bearer" in compact
-        and _positive_result(bundle)
-    )
+    return _dynamic_alg_none_bearer(bundle.command or "") and _positive_result(bundle)
 
 
 def _sentinel_negative_number(bundle: ProofBundle) -> bool:

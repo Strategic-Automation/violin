@@ -334,15 +334,7 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     continue
                 if item.id.upper().removeprefix("H-") in deferred_hyps:
                     continue
-                if item.verification_status.strip().lower() != "not_implemented":
-                    continue
-                command = item.test_command.strip().lower()
-                evidence_cited = bool((item.runtime_evidence or item.evidence or "").strip())
-                if (
-                    command in {"", "n/a", "na", "none", "-"}
-                    or command.startswith("n/a")
-                    or not evidence_cited
-                ):
+                if hypotheses.is_untested_not_implemented_rejection(item):
                     untested_disposals.append(
                         f"H-{item.id} (cheapest test: {(item.cheapest_test or '?').strip()!r})"
                     )

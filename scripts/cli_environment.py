@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -32,15 +33,32 @@ def _format_command(arguments: list[str], *, powershell: bool) -> str:
     return shlex.join(arguments)
 
 
+def _resolve_project_runner(profile_root: Path) -> list[str]:
+    """Return a copyable runner prefix for invoking a CLI script in the project environment."""
+    if shutil.which("uv") is not None:
+        return ["uv", "run", "--project", str(profile_root), "python"]
+
+    win32 = sys.platform == "win32"
+    uv_name = "uv.exe" if win32 else "uv"
+    uv_candidates = [Path.home() / ".local" / "bin" / uv_name]
+    if not win32:
+        uv_candidates.extend([Path("/root/.local/bin/uv"), Path("/usr/local/bin/uv")])
+    for candidate in uv_candidates:
+        if candidate.is_file():
+            return [str(candidate), "run", "--project", str(profile_root), "python"]
+
+    venv_python = profile_root / ".venv" / ("Scripts/python.exe" if win32 else "bin/python")
+    if venv_python.is_file():
+        return [str(venv_python)]
+
+    return ["uv", "run", "--project", str(profile_root), "python"]
+
+
 def _dependency_exit(profile_root: Path, headline: str) -> NoReturn:
     powershell = sys.platform == "win32"
     command = _format_command(
         [
-            "uv",
-            "run",
-            "--project",
-            str(profile_root),
-            "python",
+            *_resolve_project_runner(profile_root),
             str(Path(sys.argv[0]).resolve()),
             *sys.argv[1:],
         ],
