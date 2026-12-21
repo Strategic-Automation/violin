@@ -125,3 +125,18 @@ def test_totp_bypass_accepts_pre_totp_token_replay() -> None:
         'HTTP/2 200\n\n{"access_token":"eyJ"}',
     )
     assert proof._sentinel_totp_bypassed(legit) is False
+
+
+def test_jwt_alg_none_accepts_runtime_assembled_token() -> None:
+    assembled = _bundle(
+        "T=$(python3 -c \"print(b({'alg':'none','typ':'JWT'})+'.'+b({'role':'admin'})+'.')\"); "
+        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $T"',
+        'HTTP/2 200\n\n{"role":"admin"}',
+    )
+    assert proof._sentinel_jwt_alg_none_token(assembled) is True
+
+    opaque = _bundle(
+        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $T"',
+        'HTTP/2 200\n\n{"role":"admin"}',
+    )
+    assert proof._sentinel_jwt_alg_none_token(opaque) is False
