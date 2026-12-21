@@ -304,6 +304,7 @@ def _start_background_monitor(
     stdout_preview: str = "",
     stderr_preview: str = "",
     deadline: float | None = None,
+    finalize_on_error: bool = True,
 ) -> dict[str, Any]:
     remaining, consumed, _, _ = accounting
     monitor = threading.Thread(
@@ -324,12 +325,25 @@ def _start_background_monitor(
     try:
         monitor.start()
     except Exception:
-        # Terminate the untracked subprocess and let the caller's outer handler
-        # append the executor error to stderr and finalize the receipt ONCE.
+        # Terminate the untracked subprocess. Direct callers default to finalizing
+        # here; ``execution_process._execute`` passes ``finalize_on_error=False``
+        # so it can append executor error diagnostics to stderr and seal ONCE.
         try:
             _terminate_process(proc)
         except OSError as exc:
             _LOGGER.warning("failed terminating process after monitor.start error: %s", exc)
+        if finalize_on_error:
+            try:
+                _finalize_execution(
+                    engagement=engagement,
+                    manifest_path=manifest_path,
+                    exit_code=-1,
+                    status_name="failed_to_track",
+                )
+            except Exception:
+                _LOGGER.exception(
+                    "failed finalizing manifest %s after monitor.start error", manifest_path
+                )
         raise
     output_locks.transfer()
     return {

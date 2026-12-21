@@ -333,6 +333,7 @@ def _execute(
                         execution_id=execution_id,
                         accounting=accounting,
                         output_locks=output_locks,
+                        finalize_on_error=False,
                     )
                 readiness_status, exit_code, readiness_error = _await_background_readiness(
                     proc,
@@ -377,6 +378,7 @@ def _execute(
                                 output_locks=output_locks,
                                 stdout_preview=_preview(stdout_path),
                                 stderr_preview=_preview(stderr_path),
+                                finalize_on_error=False,
                             )
                 else:
                     timed_out = readiness_status == "timed_out"
