@@ -260,9 +260,9 @@ def register(ctx: Any) -> None:
                 "discount/promo abuse, and referral/reward reuse; (d) injection/content — "
                 "SQLi/NoSQLi on filter/sort params, SSRF on URL/import/fetch routes, stored XSS on "
                 "user-generated content (write probe + read back). (3) Use direct curl -isS and "
-                "atomic violin_submit_finding per distinct endpoint, method, and root cause. "
-                "(4) Before closing, confirm every demonstrated flaw (including weak/default "
-                "creds used during setup) has its own receipt-backed finding."
+                "submit ONE standalone atomic violin_submit_finding per distinct endpoint, method, "
+                "and root cause. (4) Before closing, confirm every demonstrated flaw (including "
+                "weak/default creds used during setup) has its own receipt-backed finding."
             ),
             position="after_memory",
         )
