@@ -359,9 +359,13 @@ def _serialize_errors(fn):
         try:
             return fn(args or {}, **kwargs)
         except (ValueError, TypeError, OSError, KeyError) as exc:
-            return _json("error", error=str(exc))
+            # Policy refusals are normal outcomes: keep the model contract stable and
+            # make the refusal distinguishable from a hard failure.
+            return _json(
+                "refused", ok=True, tool=getattr(fn, "__name__", "handler"), error=str(exc)
+            )
         except Exception as exc:
             logger.exception("Unexpected handler error during execution: %s", exc)
-            return _json("error", error=str(exc))
+            return _json("error", ok=False, tool=getattr(fn, "__name__", "handler"), error=str(exc))
 
     return wrapped

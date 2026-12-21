@@ -162,6 +162,24 @@ def test_jwt_alg_none_accepts_runtime_assembled_token() -> None:
     )
     assert proof._sentinel_jwt_alg_none_token(unrelated) is False
 
+    # Token sourced from an explicitly labelled forged script (agent provenance) still counts.
+    sourced_forged = _bundle(
+        "set -a; . /root/.hermes/cache/scratch/forged.sh; set +a; "
+        'TOK="$NONE.$PAYLOAD."; '
+        'curl -isS $B/api/v1/admin/stats -H "Authorization: Bearer $TOK"',
+        'HTTP/2 200\n\n{"total_users":36}',
+    )
+    assert proof._sentinel_jwt_alg_none_token(sourced_forged) is True
+
+    # The same sourcing without any forged-provenance label stays closed.
+    sourced_plain = _bundle(
+        "set -a; . /root/.hermes/cache/scratch/secrets.sh; set +a; "
+        'TOK="$H.$P."; '
+        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $TOK"',
+        'HTTP/2 200\n\n{"role":"admin"}',
+    )
+    assert proof._sentinel_jwt_alg_none_token(sourced_plain) is False
+
     opaque = _bundle(
         'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $T"',
         'HTTP/2 200\n\n{"role":"admin"}',
