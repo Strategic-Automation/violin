@@ -68,7 +68,7 @@
       "category": "authentication",
       "playbook": "auth-bypass",
       "severity": "critical",
-      "endpoint": "POST /api/v1/auth/login/totp",
+      "endpoint": "Any authenticated endpoint",
       "patterns": [
         "totp",
         "2fa",
