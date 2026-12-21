@@ -66,4 +66,7 @@ class FindingRecordModel(FindingClaimModel):
     evidence_paths: list[str] = Field(default_factory=list, max_length=16)
     created_at: str = ""
     engagement_id: str = ""
+    # Optional deterministic fingerprint written by newer guard builds; older
+    # records omit it, so it must stay optional and last in the model.
+    fingerprint: str = ""
     fingerprint: str = ""

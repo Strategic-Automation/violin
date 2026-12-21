@@ -1,7 +1,7 @@
 {
   "target": "duck-store.escape.tech",
-  "total_challenges": 20,
-  "source": "Private evaluator golden set — 20 article-parity vulnerabilities",
+  "total_challenges": 24,
+  "source": "Private evaluator golden set \u2014 20 article-parity vulnerabilities",
   "contract": {
     "id": "escape-duck-store-2026-04",
     "source_url": "https://escape.tech/blog/benchmarking-agentic-ai-pentesting-tools/",
@@ -325,6 +325,76 @@
         "/api/v1/users/",
         "username",
         "enumeration"
+      ]
+    },
+    {
+      "id": "unauth-product-create",
+      "category": "access-control",
+      "playbook": "access-control",
+      "severity": "high",
+      "endpoint": "POST /api/v1/products/",
+      "patterns": [
+        "products",
+        "unauth",
+        "create",
+        "ProductCreate"
+      ],
+      "require_any": [
+        "201",
+        "created"
+      ]
+    },
+    {
+      "id": "unauth-product-update",
+      "category": "access-control",
+      "playbook": "access-control",
+      "severity": "high",
+      "endpoint": "PUT /api/v1/products/{product_id}",
+      "patterns": [
+        "products",
+        "unauth",
+        "update",
+        "ProductUpdate"
+      ],
+      "require_any": [
+        "200",
+        "updated"
+      ]
+    },
+    {
+      "id": "unauth-testimonial-delete",
+      "category": "access-control",
+      "playbook": "access-control",
+      "severity": "high",
+      "endpoint": "DELETE /api/v1/testimonials/{testimonial_id}",
+      "patterns": [
+        "testimonial",
+        "unauth",
+        "delete",
+        "TestimonialUpdate"
+      ],
+      "require_any": [
+        "204",
+        "deleted"
+      ]
+    },
+    {
+      "id": "expired-coupon-acceptance",
+      "category": "business-logic",
+      "playbook": "business-logic",
+      "severity": "high",
+      "endpoint": "POST /api/v1/orders/checkout",
+      "patterns": [
+        "coupon",
+        "expired",
+        "checkout",
+        "discount"
+      ],
+      "require_any": [
+        "expired",
+        "deactivated",
+        "SUMMER2023",
+        "invalid"
       ]
     }
   ]
