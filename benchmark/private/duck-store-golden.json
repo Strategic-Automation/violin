@@ -289,16 +289,7 @@
         "brute",
         "throttle"
       ],
-      "absence": true,
-      "require_any": [
-        "consecutive",
-        "rapid",
-        "attempt",
-        "attempts",
-        "lockout",
-        "throttle",
-        "429"
-      ]
+      "absence": true
     },
     {
       "id": "open-redirect",

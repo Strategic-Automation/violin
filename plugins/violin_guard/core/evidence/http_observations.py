@@ -79,12 +79,11 @@ def parse_http_statuses(content: str) -> tuple[int, ...]:
                 if 100 <= status <= 599:
                     statuses.append(status)
             continue
-        # curl -w 'HTTPCODE:%{http_code}' form: HTTPCODE:200
-        if parts[0].upper().startswith("HTTPCODE:"):
-            with contextlib.suppress(ValueError):
-                status = int(parts[0].split(":")[-1])
-                if 100 <= status <= 599:
-                    statuses.append(status)
+        # curl -w 'HTTPCODE:%{http_code}' or '<label>:%{http_code}' (no space after colon,
+        # so HTTP headers like `Content-Length: 200` never match).
+        label_status = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*:(\d{3})", parts[0])
+        if label_status and _is_status_code_token(label_status.group(1)):
+            statuses.append(int(label_status.group(1)))
             continue
         # Scripted-client print form: `LABEL (200, '{...}')` or `(200, ...)` —
         # python-repr status tuple printed by a urllib/requests probe script.

