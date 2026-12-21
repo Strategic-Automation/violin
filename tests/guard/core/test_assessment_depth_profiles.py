@@ -383,7 +383,7 @@ def test_deep_preserves_roe_and_scope_blocks_and_enforces_corroboration(tmp_path
             }
         )
     )
-    assert uncorroborated["status"] == "error"
+    assert uncorroborated["status"] == "refused"
     assert "corroboration" in uncorroborated["error"]
 
     # Disposition all remaining pending obligations cleanly with corroborated negative.

@@ -274,7 +274,7 @@ def test_batch_rejects_empty_oversized_mixed_and_malformed_inputs_without_mutati
     direct_empty = json.loads(
         handle_record_hypothesis({"eng_dir": str(tmp_path), "hypotheses": []})
     )
-    assert direct_empty["status"] == "error"
+    assert direct_empty["status"] == "refused"
     assert board.read_bytes() == board_before
 
 
@@ -297,7 +297,7 @@ def test_batch_rejects_duplicate_explicit_ids_without_mutation(tmp_path: Path) -
         )
     )
 
-    assert resp["status"] == "error"
+    assert resp["status"] == "refused"
     assert "hypotheses[1]" in resp["error"]
     assert "H-001" in resp["error"]
     assert board.read_bytes() == board_before
@@ -347,7 +347,7 @@ def test_batch_late_invalid_item_leaves_board_and_research_state_unchanged(
         )
     )
 
-    assert resp["status"] == "error"
+    assert resp["status"] == "refused"
     assert "hypotheses[1]" in resp["error"]
     assert expected_fragment in resp["error"]
     assert board.read_bytes() == board_before

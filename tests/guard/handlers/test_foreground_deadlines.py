@@ -74,7 +74,7 @@ def test_foreground_single_rejected_but_background_keeps_tracked_execution(
     )
     args = {"command": "true", "eng_dir": str(tmp_path), "phase": "recon", "timeout_seconds": 1800}
     result = json.loads(exec_handlers.handle_exec(args))
-    assert result["status"] == "error"
+    assert result["status"] == "refused"
     assert not captured
     result = json.loads(exec_handlers.handle_exec({**args, "background": True}))
     assert result["execution_id"] == "tracked"

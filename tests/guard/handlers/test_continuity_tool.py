@@ -216,7 +216,7 @@ def test_expected_phase_and_task_id_mismatch_fail_closed(tmp_path: Path) -> None
             }
         )
     )
-    assert phase_err["status"] == "error"
+    assert phase_err["status"] == "refused"
     assert "expected_phase" in phase_err["error"]
     assert (eng_dir / "state" / "checkpoint.json").read_text(encoding="utf-8") == before_ckpt
     assert not (eng_dir / "state" / "phase-summary.md").exists()
@@ -231,7 +231,7 @@ def test_expected_phase_and_task_id_mismatch_fail_closed(tmp_path: Path) -> None
             }
         )
     )
-    assert task_err["status"] == "error"
+    assert task_err["status"] == "refused"
     assert "expected_task_id" in task_err["error"]
     assert (eng_dir / "state" / "checkpoint.json").read_text(encoding="utf-8") == before_ckpt
     assert not (eng_dir / "state" / "phase-summary.md").exists()
@@ -254,7 +254,7 @@ def test_v1_to_v2_migration_and_concurrent_revision_guard(tmp_path: Path) -> Non
             }
         )
     )
-    assert stale_v1["status"] == "error"
+    assert stale_v1["status"] == "refused"
     assert "expected_revision" in stale_v1["error"]
 
     # Migrate v1 -> v2
@@ -301,7 +301,7 @@ def test_v1_to_v2_migration_and_concurrent_revision_guard(tmp_path: Path) -> Non
             }
         )
     )
-    assert writer2["status"] == "error"
+    assert writer2["status"] == "refused"
     assert "stale expected_revision=1" in writer2["error"]
     persisted = json.loads((eng_dir / "state" / "checkpoint.json").read_text(encoding="utf-8"))
     assert persisted["revision"] == 2
@@ -335,7 +335,7 @@ def test_malformed_or_unsupported_checkpoint_is_non_destructive(
             }
         )
     )
-    assert resp["status"] == "error"
+    assert resp["status"] == "refused"
     assert ckpt_path.read_text(encoding="utf-8") == raw_content
 
 
@@ -400,7 +400,7 @@ def test_interrupted_summary_write_detection_and_recovery(
             }
         )
     )
-    assert interrupted["status"] == "error"
+    assert interrupted["status"] == "refused"
     assert "simulated disk interruption" in interrupted["error"]
     monkeypatch.undo()
 

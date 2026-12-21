@@ -47,7 +47,7 @@ def test_record_ptt_refuses_to_reconcile_a_pending_batch(tmp_path: Path) -> None
             }
         )
     )
-    assert result["status"] == "error"
+    assert result["status"] == "refused"
     assert "violin_review_batch" in result["error"]
     assert state.get_pending_sync(eng)["ptt_task_id"] == "PT-010"
 
