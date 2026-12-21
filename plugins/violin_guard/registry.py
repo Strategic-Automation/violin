@@ -212,7 +212,16 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
                 ensure_ascii=False,
                 default=str,
             )
-        return definition.handler(values, **kwargs)
+        try:
+            return definition.handler(values, **kwargs)
+        except ValueError as exc:
+            # Policy refusals (close-out gates, packaging rules, skill routing) are normal
+            # tool outcomes, not crashes: answer with their message so the caller can fix
+            # the call instead of the host rendering a failed tool invocation.
+            return json.dumps(
+                {"status": "refused", "tool": definition.name, "error": str(exc)},
+                ensure_ascii=False,
+            )
 
     invoke.__name__ = f"validated_{definition.handler.__name__}"
     return invoke
