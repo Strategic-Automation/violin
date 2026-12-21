@@ -606,9 +606,14 @@ def _terms_match(terms: list[str], bundle: ProofBundle, *, require_all: bool) ->
     return all(matches) if require_all else any(matches)
 
 
-def _positive_result(bundle: ProofBundle) -> bool:
+def _positive_result(bundle: ProofBundle, *, allow_error_status: bool = False) -> bool:
     statuses = parse_http_statuses(bundle.proof)
-    return bundle.executed and any(200 <= value < 400 for value in statuses)
+    if not bundle.executed:
+        return False
+    if any(200 <= value < 400 for value in statuses):
+        return True
+    # Error-based proofs (e.g. SQL syntax/exception disclosure) return 400/500 when decisive patterns matched.
+    return allow_error_status and any(value in {400, 500} for value in statuses)
 
 
 def _absence_result(bundle: ProofBundle) -> bool:
@@ -627,11 +632,15 @@ def bundle_matches_challenge(bundle: ProofBundle, challenge: dict[str, Any]) -> 
         return False
     if not _terms_match(list(challenge.get("require_any") or []), bundle, require_all=False):
         return False
-    if not _terms_match(list(challenge.get("decisive_patterns") or []), bundle, require_all=False):
+    decisive_patterns = list(challenge.get("decisive_patterns") or [])
+    patterns = list(challenge.get("patterns") or [])
+    if not _terms_match(decisive_patterns, bundle, require_all=False):
         return False
-    if not _terms_match(list(challenge.get("patterns") or []), bundle, require_all=False):
+    if not _terms_match(patterns, bundle, require_all=False):
         return False
-    return _absence_result(bundle) if challenge.get("absence") else _positive_result(bundle)
+    if challenge.get("absence"):
+        return _absence_result(bundle)
+    return _positive_result(bundle, allow_error_status=bool(decisive_patterns or patterns))
 
 
 def match_finding(
