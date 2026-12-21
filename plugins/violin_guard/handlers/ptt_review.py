@@ -196,6 +196,11 @@ def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | N
             "ready_to_close": not untested and not unresolved,
             "untested_api_families": untested,
             "unresolved_hypotheses": unresolved,
+            "depth_reminder": (
+                "Before closing VULN_RESEARCH, verify weak/default creds (report any login "
+                "success as a standalone finding), JWT/MFA bypass, repeated failed-login rate-limit "
+                "check, discount/referral/negative-input business logic, and SQLi/SSRF/stored-XSS."
+            ),
         }
     return None
 
