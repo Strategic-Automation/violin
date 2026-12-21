@@ -590,7 +590,13 @@ def _sentinel_credit_granted(bundle: ProofBundle) -> bool:
 
 
 def _sentinel_zero_shipping_cost(bundle: ProofBundle) -> bool:
-    return any(key == "shipping_cost" and value == 0 for key, value in _json_items(bundle.proof))
+    return any(
+        key == "shipping_cost"
+        and isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and value <= 0
+        for key, value in _json_items(bundle.proof)
+    )
 
 
 def _sentinel_totp_bypassed(bundle: ProofBundle) -> bool:
