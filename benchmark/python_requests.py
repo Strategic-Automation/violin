@@ -10,13 +10,163 @@ Source observations are candidates, never execution evidence.
 from __future__ import annotations
 
 import ast
+import contextlib
+import json
 
 from yarl import URL
 
 _METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 _CLIENTS = {"requests", "session", "http", "httpx"}
+_NON_NETWORK_STDLIB_MODULES = frozenset(
+    {
+        "base64",
+        "binascii",
+        "collections",
+        "datetime",
+        "hashlib",
+        "hmac",
+        "itertools",
+        "json",
+        "math",
+        "re",
+        "string",
+        "struct",
+        "sys",
+        "time",
+        "urllib.parse",
+    }
+)
+_DISALLOWED_HELPER_NAMES = (
+    frozenset(
+        {
+            "__import__",
+            "eval",
+            "exec",
+            "compile",
+            "open",
+            "getattr",
+            "globals",
+            "locals",
+            "vars",
+            "breakpoint",
+            "urllib",
+            "urlopen",
+            "aiohttp",
+            "socket",
+            "subprocess",
+            "Session",
+            "Client",
+            "Request",
+        }
+    )
+    | _CLIENTS
+)
+_DISALLOWED_HELPER_ATTRS = frozenset(
+    {
+        "urlopen",
+        "request",
+        "connect",
+        "create_connection",
+        "system",
+        "popen",
+        "run",
+        "Popen",
+        "modules",
+    }
+)
+_B64_HELPER_NAMES = frozenset({"base64", "b64encode", "urlsafe_b64encode"})
 _UNKNOWN = object()
 _MAX_SOURCE = 256 * 1024
+
+
+def parse_python_source(source: str) -> ast.Module | None:
+    """Parse bounded Python source without executing it."""
+    if len(source) > _MAX_SOURCE:
+        return None
+    try:
+        return ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+
+
+def python_source_is_non_network_helper(source: str) -> bool:
+    """Return True only when inline Python syntax is a pure non-network helper."""
+    tree = parse_python_source(source)
+    if tree is None:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(alias.name not in _NON_NETWORK_STDLIB_MODULES for alias in node.names):
+                return False
+        elif isinstance(node, ast.ImportFrom):
+            if node.level != 0 or node.module not in _NON_NETWORK_STDLIB_MODULES:
+                return False
+        elif (isinstance(node, ast.Name) and node.id in _DISALLOWED_HELPER_NAMES) or (
+            isinstance(node, ast.Attribute) and node.attr in _DISALLOWED_HELPER_ATTRS
+        ):
+            return False
+    return True
+
+
+def _is_alg_none_header_node(node: ast.AST) -> bool:
+    if not isinstance(node, (ast.Dict, ast.Constant)):
+        return False
+    with contextlib.suppress(ValueError, SyntaxError, TypeError, UnicodeDecodeError):
+        value: object = ast.literal_eval(node)
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped.startswith("{"):
+                return False
+            value = json.loads(stripped)
+        if isinstance(value, dict):
+            return any(
+                isinstance(key, str)
+                and key.casefold() == "alg"
+                and isinstance(val, str)
+                and val.casefold() == "none"
+                for key, val in value.items()
+            )
+    return False
+
+
+def _appends_empty_signature(node: ast.AST) -> bool:
+    if (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Add)
+        and isinstance(node.right, ast.Constant)
+        and node.right.value == "."
+    ):
+        return True
+    if isinstance(node, ast.JoinedStr) and node.values:
+        tail = node.values[-1]
+        return (
+            isinstance(tail, ast.Constant)
+            and isinstance(tail.value, str)
+            and tail.value.endswith(".")
+        )
+    return False
+
+
+def python_builds_alg_none_jwt(source: str) -> tuple[bool, bool]:
+    """Return ``(builds_alg_none_header, appends_empty_signature)`` from Python AST."""
+    tree = parse_python_source(source)
+    if tree is None:
+        return False, False
+    has_b64 = False
+    has_alg_none = False
+    has_empty_sig = False
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Name) and node.id in _B64_HELPER_NAMES) or (
+            isinstance(node, ast.Attribute) and node.attr in _B64_HELPER_NAMES
+        ):
+            has_b64 = True
+        elif _is_alg_none_header_node(node):
+            has_alg_none = True
+        elif _appends_empty_signature(node):
+            has_empty_sig = True
+    return has_b64 and has_alg_none, has_empty_sig
 
 
 def _name(node: ast.AST, aliases: dict[str, str]) -> str:
@@ -132,11 +282,8 @@ def _helper_request(call, helper, aliases, values):
 
 def python_request_observations(source: str) -> list[tuple[str, URL]]:
     """Resolve bounded Python source; malformed/unsupported syntax earns no inference."""
-    if len(source) > _MAX_SOURCE:
-        return []
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError, RecursionError):
+    tree = parse_python_source(source)
+    if tree is None:
         return []
     try:
         return _extract_requests(tree)

@@ -60,7 +60,7 @@ def test_ptt_pending_denial_identifies_the_batch_without_mutating_state(tmp_path
             }
         )
     )
-    assert result["status"] == "error"
+    assert result["status"] == "refused"
     assert "pending-batch" in result["error"]
     assert "violin_review_batch" in result["error"]
     assert pending == {"batch_id": "pending-batch", "ptt_task_id": "PT-001"}

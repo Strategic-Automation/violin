@@ -108,7 +108,7 @@ jobs:
 
       - name: Attest Build Provenance
         if: steps.release_info.outputs.dry_run == 'false'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/violin-${{ steps.release_info.outputs.version }}.tar.gz

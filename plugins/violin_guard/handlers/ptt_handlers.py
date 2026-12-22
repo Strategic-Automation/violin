@@ -316,6 +316,12 @@ def _attach_recommended_lanes(payload: dict[str, Any], eng_dir: str, phase_value
             "delegate_task under violin_guard (already supported — no canary test needed; "
             "each child gets an isolated lane automatically)."
         )
+    payload["depth_reminder"] = (
+        "Happy-path requests do not satisfy attack-class testing: verify weak/default creds "
+        "(submit any login success as a standalone finding), JWT/token and MFA bypass, repeated "
+        "failed-login rate-limit check, negative/fee/discount/referral business "
+        "logic, SQLi/SSRF/stored-XSS, and unauth/low-priv/cross-user authz on every HTTP method."
+    )
 
 
 def _attach_deferred_surfacing(

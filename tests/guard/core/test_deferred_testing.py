@@ -243,7 +243,7 @@ def test_credentials_and_session_deferrals_never_persist_raw_secrets(tmp_path: P
             }
         )
     )
-    assert secret_ev["status"] == "error"
+    assert secret_ev["status"] == "refused"
     assert not (eng / deferred.DEFERRED_REL).exists()
 
     # Redacts accidental secrets in prose/detail fields and never stores raw tokens/passwords.
@@ -529,7 +529,7 @@ def test_coverage_matrix_deferred_status_and_close_gate(tmp_path: Path) -> None:
             }
         )
     )
-    assert bad_disp["status"] == "error"
+    assert bad_disp["status"] == "refused"
     assert "DEF-NNN" in bad_disp["error"]
 
     # Pure policy check also enforces DEF-NNN when eng_dir is None.

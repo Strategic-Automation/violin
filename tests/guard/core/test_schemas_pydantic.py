@@ -349,3 +349,19 @@ def test_exported_tool_schemas_have_no_dangling_refs_after_defs_inlining() -> No
             schemas.RecordBoardLogArgsModel,
             {"eng_dir": "/tmp/eng", "entries": [{"entry_kind": "unknown"}]},
         )
+
+
+def test_policy_refusals_return_a_result_instead_of_a_failed_tool_call():
+    """A guard refusal is an outcome the caller must read, not a crashed invocation."""
+    definition = next(item for item in TOOL_DEFINITIONS if item.name == "violin_status")
+
+    def refuse(_values, **_kwargs):
+        raise ValueError("VULN_RESEARCH cannot close — fix ALL of the following: …")
+
+    refusing = type(definition)(
+        definition.name, definition.model, definition.schema, refuse, definition.emoji
+    )
+    payload = json.loads(_validated_handler(refusing)({"eng_dir": "/tmp/eng"}))
+    assert payload["status"] == "refused"
+    assert payload["tool"] == "violin_status"
+    assert "cannot close" in payload["error"]

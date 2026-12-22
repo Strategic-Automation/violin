@@ -25,7 +25,15 @@ rules. Security vulnerabilities in Violin itself must be reported through
 
 ### Submitting Changes
 
-1. Fork the repo and create a feature branch from `dev`
+1. Fork the repo and create a branch from `dev` named
+   `<type>/<lowercase-slug>`, matching standard branch prefixes:
+   `feat`, `feature`, `fix`, `bug`, `hotfix`, `refactor`, `perf`, `test`,
+   `docs`, `chore`, `ci`, `style`, `revert`, `build`, or `release`
+   (for example `fix/state-file-writes`, `feat/async-workers`,
+   `bug/token-attribution`, or `release/v4.3.0-prep`). Use lowercase letters,
+   digits, dots, underscores, or hyphens in the slug; do not use tool or agent
+   prefixes such as `codex/`. CI checks branch names on PRs targeting `dev`
+   (Dependabot PRs are exempt; release PRs to `master` must come from `dev`).
 2. Follow the existing file structure and conventions:
    - Engagement phases and shared vulnerability playbooks go in `skills/pentest/playbooks/`
    - Injection/client-side web playbooks go in `skills/web-app/playbooks/`

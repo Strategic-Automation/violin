@@ -353,6 +353,15 @@ def handle_exec_cancel(args: dict, **kwargs):
     return _json("ok", execution_status=execution_status, **res)
 
 
+def _burst_sync_fields(eng_dir: str, phase: str, pending: dict[str, Any] | None) -> dict[str, Any]:
+    """Summarize pending batch state and remaining sync credit for burst responses."""
+    return {
+        "pending_batch_id": (pending or {}).get("batch_id"),
+        "pending_batch_command_count": len((pending or {}).get("commands") or []),
+        "sync_credit_remaining": state.sync_credit_remaining(eng_dir, phase),
+    }
+
+
 def _burst_now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
@@ -481,6 +490,10 @@ def _run_burst_serial(
                             or bool(pending)
                             or any(entry.get("review_required") for entry in results),
                             "pending_batch_id": (pending or {}).get("batch_id"),
+                            "pending_batch_command_count": len(
+                                (pending or {}).get("commands") or []
+                            ),
+                            "sync_credit_remaining": state.sync_credit_remaining(eng_dir, phase),
                             "stopped_after_index": idx,
                             "skipped": len(preflight) - idx,
                             **evidence_diag,
@@ -499,7 +512,7 @@ def _run_burst_serial(
         "executed": executed,
         "results": results,
         "review_required": bool(pending) or any(entry.get("review_required") for entry in results),
-        "pending_batch_id": (pending or {}).get("batch_id"),
+        **_burst_sync_fields(eng_dir, phase, pending),
         **evidence_diag,
     }
     if stopped_after_index is not None:
@@ -644,7 +657,7 @@ def _run_burst_parallel(
         "executed": executed,
         "results": results,
         "review_required": bool(pending) or any(entry.get("review_required") for entry in results),
-        "pending_batch_id": (pending or {}).get("batch_id"),
+        **_burst_sync_fields(eng_dir, phase, pending),
         **evidence_diag,
     }
     if stopped_after_index is not None:
@@ -813,15 +826,22 @@ def handle_exec_burst(args: dict, **kwargs):
                 eng_dir, phase, required_slots, lane_id=caller_lane
             )
         except ValueError as exc:
+            available = state.sync_credit_remaining(eng_dir, phase)
+            guidance = (
+                f"Split it into a smaller burst of at most {available} target command(s), "
+                "or run violin_review_batch to refresh the sync window."
+                if available > 0
+                else "Run violin_review_batch to refresh the sync window."
+            )
             return _json(
                 "denied",
                 executed=0,
                 results=[],
+                sync_credit_remaining=available,
                 reason=(
                     f"{exc}. A burst costs one sync slot per target command: "
                     f"{required_slots} slot(s) for {len(preflight)} command(s) in phase "
-                    f"{phase}. Split it into a smaller burst, or run violin_review_batch to "
-                    "refresh the sync window."
+                    f"{phase}. {guidance}"
                 ),
             )
 

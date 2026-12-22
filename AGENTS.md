@@ -177,9 +177,14 @@ uv run python -m benchmark.run --target "<authorized-local-target-url>" --provid
 
 ## Pull requests, releases, and issues
 
-- Start feature work from current `dev` on `codex/<topic>`; preserve in-progress
-  work when choosing a checkout. Feature PRs target `dev` and are squash-merged.
-  Delete the topic branch only after confirming its merge.
+- Start work from current `dev` on a standard topic branch named
+  `<type>/<lowercase-slug>` using `feat`, `feature`, `fix`, `bug`, `hotfix`,
+  `refactor`, `perf`, `test`, `docs`, `chore`, `ci`, `style`, `revert`, `build`,
+  or `release` (for example `fix/state-file-writes`, `feat/async-workers`, or
+  `release/v4.3.0-prep`). Never use agent or tool prefixes such as `codex/`;
+  preserve in-progress work when choosing a checkout. Feature PRs target `dev`
+  and are squash-merged. Delete the topic branch only after confirming its
+  merge.
 - Use Conventional Commit titles as specified in `CONTRIBUTING.md`, with a
   lowercase summary and no trailing period. Fill in
   [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), including

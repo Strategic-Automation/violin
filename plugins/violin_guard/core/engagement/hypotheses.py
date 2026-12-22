@@ -31,6 +31,8 @@ __all__ = [
     "find_by_id",
     "has_rendered_sink_confirmation",
     "is_stored_xss_candidate",
+    "is_untested_not_implemented_rejection",
+    "not_implemented_rejection_close_warnings",
     "parse_hypotheses",
     "parse_hypotheses_from_text",
     "stored_xss_rejection_errors",
@@ -240,6 +242,38 @@ def stored_xss_rejection_errors(fields: Mapping[str, Any]) -> list[str]:
             "VULN_RESEARCH can close cleanly."
         ]
     return []
+
+
+def is_untested_not_implemented_rejection(item: Hypothesis) -> bool:
+    """Return True when a not_implemented rejection lacks a real test command or evidence."""
+    if item.canonical_status() != "Rejected":
+        return False
+    if item.verification_status.strip().lower() != "not_implemented":
+        return False
+    command = item.test_command.strip().lower()
+    evidence_cited = bool((item.runtime_evidence or item.evidence or "").strip())
+    return (
+        command in {"", "n/a", "na", "none", "-"} or command.startswith("n/a") or not evidence_cited
+    )
+
+
+def not_implemented_rejection_close_warnings(item: Hypothesis) -> list[str]:
+    """Return actionable close-gate warnings for an incomplete not_implemented rejection."""
+    if not is_untested_not_implemented_rejection(item):
+        return []
+    gaps: list[str] = []
+    command = item.test_command.strip().lower()
+    if command in {"", "n/a", "na", "none", "-"} or command.startswith("n/a"):
+        gaps.append("a concrete test_command (not a placeholder like 'N/A')")
+    if not (item.runtime_evidence or item.evidence or "").strip():
+        gaps.append("runtime_evidence (or evidence)")
+    if not item.cheapest_test.strip():
+        gaps.append("cheapest_test")
+    missing = ", ".join(gaps)
+    return [
+        f"H-{item.id} is Rejected with verification_status='not_implemented' but is missing "
+        f"{missing}; VULN_RESEARCH cannot close until this is updated or the hypothesis is kept active."
+    ]
 
 
 def _validate_rejection_fields(fields: dict[str, Any]) -> list[str]:

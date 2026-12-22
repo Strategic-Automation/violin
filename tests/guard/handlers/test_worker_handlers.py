@@ -223,7 +223,10 @@ def test_schemas_export_with_names():
         WORKER_CANCEL_SCHEMA,
         WORKER_COLLECT_SCHEMA,
     ):
-        assert schema["parameters"].get("additionalProperties") is False
+        # Unknown keys are refused by our validator (invalid_arguments, extra_forbidden)
+        # rather than by the host aborting the call, so the schema stays permissive.
+        assert schema["parameters"].get("additionalProperties") is True
+        assert WorkerSpawnArgsModel.model_config.get("extra") == "forbid"
 
 
 def test_role_allowlists_exclude_forbidden_toolsets():

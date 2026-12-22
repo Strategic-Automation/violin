@@ -40,6 +40,11 @@ def to_tool_schema(
                 prop.pop("title", None)
 
     res: dict[str, Any] = {"description": doc, "parameters": schema}
+    # Publish permissive argument objects: a hallucinated extra key (`tool_query`,
+    # `technique`) then reaches our validator, which answers with a structured
+    # `invalid_arguments` result instead of the host aborting the call as a hard error.
+    if schema.get("type") == "object":
+        schema["additionalProperties"] = True
     if name:
         res["name"] = name
     return res

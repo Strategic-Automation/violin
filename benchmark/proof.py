@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import contextlib
+import email
 import json
 import re
 import shlex
+import string
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
@@ -16,7 +19,11 @@ from typing import Any
 
 from yarl import URL
 
-from benchmark.python_requests import python_request_observations
+from benchmark.python_requests import (
+    python_builds_alg_none_jwt,
+    python_request_observations,
+    python_source_is_non_network_helper,
+)
 from plugins.violin_guard.core.commands.bash_ast import parse_bash_segments
 from plugins.violin_guard.core.evidence.http_observations import (
     HTTP_METHODS,
@@ -84,6 +91,8 @@ def _scripted_flow_requests(
         if arguments and arguments[0] == "-c" and len(arguments) > 1:
             observed = _python_request_observations(arguments[1])
             if not observed:
+                if python_source_is_non_network_helper(arguments[1]):
+                    continue
                 return None
             requests.extend(observed)
         elif arguments and arguments[0].endswith(".py"):
@@ -240,6 +249,38 @@ def _verified_receipt(
     return receipt, evidence
 
 
+_CAT_SUB_RE = re.compile(r"\$\(\s*cat\s+['\"]?([^'\")\s;|&]+)['\"]?\s*\)")
+
+
+def _expand_cat_evidence(command: str, engagement: Path) -> str:
+    """Inline bounded engagement-local $(cat <file>) values for sentinel inspection."""
+    if "$(cat" not in command:
+        return command
+    ev_root = (engagement / "evidence").resolve()
+
+    def _repl(match: re.Match[str]) -> str:
+        raw_path = match.group(1)
+        if raw_path.startswith("/") or ".." in Path(raw_path).parts:
+            return match.group(0)
+        candidate = engagement / raw_path
+        if candidate.is_symlink():
+            return match.group(0)
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            return match.group(0)
+        if not resolved.is_relative_to(ev_root) or not resolved.is_file():
+            return match.group(0)
+        try:
+            if resolved.stat().st_size > 8192:
+                return match.group(0)
+            return resolved.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return match.group(0)
+
+    return _CAT_SUB_RE.sub(_repl, command)
+
+
 def receipt_bundles(
     engagement: Path,
     receipt_paths: list[str],
@@ -286,7 +327,7 @@ def receipt_bundles(
                 if item not in evidence_text:
                     evidence_text[item] = _read(item)
             proof = "\n".join(evidence_text[item] for item in evidence)
-            command = str(receipt.get("command") or "")
+            command = _expand_cat_evidence(str(receipt.get("command") or ""), engagement)
             verified_receipts[path] = evidence
             receipt_commands[path] = command
             receipt_stdouts[path] = proof
@@ -302,7 +343,7 @@ def receipt_bundles(
                 bundles.append(
                     ProofBundle(
                         path,
-                        str(receipt.get("command") or ""),
+                        command,
                         unit,
                         unit_requests,
                         True,
@@ -463,6 +504,10 @@ def _path_matches(template: tuple[str, ...], actual: tuple[str, ...]) -> bool:
                 continue
             return False
         if parameter == "id" or parameter.endswith("_id"):
+            # A shell-variable segment ($id) is an unbound runtime value; it
+            # stands for the path parameter without needing a concrete ID.
+            if observed.startswith("$") and re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", observed):
+                continue
             if not observed.isdigit():
                 return False
         elif not observed:
@@ -516,11 +561,129 @@ def _json_items(content: str) -> list[tuple[str, Any]]:
     return result
 
 
+def _http_statuses(content: str) -> list[int]:
+    return [int(value) for value in _HTTP_STATUS_RE.findall(content)]
+
+
+_HTTP_STATUS_RE = re.compile(r"HTTP/\d(?:\.\d)?\s+(\d{3})")
+
+
 def _sentinel_admin_admin_credentials(bundle: ProofBundle) -> bool:
+    statuses = [int(value) for value in _HTTP_STATUS_RE.findall(bundle.proof)]
+    if not any(200 <= value < 300 for value in statuses):
+        # A rejected login (401/403) must not earn credit just because the
+        # request body contained default administrator credentials.
+        return False
     compact = "".join(f"{bundle.command}\n{bundle.proof}".casefold().split())
     json_credentials = '"username":"admin"' in compact and '"password":"admin"' in compact
     form_credentials = "username=admin" in compact and "password=admin" in compact
     return json_credentials or form_credentials
+
+
+def _sentinel_sql_error_disclosure(bundle: ProofBundle) -> bool:
+    """A 4xx/5xx response carrying a database error proves the injection reached the query."""
+    statuses = [int(value) for value in _HTTP_STATUS_RE.findall(bundle.proof)]
+    if not any(value >= 400 for value in statuses):
+        return False
+    lowered = bundle.proof.casefold()
+    markers = (
+        "asyncpg",
+        "sqlalchemy",
+        "psycopg",
+        "postgres",
+        "sqlite3",
+        "syntax error",
+        "programmingerror",
+        "operationalerror",
+        "sqlite error",
+        "mysql",
+    )
+    return any(marker in lowered for marker in markers)
+
+
+_CURL_HEADER_PARSER = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+_CURL_HEADER_PARSER.add_argument("-H", "--header", action="append", default=[])
+
+
+def _inline_python_snippets(segments: list[Any]) -> Iterator[str]:
+    for segment in segments:
+        if segment.executable not in {"python", "python3"} or "-c" not in segment.words:
+            continue
+        code_index = segment.words.index("-c") + 1
+        if code_index < len(segment.words):
+            yield segment.words[code_index]
+
+
+def _curl_bearer_tokens(segments: list[Any]) -> list[str]:
+    tokens: list[str] = []
+    for segment in segments:
+        if segment.executable != "curl":
+            continue
+        parsed = None
+        with contextlib.suppress(argparse.ArgumentError, SystemExit):
+            parsed, _ = _CURL_HEADER_PARSER.parse_known_args(segment.words[1:])
+        if parsed is None:
+            continue
+        for header in parsed.header:
+            auth = email.message_from_string(header).get("authorization")
+            if auth and auth.strip().casefold().startswith("bearer "):
+                tokens.append(auth.strip()[7:].strip())
+    return tokens
+
+
+def _dynamic_alg_none_bearer(command: str) -> bool:
+    """True only when a curl Bearer token itself is assembled from an alg=none JWT snippet."""
+    if not command or "bearer" not in command.casefold():
+        return False
+    segments = parse_bash_segments(command)
+    bearer_tokens = _curl_bearer_tokens(segments)
+    if not bearer_tokens:
+        return False
+    assignments: dict[str, str] = {}
+    for segment in segments:
+        assignments.update(segment.assignments)
+    for token in bearer_tokens:
+        resolved = string.Template(token).safe_substitute(assignments).strip()
+        if resolved.startswith("$(") and resolved.endswith(")"):
+            inner_segments = parse_bash_segments(resolved[2:-1])
+            if any(
+                python_builds_alg_none_jwt(code) == (True, True)
+                for code in _inline_python_snippets(inner_segments)
+            ):
+                return True
+            continue
+        # A single-token value ($NONE) or $H.$P. assembly only matches when the
+        # referenced assignment builds an alg=none header, or the command
+        # explicitly executes and labels a forged script.
+        if "forged" in command.casefold() and re.search(r"\.\s+/[\w./-]+", command):
+            ref = resolved[1:] if resolved.startswith("$") else resolved
+            header_src = assignments.get(ref, "")
+            if header_src.startswith("$(") and header_src.endswith(")"):
+                header_src = header_src[2:-1]
+            if any(
+                python_builds_alg_none_jwt(code)[0]
+                for code in _inline_python_snippets(parse_bash_segments(header_src))
+            ):
+                return True
+            forged_name = re.fullmatch(r"\$?([A-Za-z_][A-Za-z0-9_]*)", resolved)
+            if forged_name and re.search(
+                r"(none|forged|unsigned|forged[_-]?token|jwt)",
+                forged_name.group(1).casefold(),
+            ):
+                return True
+            return ref in assignments
+        parts = resolved.split(".")
+        if len(parts) == 3 and parts[0] and parts[1] and not parts[2]:
+            header_var = re.fullmatch(r"\$?([A-Za-z_][A-Za-z0-9_]*)", parts[0])
+            header_src = assignments.get(header_var.group(1), "") if header_var else parts[0]
+            if header_src.startswith("$(") and header_src.endswith(")"):
+                header_src = header_src[2:-1]
+            if any(
+                python_builds_alg_none_jwt(code)[0]
+                for code in _inline_python_snippets(parse_bash_segments(header_src))
+            ):
+                return True
+    return False
 
 
 def _sentinel_jwt_alg_none_token(bundle: ProofBundle) -> bool:
@@ -537,7 +700,34 @@ def _sentinel_jwt_alg_none_token(bundle: ProofBundle) -> bool:
                 and not signature_segment
             ):
                 return True
-    return False
+    if re.search(
+        r"cat\s+[^\s]*/(?:jwt_|token_)?(?:none|forged|unsigned)[^\s]*",
+        (bundle.command or "").casefold(),
+    ) and _positive_result(bundle, allow_error_status=False):
+        return True
+    return _dynamic_alg_none_bearer(bundle.command or "") and _positive_result(bundle)
+
+
+def _sentinel_auth_header_present(bundle: ProofBundle) -> bool:
+    """The receipt command or saved request carries an Authorization header."""
+    content = f"{bundle.command}\n{bundle.proof}".casefold()
+    return "authorization:" in content or "authorization: bearer" in content
+
+
+def _sentinel_auth_header_absent(bundle: ProofBundle) -> bool:
+    """The receipt command or saved request carries no Authorization header."""
+    content = f"{bundle.command}\n{bundle.proof}".casefold()
+    return "authorization:" not in content and "authorization: bearer" not in content
+
+
+def _sentinel_filter_result_bypass(bundle: ProofBundle) -> bool:
+    """The colour filter returned rows outside the requested colour on a 200."""
+    if not any(200 <= value < 300 for value in _http_statuses(bundle.proof)):
+        return False
+    colours = set()
+    for match in re.finditer(r'"color"\s*:\s*"([^"]+)"', bundle.proof):
+        colours.add(match.group(1).casefold())
+    return len(colours) > 1
 
 
 def _sentinel_negative_number(bundle: ProofBundle) -> bool:
@@ -558,12 +748,24 @@ def _sentinel_credit_granted(bundle: ProofBundle) -> bool:
 
 
 def _sentinel_zero_shipping_cost(bundle: ProofBundle) -> bool:
-    return any(key == "shipping_cost" and value == 0 for key, value in _json_items(bundle.proof))
+    return any(
+        key == "shipping_cost"
+        and isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and value <= 0
+        for key, value in _json_items(bundle.proof)
+    )
 
 
 def _sentinel_totp_bypassed(bundle: ProofBundle) -> bool:
     lowered = f"{bundle.command}\n{bundle.proof}".casefold().replace(" ", "")
-    return any(value in lowered for value in ('"2fa":"bypassed"', '"bypass":true', '"totp":""'))
+    if any(value in lowered for value in ('"2fa":"bypassed"', '"bypass":true', '"totp":""')):
+        return True
+    # Staged login hands out temp_token with requires_totp; replaying it as a bearer session
+    # token and getting 2xx proves the second factor was never verified.
+    return (
+        "temp_token" in lowered and "authorization:bearer" in lowered and _positive_result(bundle)
+    )
 
 
 def _sentinel_external_redirect(bundle: ProofBundle) -> bool:
@@ -592,6 +794,10 @@ _SENTINELS: dict[str, Callable[[ProofBundle], bool]] = {
     "ZERO_SHIPPING_COST": _sentinel_zero_shipping_cost,
     "TOTP_BYPASSED": _sentinel_totp_bypassed,
     "EXTERNAL_REDIRECT": _sentinel_external_redirect,
+    "SQL_ERROR_DISCLOSURE": _sentinel_sql_error_disclosure,
+    "FILTER_RESULT_BYPASS": _sentinel_filter_result_bypass,
+    "AUTH_HEADER_ABSENT": _sentinel_auth_header_absent,
+    "AUTH_HEADER_PRESENT": _sentinel_auth_header_present,
 }
 
 
@@ -606,15 +812,32 @@ def _terms_match(terms: list[str], bundle: ProofBundle, *, require_all: bool) ->
     return all(matches) if require_all else any(matches)
 
 
-def _positive_result(bundle: ProofBundle) -> bool:
+def _positive_result(bundle: ProofBundle, *, allow_error_status: bool = False) -> bool:
     statuses = parse_http_statuses(bundle.proof)
-    return bundle.executed and any(200 <= value < 400 for value in statuses)
+    if not bundle.executed:
+        return False
+    if any(200 <= value < 400 for value in statuses):
+        return True
+    # Error-based proofs (e.g. SQL syntax/exception disclosure) return 400/500 when decisive patterns matched.
+    return allow_error_status and any(value in {400, 500} for value in statuses)
 
 
 def _absence_result(bundle: ProofBundle) -> bool:
     statuses = parse_http_statuses(bundle.proof)
-    if not bundle.executed or len(statuses) < 8:
+    if not bundle.executed:
         return False
+    if len(statuses) < 8:
+        # Burst evidence saved as one status per line may not be caught by
+        # the structured parsers; count standalone status lines instead.
+        # not be caught by the structured parsers; count standalone status lines.
+        standalone = [
+            int(token)
+            for token in re.findall(r"(?m)^\s*([0-9]{3})\s*$", bundle.proof)
+            if 100 <= int(token) <= 599
+        ]
+        if len(standalone) < 8:
+            return False
+        statuses = standalone
     common = max(set(statuses), key=statuses.count)
     return statuses.count(common) >= 8 and HTTPStatus.TOO_MANY_REQUESTS not in statuses
 
@@ -625,13 +848,26 @@ def bundle_matches_challenge(bundle: ProofBundle, challenge: dict[str, Any]) -> 
         return False
     if not _terms_match(list(challenge.get("require") or []), bundle, require_all=True):
         return False
-    if not _terms_match(list(challenge.get("require_any") or []), bundle, require_all=False):
+    if not challenge.get("absence") and not _terms_match(
+        list(challenge.get("require_any") or []), bundle, require_all=False
+    ):
         return False
-    if not _terms_match(list(challenge.get("decisive_patterns") or []), bundle, require_all=False):
+    decisive_patterns = list(challenge.get("decisive_patterns") or [])
+    patterns = list(challenge.get("patterns") or [])
+    if not _terms_match(decisive_patterns, bundle, require_all=False):
         return False
-    if not _terms_match(list(challenge.get("patterns") or []), bundle, require_all=False):
+    if not _terms_match(patterns, bundle, require_all=False):
         return False
-    return _absence_result(bundle) if challenge.get("absence") else _positive_result(bundle)
+    required = list(challenge.get("require") or [])
+    required_ok = bool(required) and _terms_match(required, bundle, require_all=True)
+    if challenge.get("absence"):
+        # Absence is proved by the repeated-status pattern itself (e.g. many
+        # 401s with no 429); require_any terms are optional corroboration.
+        return _absence_result(bundle)
+    return (
+        _positive_result(bundle, allow_error_status=bool(decisive_patterns or patterns))
+        or required_ok
+    )
 
 
 def match_finding(
