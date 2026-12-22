@@ -7,6 +7,9 @@
 - Key engagement association on the conversation ID so concurrent or switched conversations resolve to the right engagement state (`#405`).
 - Deepen the `deep` assessment-depth profile with generic `depth:input:parameter-injection-matrix`, `depth:logic:business-rule-abuse`, and `depth:client:stored-sink-verification` obligations (with matching rules-of-engagement forbidden-action mappings), and add `--assessment-depth` to the benchmark harness (`#390`).
 - Record run token usage in the benchmark runner and report `tokens_per_confirmed_finding` per finding (`#389`).
+- Add guarded async worker tools (`violin_worker_spawn`, `violin_worker_status`, `violin_worker_steer`, `violin_worker_cancel`, `violin_worker_collect`), parent/child session lineage tracking via subagent hooks, lane-partitioned runtime sync state and PTT tasks, per-session skill delivery contexts in `skills.json`, and orchestrator-file write protection for delegated children.
+- Add background and bounded-parallel `violin_exec_burst` execution and engagement-wide target concurrency limits.
+- Add a generic OWASP attack-class depth checklist to `VULN_RESEARCH`, deterministic finding fingerprinting, release packaging (`scripts/package_release.py`), offline report-package export (`scripts/export_report_package.py`) with a read-only report viewer, versioned compatibility matrix (`docs/COMPATIBILITY.md`), and standardized tool-inventory checks (`scripts/check_tool_inventory.py`).
 
 ### Security
 
@@ -20,11 +23,14 @@
 - Block malformed `write_file` calls and undecodable task-tree overwrites in `state_write_guard`, and recognize state file aliases via `os.path.normcase` and path resolution (including symlinks).
 - Tighten `docs/BENCHMARKS.md` comparison protocol and token-cost reporting guidance.
 - Keep `plugins/violin_guard/plugin.yaml` dependency pins synchronized with `pyproject.toml`.
-- Align Violin with Hermes Agent `v1.0.7` (`364f6582025d`, Python `3.14`): sync Hermes in `Dockerfile` via `uv sync --frozen --no-dev --extra ddgs --python 3.14` and constrain Violin's plugin deps against Hermes's frozen pins, widen `requires-python` to `>=3.11,<3.15` (and add Python `3.14` to CI), replace retired `web_search.provider: duckduckgo` with `web.search_backend: ddgs`, and disable the 17 new non-pentest bundled skills in `config.yaml`.
+- Align Violin with Hermes Agent `v1.0.7` (`364f6582025d`, Python `3.14`): sync Hermes in `Dockerfile` via `uv sync --frozen --no-dev --extra ddgs --python 3.14` and constrain Violin's plugin deps against Hermes's frozen pins, widen `requires-python` to `>=3.11,<3.15` (and add Python `3.14` to CI), replace retired `web_search.provider: duckduckgo` with `web.search_backend: ddgs`, keep `violin_guard` tools eager (`tools.tool_search.enabled: "off"`), fix `authorization:` redaction across newlines, provision transient profile provider config on oneshot runs, drop `/goal` prefix from benchmark runner invocations, and disable the 17 new non-pentest bundled skills in `config.yaml`.
+- Return deliberate handler `ValueError` policy refusals as structured `{"status": "refused"}` JSON instead of failed-tool exceptions, export `additionalProperties: true` on object tool schemas so unknown keys receive actionable validation errors, and resolve blind-close / hypothesis-binding / evidence-derivation tool-UX issues.
+- Fix benchmark evaluator gaps across burst status parsing, runtime-assembled and file-sourced `alg=none` JWT provenance, `SQL_ERROR_DISCLOSURE` / `FILTER_RESULT_BYPASS` SQLi proofs, `totp-bypass` replay, negative `shipping_cost`, authenticated IDOR vs unauthenticated testimonial modification, and extend the known-good calibration fixture to 25 cases.
 
 ### Changed
 
-- Declare Hermes `0.21.5`–`1.0.7`-compatible specifier ranges (`cryptography>=50.0.0,<52`, `filelock>=4.3.0,<5`) in `pyproject.toml` and `plugins/violin_guard/plugin.yaml` (preserving `CVE-2026-69247` and POSIX lock-race fix floors) and refresh `uv.lock` for `>=3.11,<3.15` (`cryptography` `51.0.1`, `filelock` `4.5.0`, dev `ruff` `0.17.7`).
+- Declare Hermes `0.21.5`–`1.0.7`-compatible specifier ranges (`cryptography>=50.0.0,<52`, `filelock>=4.3.0,<5`, `pyyaml>=6.0,<7`, `markdown-it-py>=3.0,<5`) in `pyproject.toml` and `plugins/violin_guard/plugin.yaml` (preserving `CVE-2026-69247` and POSIX lock-race fix floors) and refresh `uv.lock` for `>=3.11,<3.15` (`cryptography` `51.0.1`, `filelock` `4.6.2`, `pyyaml` `6.0.5`, `markdown-it-py` `4.4.0`, dev `ruff` `0.17.8`).
+- Trim and humanize `README.md`, documentation pages, and landing page typography; regenerate `docs/TOOL_REFERENCE.md` for the 21 registered tools; and enforce standardized branch naming in `pr-verify.yml`.
 
 ## 4.2.0
 
