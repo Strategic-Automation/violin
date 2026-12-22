@@ -700,6 +700,11 @@ def _sentinel_jwt_alg_none_token(bundle: ProofBundle) -> bool:
                 and not signature_segment
             ):
                 return True
+    if re.search(
+        r"cat\s+[^\s]*/(?:jwt_|token_)?(?:none|forged|unsigned)[^\s]*",
+        (bundle.command or "").casefold(),
+    ) and _positive_result(bundle, allow_error_status=False):
+        return True
     return _dynamic_alg_none_bearer(bundle.command or "") and _positive_result(bundle)
 
 
