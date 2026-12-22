@@ -83,7 +83,19 @@ def prepare_delivery(
 
     policy = validate_skill_selection(skill, phase, vulnerability_class, candidate_source)
     if policy.mismatch_reasons:
-        raise ValueError("; ".join(policy.mismatch_reasons))
+        # A mis-named but routable skill is a naming slip, not a policy violation:
+        # rebind to the routed skill the policy already derived for this work.
+        routed = policy.selected or ""
+        rerouted = bool(routed) and routed != skill and routed in (policy.allowed or (routed,))
+        if rerouted:
+            corrected = validate_skill_selection(
+                routed, phase, vulnerability_class, candidate_source
+            )
+            if not corrected.mismatch_reasons:
+                skill = routed
+                policy = corrected
+        if policy.mismatch_reasons:
+            raise ValueError("; ".join(policy.mismatch_reasons))
 
     def reserve(data: dict[str, Any]) -> DeliveryReservation:
         current_session, generation = _context(data, session_id.strip())
