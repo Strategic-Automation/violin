@@ -126,6 +126,18 @@ def _validate_hypothesis_context(
     eng_dir: str | Path, phase: ptt.Phase, hypothesis_id: str, requested_status: str
 ) -> tuple[str, str]:
     if requires_hypothesis(phase) and not hypothesis_id:
+        # One obvious canonical hypothesis is not a decision point: bind it instead
+        # of bouncing the call. Ambiguity still refuses, now naming what to pass.
+        records = hypotheses.parse_hypotheses(_eng_path(str(eng_dir)) / "hypotheses.md")
+        open_records = [
+            item
+            for item in records
+            if item.canonical_status() not in {"Validated", "Rejected", "Duplicate"}
+        ]
+        if len(open_records) == 1:
+            hypothesis_id = f"H-{open_records[0].id}"
+            record = open_records[0]
+            return routable_context(record.vuln_class, record.candidate_source)
         transition = {
             "[~]": "start/update",
             "[x]": "close",

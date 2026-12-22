@@ -108,6 +108,29 @@ def test_missing_hypothesis_id_lists_existing_and_allows_folding_same_phase_queu
         encoding="utf-8",
     )
     doc = ptt.parse_ptt(eng / "state" / "ptt.md")
+    # A single open hypothesis is not a decision point: bind it instead of refusing.
+    bound = ptt_handlers._validate_record_ptt_inputs(
+        {
+            "eng_dir": str(eng),
+            "id": "PT-102",
+            "status": "[~]",
+            "note": "update",
+            "technique": "sqli",
+        },
+        doc,
+        None,
+    )
+    assert isinstance(bound, tuple) and bound
+    # Ambiguity still refuses, and names the candidates to choose between.
+    hypotheses.update_hypothesis(
+        eng / "hypotheses.md",
+        id="H-008",
+        title="Second",
+        status="Candidate",
+        vuln_class="xss",
+        evidence="evidence/recon/b.txt",
+        cheapest_test="marker probe",
+    )
     with pytest.raises(ValueError, match="H-007"):
         ptt_handlers._validate_record_ptt_inputs(
             {
