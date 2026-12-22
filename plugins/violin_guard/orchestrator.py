@@ -13,6 +13,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from .core.commands.bash_ast import parse_bash_segments
+
 __all__ = [
     "discover_schema_families",
     "route_skill_for_family",
@@ -75,12 +77,31 @@ def _family_for_path(path: str) -> str:
     return parts[0].lower() if parts else "root"
 
 
+def _infer_http_method(raw_command: str) -> str:
+    """Infer the HTTP method a single curl/wget invocation actually sends."""
+    low = raw_command.lower()
+    match = re.search(r"(?:-x|--request)[\s=]+['\"]?([a-z]+)", low)
+    if match:
+        return match.group(1)
+    if re.search(r"(?:^|\s)(?:-i|--head)(?:\s|$)", low):
+        return "head"
+    if re.search(r"(?:^|\s)(?:-g|--get)(?:\s|$)", low):
+        return "get"
+    if re.search(r"(?:^|\s)(?:-d|--data(?:-raw|-binary|-urlencode)?|-f|--form)(?:\s|=|$)", low):
+        return "post"
+    return "get"
+
+
 def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
-    """Return ``(method, command_lower)`` pairs from execution receipts."""
+    """Return ``(method, command_lower)`` pairs from execution receipts.
+
+    Each ``curl``/``wget`` segment is scored separately: a compound command such as
+    ``T=$(curl -X POST .../auth/login) && curl -isS .../users/1`` issues a ``POST``
+    to the login route and a ``GET`` to the users route.
+    """
     exec_dir = eng_dir / "evidence" / "executions"
     if not exec_dir.is_dir():
         return []
-    method_re = re.compile(r"(?:-x|--request)\s+['\"]?([a-z]+)", re.I)
     rows: list[tuple[str, str]] = []
     for rec in exec_dir.glob("*.json"):
         try:
@@ -89,14 +110,17 @@ def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
             continue
         cmd = str(data.get("command") or "")
         low = cmd.lower()
-        match = method_re.search(cmd)
-        if match:
-            method = match.group(1).lower()
-        elif re.search(r"(?:\s-d\s|--data(?:-raw|-binary|-urlencode)?\s|\s-f\s|--form\s)", low):
-            method = "post"
-        else:
-            method = "get"
-        rows.append((method, low))
+        segments = [
+            segment
+            for segment in parse_bash_segments(cmd)
+            if str(getattr(segment, "executable", "")).lower() in {"curl", "wget"}
+        ]
+        if not segments:
+            rows.append((_infer_http_method(cmd), low))
+            continue
+        for segment in segments:
+            raw = str(getattr(segment, "raw_text", "") or low)
+            rows.append((_infer_http_method(raw), raw.lower()))
     return rows
 
 
@@ -113,7 +137,10 @@ def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
             continue
         family = _family_for_path(path)
         pat = re.compile(
-            re.escape(re.sub(r"\{[^}]+\}", "___", path.lower())).replace("___", r"[^/?\s'\"]+")
+            re.escape(re.sub(r"\{[^}]+\}", "___", path.lower().rstrip("/"))).replace(
+                "___", r"[^/?\s'\"]+"
+            )
+            + r"(?:[/?#\s'\"]|$)"
         )
         seen_methods = {method for method, cmd in exec_rows if pat.search(cmd)}
         for method in sorted(item):
