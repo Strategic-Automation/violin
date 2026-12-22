@@ -316,13 +316,16 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     f"{fam['family']}({len(fam['untested_ops'])})" for fam in untested_families
                 )
                 total_untested = sum(len(fam["untested_ops"]) for fam in untested_families)
-                sample_ops = ", ".join(
-                    op for fam in untested_families[:3] for op in fam["untested_ops"][:2]
-                )
+                unmatched_ops = [op for fam in untested_families for op in fam["untested_ops"]]
+                listed = ", ".join(unmatched_ops[:25])
+                if len(unmatched_ops) > 25:
+                    listed += f", +{len(unmatched_ops) - 25} more"
                 close_errors.append(
                     f"OWASP API9 inventory gap: {total_untested} discovered OpenAPI/Swagger "
                     f"operation(s) have no matching method+path receipt across families: {summary} "
-                    f"(e.g. {sample_ops}). Dispatch untested families in parallel batches of "
+                    f"unmatched: {listed}. Matching contract: per-segment curl/wget HTTP "
+                    "method + URL path in evidence/executions/*.json receipts. "
+                    "Dispatch untested families in parallel batches of "
                     "up to 4 via native delegate_task under violin_guard (no canary needed), "
                     "or justify each deferred family by name in evidence/vuln-research/untested-routes.md "
                     "(note: low-privilege probes against admin PUT/DELETE routes test authorization safely "

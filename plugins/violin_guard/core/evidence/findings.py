@@ -66,6 +66,15 @@ _CONJOINED_AFTER_PATH_RE = re.compile(
 )
 
 
+def _is_credential_pair(match_text: str) -> bool:
+    """A bare ``(user/pass)`` pair names one credential, not multiple surfaces."""
+    inner = match_text[1:-1].strip()
+    if not inner or any(ch.isspace() for ch in inner):
+        return False
+    parts = inner.split("/")
+    return len(parts) == 2 and bool(parts[0]) and parts[0].casefold() == parts[1].casefold()
+
+
 def bundling_warnings(title: str) -> list[str]:
     """Flag generic signs that a finding title bundles multiple distinct flaws."""
     text = (title or "").strip()
@@ -79,8 +88,16 @@ def bundling_warnings(title: str) -> list[str]:
         found.append(f"title names {len(paths)} distinct paths ({', '.join(paths[:4])})")
     elif _CONJOINED_AFTER_PATH_RE.search(text):
         found.append("title conjoins a path with a second endpoint or sibling surface")
-    if _SLASH_PAREN_RE.search(text):
-        found.append("title groups multiple slash-separated items in parentheses")
+    slash_paren = [
+        match.group(0)
+        for match in _SLASH_PAREN_RE.finditer(text)
+        if not _is_credential_pair(match.group(0))
+    ]
+    if slash_paren:
+        found.append(
+            "title groups multiple slash-separated items in parentheses "
+            f"({', '.join(slash_paren[:3])})"
+        )
     if _PLURAL_SURFACE_RE.search(text):
         found.append("title uses plural target surface nouns (parameters/params/endpoints/routes)")
     if _COMMA_AND_LIST_RE.search(text):

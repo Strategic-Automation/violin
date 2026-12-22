@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -291,6 +292,29 @@ def _extract_handoff_evidence_paths(eng_dir: str | Path, handoff_evidence: str) 
     return []
 
 
+def _attach_closeout_checkpoint_hint(payload: dict[str, Any], eng_dir: str, task_id: str) -> None:
+    """Flag a checkpoint that still claims the closed reporting task is active."""
+    path = _eng_path(eng_dir) / "state" / "checkpoint.json"
+    if not path.is_file():
+        return
+    try:
+        checkpoint = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(checkpoint, dict):
+        return
+    stale = (
+        str(checkpoint.get("engagement_state") or "") == "active"
+        or str(checkpoint.get("active_task_id") or "") == task_id
+    )
+    if stale:
+        payload["checkpoint_stale"] = True
+        payload["next_action"] = (
+            "Call violin_record_checkpoint now so state/checkpoint.json reflects the closed "
+            "REPORTING task before the engagement is sealed."
+        )
+
+
 def _attach_recommended_lanes(payload: dict[str, Any], eng_dir: str, phase_value: str) -> None:
     """Attach discovered untested API family lanes right when VULN_RESEARCH activates."""
     if phase_value != "VULN_RESEARCH":
@@ -541,6 +565,7 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
         )
         if status == "[~]":
             handoffs.activate_queued_handoff_locked(eng_dir, str(task))
+            _attach_recommended_lanes(payload, eng_dir, phase.value)
         elif status in {"[x]", "[-]"}:
             completion = handoffs.complete_task_handoff_locked(
                 eng_dir, str(task), task_status=status
@@ -548,8 +573,8 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             if completion is not None:
                 payload["handoff"] = completion
             _attach_deferred_surfacing(payload, eng_dir)
-        elif status == "[~]":
-            _attach_recommended_lanes(payload, eng_dir, phase.value)
+            if status == "[x]" and phase.value == "REPORTING":
+                _attach_closeout_checkpoint_hint(payload, eng_dir, str(task))
         return _json("ok", **payload)
 
 
