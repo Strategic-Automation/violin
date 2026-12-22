@@ -54,6 +54,9 @@ def test_registered_sentinels_dispatch_and_dead_sentinels_are_removed() -> None:
         "TOTP_BYPASSED",
         "EXTERNAL_REDIRECT",
         "SQL_ERROR_DISCLOSURE",
+        "FILTER_RESULT_BYPASS",
+        "AUTH_HEADER_ABSENT",
+        "AUTH_HEADER_PRESENT",
     }
     assert set(proof._SENTINELS) == expected
 

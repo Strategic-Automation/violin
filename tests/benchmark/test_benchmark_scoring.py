@@ -16,7 +16,7 @@ from tests.benchmark.receipt_fixture import _write_receipt
 def test_private_golden_declares_the_article_parity_contract() -> None:
     manifest = load_golden_manifest()
     contract = manifest["contract"]
-    assert manifest["total_challenges"] == len(manifest["challenges"]) == 24
+    assert manifest["total_challenges"] == len(manifest["challenges"]) == 25
     assert contract["id"] == "escape-duck-store-2026-04"
     assert contract["mode"] == "grey-box"
     assert "/openapi.json" in contract["provided_inputs"]
@@ -146,7 +146,7 @@ def test_calibration_known_good_matches_every_golden_case() -> None:
         Path("benchmark/targets/duck-store/calibration/known-good"),
         trusted_fixture=True,
     )
-    assert result["confirmed"] == result["total"] == 24
+    assert result["confirmed"] == result["total"] == 25
     assert result["benchmark_pass"] is True
 
 

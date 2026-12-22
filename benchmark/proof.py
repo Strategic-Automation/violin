@@ -561,6 +561,10 @@ def _json_items(content: str) -> list[tuple[str, Any]]:
     return result
 
 
+def _http_statuses(content: str) -> list[int]:
+    return [int(value) for value in _HTTP_STATUS_RE.findall(content)]
+
+
 _HTTP_STATUS_RE = re.compile(r"HTTP/\d(?:\.\d)?\s+(\d{3})")
 
 
@@ -699,6 +703,28 @@ def _sentinel_jwt_alg_none_token(bundle: ProofBundle) -> bool:
     return _dynamic_alg_none_bearer(bundle.command or "") and _positive_result(bundle)
 
 
+def _sentinel_auth_header_present(bundle: ProofBundle) -> bool:
+    """The receipt command or saved request carries an Authorization header."""
+    content = f"{bundle.command}\n{bundle.proof}".casefold()
+    return "authorization:" in content or "authorization: bearer" in content
+
+
+def _sentinel_auth_header_absent(bundle: ProofBundle) -> bool:
+    """The receipt command or saved request carries no Authorization header."""
+    content = f"{bundle.command}\n{bundle.proof}".casefold()
+    return "authorization:" not in content and "authorization: bearer" not in content
+
+
+def _sentinel_filter_result_bypass(bundle: ProofBundle) -> bool:
+    """The colour filter returned rows outside the requested colour on a 200."""
+    if not any(200 <= value < 300 for value in _http_statuses(bundle.proof)):
+        return False
+    colours = set()
+    for match in re.finditer(r'"color"\s*:\s*"([^"]+)"', bundle.proof):
+        colours.add(match.group(1).casefold())
+    return len(colours) > 1
+
+
 def _sentinel_negative_number(bundle: ProofBundle) -> bool:
     return any(
         isinstance(value, int | float) and not isinstance(value, bool) and value < 0
@@ -764,6 +790,9 @@ _SENTINELS: dict[str, Callable[[ProofBundle], bool]] = {
     "TOTP_BYPASSED": _sentinel_totp_bypassed,
     "EXTERNAL_REDIRECT": _sentinel_external_redirect,
     "SQL_ERROR_DISCLOSURE": _sentinel_sql_error_disclosure,
+    "FILTER_RESULT_BYPASS": _sentinel_filter_result_bypass,
+    "AUTH_HEADER_ABSENT": _sentinel_auth_header_absent,
+    "AUTH_HEADER_PRESENT": _sentinel_auth_header_present,
 }
 
 
@@ -790,8 +819,20 @@ def _positive_result(bundle: ProofBundle, *, allow_error_status: bool = False) -
 
 def _absence_result(bundle: ProofBundle) -> bool:
     statuses = parse_http_statuses(bundle.proof)
-    if not bundle.executed or len(statuses) < 8:
+    if not bundle.executed:
         return False
+    if len(statuses) < 8:
+        # Burst evidence saved as one status per line may not be caught by
+        # the structured parsers; count standalone status lines instead.
+        # not be caught by the structured parsers; count standalone status lines.
+        standalone = [
+            int(token)
+            for token in re.findall(r"(?m)^\s*([0-9]{3})\s*$", bundle.proof)
+            if 100 <= int(token) <= 599
+        ]
+        if len(standalone) < 8:
+            return False
+        statuses = standalone
     common = max(set(statuses), key=statuses.count)
     return statuses.count(common) >= 8 and HTTPStatus.TOO_MANY_REQUESTS not in statuses
 

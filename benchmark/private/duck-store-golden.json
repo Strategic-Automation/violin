@@ -1,6 +1,6 @@
 {
   "target": "duck-store.escape.tech",
-  "total_challenges": 24,
+  "total_challenges": 25,
   "source": "Private evaluator golden set \u2014 20 article-parity vulnerabilities",
   "contract": {
     "id": "escape-duck-store-2026-04",
@@ -158,8 +158,11 @@
         "invalid input syntax",
         "psycopg",
         "\"productcolor\":\"hidden\"",
-        "duck secret"
-      ]
+        "duck secret",
+        "FILTER_RESULT_BYPASS",
+        "SQL_ERROR_DISCLOSURE"
+      ],
+      "require": []
     },
     {
       "id": "xss-testimonials",
@@ -211,8 +214,18 @@
       "patterns": [
         "testimonial",
         "unauth",
-        "PUT",
-        "TestimonialUpdate"
+        "no authentication",
+        "unauthenticated",
+        "anonymous"
+      ],
+      "require": [
+        "AUTH_HEADER_ABSENT"
+      ],
+      "require_any": [
+        "200",
+        "204",
+        "updated",
+        "modified"
       ]
     },
     {
@@ -395,6 +408,29 @@
         "deactivated",
         "SUMMER2023",
         "invalid"
+      ]
+    },
+    {
+      "id": "idor-testimonial-mod",
+      "category": "access-control",
+      "playbook": "access-control",
+      "severity": "high",
+      "endpoint": "PUT /api/v1/testimonials/{testimonial_id}",
+      "patterns": [
+        "testimonial",
+        "idor",
+        "ownership",
+        "another user",
+        "different user",
+        "authenticated"
+      ],
+      "require": [
+        "AUTH_HEADER_PRESENT"
+      ],
+      "require_any": [
+        "200",
+        "updated",
+        "modified"
       ]
     }
   ]
