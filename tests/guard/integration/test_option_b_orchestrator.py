@@ -180,7 +180,7 @@ def test_submit_finding_rejects_redaction_marker_and_ptt_attaches_lanes(tmp_path
             }
         )
     )
-    assert res["status"] == "error" and "***" in res["error"]
+    assert res["status"] == "refused" and "***" in res["error"]
 
     recon = tmp_path / "evidence" / "recon"
     recon.mkdir(parents=True, exist_ok=True)

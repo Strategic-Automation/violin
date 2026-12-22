@@ -421,7 +421,7 @@ def test_invalid_handoff_inputs_fail_closed_before_mutation(
             "handoff_evidence": "evidence/recon/nmap.txt",
         }
     )
-    assert bad_resp["status"] == "error"
+    assert bad_resp["status"] == "refused"
     assert "not permitted" in bad_resp["error"]
     assert (eng / "state" / "ptt.md").read_bytes() == ptt_before
 

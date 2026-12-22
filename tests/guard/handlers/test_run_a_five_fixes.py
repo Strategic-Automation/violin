@@ -258,7 +258,7 @@ def test_record_ptt_rejects_conflicting_phase_on_existing_task(tmp_path: Path) -
             }
         )
     )
-    assert resp["status"] == "error"
+    assert resp["status"] == "refused"
     assert "EXPLOITATION" in resp["error"] and "REPORTING" in resp["error"]
 
 

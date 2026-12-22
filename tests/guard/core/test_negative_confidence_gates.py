@@ -314,7 +314,7 @@ def test_inconclusive_and_failed_rejected_at_write_and_close_gate(
             }
         )
     )
-    assert write_resp["status"] == "error"
+    assert write_resp["status"] == "refused"
     assert bad_disposition in write_resp["error"]
     assert matrix_path.read_bytes() == before
 

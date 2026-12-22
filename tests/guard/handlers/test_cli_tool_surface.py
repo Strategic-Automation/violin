@@ -29,7 +29,7 @@ def test_public_handlers_serialize_expected_errors(tmp_path):
 
     for handler, args in cases:
         result = json.loads(handler(args))
-        assert result["status"] == "error"
+        assert result["status"] == "refused"
         assert result["error"]
 
 

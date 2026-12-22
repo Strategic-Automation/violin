@@ -158,7 +158,7 @@ def test_missing_target_section_or_board_aborts_with_zero_mutation(tmp_path: Pat
             }
         )
     )
-    assert missing_board["status"] == "error"
+    assert missing_board["status"] == "refused"
     assert "Observations" in missing_board["error"]
     assert not (tmp_path / "hypotheses.md").exists()
 
@@ -184,7 +184,7 @@ def test_missing_target_section_or_board_aborts_with_zero_mutation(tmp_path: Pat
             }
         )
     )
-    assert resp["status"] == "error"
+    assert resp["status"] == "refused"
     assert "entries[1]" in resp["error"]
     assert "RES-009" in resp["error"]
     assert "Research Log" in resp["error"]
@@ -344,7 +344,7 @@ def test_late_invalid_or_duplicate_explicit_id_aborts_with_zero_mutation(tmp_pat
             }
         )
     )
-    assert dup_resp["status"] == "error"
+    assert dup_resp["status"] == "refused"
     assert "entries[1]" in dup_resp["error"]
     assert "RES-004" in dup_resp["error"]
     assert board.read_bytes() == original
@@ -366,7 +366,7 @@ def test_late_invalid_or_duplicate_explicit_id_aborts_with_zero_mutation(tmp_pat
             }
         )
     )
-    assert blank_resp["status"] == "error"
+    assert blank_resp["status"] == "refused"
     assert "entries[1]" in blank_resp["error"]
     assert "DEC-007" in blank_resp["error"]
     assert board.read_bytes() == original
@@ -423,7 +423,7 @@ def test_malformed_boards_abort_with_zero_mutation(tmp_path: Path, broken_board:
             }
         )
     )
-    assert resp["status"] == "error"
+    assert resp["status"] == "refused"
     assert board.read_bytes() == before
 
 
@@ -616,4 +616,4 @@ def test_board_logs_never_alter_hypothesis_status_auth_research_or_evidence(
             }
         )
     )
-    assert finding_resp["status"] == "error"
+    assert finding_resp["status"] == "refused"

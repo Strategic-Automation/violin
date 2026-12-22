@@ -320,7 +320,7 @@ def test_path_escape_rejected_by_writer_and_close_gate(tmp_path: Path, bad_reaso
                 }
             )
         )
-        assert resp["status"] == "error"
+        assert resp["status"] == "refused"
         assert "entries[0]" in resp["error"]
         assert matrix_path.read_bytes() == before
 
@@ -372,7 +372,7 @@ def test_duplicate_unknown_and_late_invalid_items_leave_file_unchanged(tmp_path:
             }
         )
     )
-    assert dup_resp["status"] == "error"
+    assert dup_resp["status"] == "refused"
     assert "entries[1]" in dup_resp["error"]
     assert "get /api/a" in dup_resp["error"]
     assert matrix_path.read_bytes() == matrix_before
@@ -398,7 +398,7 @@ def test_duplicate_unknown_and_late_invalid_items_leave_file_unchanged(tmp_path:
             }
         )
     )
-    assert unknown_cov["status"] == "error"
+    assert unknown_cov["status"] == "refused"
     assert "entries[1]" in unknown_cov["error"]
     assert "get /api/nonexistent" in unknown_cov["error"]
     assert "get /api/a" in unknown_cov["error"]
@@ -426,7 +426,7 @@ def test_duplicate_unknown_and_late_invalid_items_leave_file_unchanged(tmp_path:
             }
         )
     )
-    assert unknown_meth["status"] == "error"
+    assert unknown_meth["status"] == "refused"
     assert "entries[1]" in unknown_meth["error"]
     assert "not-a-wstg-category" in unknown_meth["error"]
     assert "authentication-session" in unknown_meth["error"]
@@ -453,7 +453,7 @@ def test_duplicate_unknown_and_late_invalid_items_leave_file_unchanged(tmp_path:
             }
         )
     )
-    assert late_invalid["status"] == "error"
+    assert late_invalid["status"] == "refused"
     assert "entries[1]" in late_invalid["error"]
     assert "post /api/b" in late_invalid["error"]
     assert "blocked without guard reference" in late_invalid["error"]

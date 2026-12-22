@@ -115,6 +115,13 @@ def parse_http_statuses(content: str) -> tuple[int, ...]:
         # metadata and must never be read as observed statuses.
         if _HEADER_LINE.match(line.strip()):
             continue
+        # Pipe-delimited burst form: evidence saved as "| 401 | 401 | ..." from
+        # a shell loop. Split the delimiters so every status is counted.
+        if "|" in line.strip():
+            pipe_tokens = [token.strip() for token in line.split("|") if token.strip()]
+            if len(pipe_tokens) >= 2 and all(_is_status_code_token(token) for token in pipe_tokens):
+                statuses.extend(int(token) for token in pipe_tokens)
+                continue
         # Bare form: a line of only 3-digit HTTP status codes (100-599),
         # e.g. `-w '%{http_code} '` on a rapid burst probe: "401 401 401 ...".
         if len(parts) >= 2 and all(_is_status_code_token(token) for token in parts):

@@ -39,7 +39,7 @@ def test_missing_hypothesis_rejected_before_ptt_or_binding_mutation(
             }
         )
     )
-    assert result["status"] == "error"
+    assert result["status"] == "refused"
     assert "does not exist" in result["error"]
     assert "violin_record_hypothesis" in result["error"]
     after = {
@@ -68,7 +68,7 @@ def test_omitted_hypothesis_error_names_attempted_transition(tmp_path, status, e
             }
         )
     )
-    assert result["status"] == "error"
+    assert result["status"] == "refused"
     assert "start, update, or close" in result["error"]
     assert f"attempted transition: {expected_transition}" in result["error"]
     assert "hypothesis_id='H-XXX'" in result["error"]
