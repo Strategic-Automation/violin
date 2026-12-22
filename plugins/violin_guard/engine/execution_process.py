@@ -22,6 +22,7 @@ from .execution_lifecycle import (
     _commit_started_command,
     _finalize_execution,
     _start_background_monitor,
+    _watch_process,
 )
 from .execution_support import (
     DEFAULT_READY_TIMEOUT,
@@ -328,9 +329,11 @@ def _execute(
                         stdout_path=stdout_path,
                         stderr_path=stderr_path,
                         timeout=timeout,
+                        deadline=deadline,
                         execution_id=execution_id,
                         accounting=accounting,
                         output_locks=output_locks,
+                        finalize_on_error=False,
                     )
                 readiness_status, exit_code, readiness_error = _await_background_readiness(
                     proc,
@@ -369,11 +372,13 @@ def _execute(
                                 stdout_path=stdout_path,
                                 stderr_path=stderr_path,
                                 timeout=timeout,
+                                deadline=deadline,
                                 execution_id=execution_id,
                                 accounting=accounting,
                                 output_locks=output_locks,
                                 stdout_preview=_preview(stdout_path),
                                 stderr_preview=_preview(stderr_path),
+                                finalize_on_error=False,
                             )
                 else:
                     timed_out = readiness_status == "timed_out"
@@ -382,42 +387,29 @@ def _execute(
                     if readiness_status in {"failed", "completed"}:
                         failure_status = readiness_status
             else:
-                last_manifest_read = -1.0
-                while proc.poll() is None:
-                    now = time.monotonic()
-                    if now - last_manifest_read >= 1.0:
-                        # Cancel manifests and size checks are polled on a 1s cadence;
-                        # the process itself runs under a hard deadline so a 1s
-                        # granularity does not delay termination materially.
-                        last_manifest_read = now
-                        current = state.read_json(manifest_path)
-                        if current.get("cancel_requested"):
-                            cancelled = True
-                            _terminate_pid(proc.pid)
-                            break
-                        if now >= deadline:
-                            timed_out = True
-                            _terminate_pid(proc.pid)
-                            break
-                        stdout_file.flush()
-                        stderr_file.flush()
-                        if (
-                            stdout_path.stat().st_size + stderr_path.stat().st_size
-                            > MAX_OUTPUT_BYTES
-                        ):
-                            output_limited = True
-                            _terminate_pid(proc.pid)
-                            break
-                    time.sleep(0.05)
-
-                exit_code = _reap_process(proc)
+                watch_status, exit_code = _watch_process(
+                    proc,
+                    manifest_path=manifest_path,
+                    stdout_path=stdout_path,
+                    stderr_path=stderr_path,
+                    deadline=deadline,
+                    poll_interval=0.05,
+                    manifest_interval=1.0,
+                    stdout_file=stdout_file,
+                    stderr_file=stderr_file,
+                    terminate_fn=lambda target: _terminate_pid(target.pid),
+                )
+                cancelled = watch_status == "cancelled"
+                timed_out = watch_status == "timed_out"
+                output_limited = watch_status == "output_limited"
     except Exception as exc:
         exit_code = -1
         failure_status = "failed_to_start" if proc is None else "failed_to_track"
         if proc is not None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(OSError):
                 _terminate_process(proc)
-        stderr_path.write_text(f"executor error: {exc}\n", encoding="utf-8")
+        with stderr_path.open("a", encoding="utf-8") as stderr_append:
+            stderr_append.write(f"executor error: {exc}\n")
 
     if proc is not None and accounting is None:
         try:
