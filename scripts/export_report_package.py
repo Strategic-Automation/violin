@@ -223,7 +223,7 @@ def _build_package_files(
         files[archive_path] = data
         link_map[basename] = archive_path
 
-    if redact and link_map:
+    if link_map:
         report_text = report_bytes.decode("utf-8", "surrogateescape")
         for old, new in sorted(link_map.items(), key=lambda item: len(item[0]), reverse=True):
             pointer = new.replace("\\", "/")
@@ -279,6 +279,11 @@ def export_package(args: argparse.Namespace) -> dict[str, Any]:
     manifest_bytes = json.dumps(manifest, indent=2, sort_keys=False).encode("utf-8") + b"\n"
 
     output = Path(args.output)
+    resolved_output = output.resolve()
+    if resolved_output == report_path.resolve() or resolved_output in {
+        path.resolve() for path in attachment_paths
+    }:
+        raise ExportError(f"--output must not be one of the selected inputs: {output}")
     if output.suffix.lower() == ".zip":
         _write_zip(output, files, manifest_bytes)
     else:
