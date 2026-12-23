@@ -27,6 +27,7 @@ from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
+    pending_close_errors,
     recon_exit_missing,
 )
 from .ptt_rebind import (
@@ -328,9 +329,16 @@ def _attach_closeout_checkpoint_hint(payload: dict[str, Any], eng_dir: str, task
         )
 
 
-def _attach_recommended_lanes(payload: dict[str, Any], eng_dir: str, phase_value: str) -> None:
-    """Attach phase hints on task activation: recon exit needs and API family lanes."""
-    if phase_value == "RECON":
+def _attach_recommended_lanes(
+    payload: dict[str, Any], eng_dir: str, phase_value: str, task_id: str = ""
+) -> None:
+    """Attach phase hints on task activation: exit needs and API family lanes."""
+    if task_id:
+        # Same gate the close uses, asked ahead of time for any phase.
+        pending = pending_close_errors(Path(eng_dir), task_id)
+        if pending:
+            payload["exit_requirements"] = pending
+    elif phase_value == "RECON":
         # Name the missing recon categories at activation, not at a failed close.
         try:
             missing = recon_exit_missing(Path(eng_dir))
@@ -573,7 +581,7 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             }
             _attach_deferred_surfacing(resp_payload, eng_dir, deferred_eval)
             if resp_payload["task_status"] == "[~]":
-                _attach_recommended_lanes(resp_payload, eng_dir, phase.value)
+                _attach_recommended_lanes(resp_payload, eng_dir, phase.value, str(task))
             return _json("ok", **resp_payload)
 
         payload = _apply_ptt_task_transition(
@@ -592,7 +600,7 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
         )
         if status == "[~]":
             handoffs.activate_queued_handoff_locked(eng_dir, str(task))
-            _attach_recommended_lanes(payload, eng_dir, phase.value)
+            _attach_recommended_lanes(payload, eng_dir, phase.value, str(task))
         elif status in {"[x]", "[-]"}:
             completion = handoffs.complete_task_handoff_locked(
                 eng_dir, str(task), task_status=status
