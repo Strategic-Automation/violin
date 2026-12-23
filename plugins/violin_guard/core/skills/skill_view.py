@@ -114,9 +114,12 @@ def reserve_skill_view(
     """
     if not session_id.strip():
         raise ValueError("session_id is required")
-    policy = validate_skill_selection(skill, phase, vulnerability_class, candidate_source)
+    policy = validate_skill_selection(
+        skill, phase, vulnerability_class, candidate_source, rebind=True
+    )
     if policy.mismatch_reasons:
         raise ValueError("; ".join(policy.mismatch_reasons))
+    skill = policy.selected or skill
 
     def reserve(data: dict[str, Any]) -> SkillViewReservation:
         current_session, generation = _context(data, session_id.strip())

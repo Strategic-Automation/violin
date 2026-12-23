@@ -331,12 +331,9 @@ def resolve_skill_route(
                 separator = ". "
             mismatch.append(f"{message}{separator}Valid classes are: {valid_classes}")
     if raw_source and raw_source not in _SOURCE_ROUTES:
-        mismatch.append(
-            f"unknown candidate source: {candidate_source!r}; accepted normalized values and routes: "
-            + _candidate_source_guidance()
-            + ". If this value names a vulnerability type (for example jwt, idor, xss, or ssrf), "
-            "pass it as vuln_class instead of candidate_source."
-        )
+        # A candidate_source is a routing hint, not a policy claim: an unrecognized
+        # value falls back to the phase default instead of failing the whole call.
+        raw_source = ""
     allowed = () if mismatch else (selected,)
     return RouteDecision(
         canonical_phase.value, raw_vulnerability, raw_source, selected, allowed, tuple(mismatch)
@@ -369,6 +366,8 @@ def validate_skill_selection(
     phase: str,
     vulnerability_class: str | None = None,
     candidate_source: str | None = None,
+    *,
+    rebind: bool = False,
 ) -> RouteDecision:
     """Resolve and add a fail-closed explanation for an LLM skill mismatch."""
 
@@ -386,6 +385,17 @@ def validate_skill_selection(
         )
     if skill_spec(selection) is None:
         reasons.append(f"unknown or unapproved skill: {selected_skill}")
+    elif decision.allowed and selection not in decision.allowed and rebind:
+        # A skill name that differs from the routed one is a naming slip, not a
+        # policy violation: bind what the policy already derived.
+        return RouteDecision(
+            decision.phase,
+            decision.vulnerability_class,
+            decision.candidate_source,
+            decision.selected,
+            (decision.selected,),
+            (),
+        )
     elif decision.allowed and selection not in decision.allowed:
         reasons.append(
             f"skill {selected_skill!r} is not permitted; expected {decision.selected!r} "

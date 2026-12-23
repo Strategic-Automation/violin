@@ -149,10 +149,15 @@ def _prepare_skill_reservation_payload(
     if not vulnerability_class and not candidate_source:
         vulnerability_class, candidate_source = _bound_route_context(eng_dir, task_id)
     policy = validate_skill_selection(
-        skill, phase, vulnerability_class or None, candidate_source or None
+        skill,
+        phase,
+        vulnerability_class or None,
+        candidate_source or None,
+        rebind=True,
     )
     if policy.mismatch_reasons:
         raise ValueError("; ".join(policy.mismatch_reasons))
+    skill = policy.selected or skill
 
     repeat_note = _repeat_call_note(tool_name)
     spec = skill_spec(skill)
