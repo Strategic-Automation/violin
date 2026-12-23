@@ -7,8 +7,10 @@ import json
 from pathlib import Path
 
 from plugins.violin_guard import orchestrator
+from plugins.violin_guard.core.engagement import ptt
 from plugins.violin_guard.core.evidence import findings
 from plugins.violin_guard.handlers import ptt_handlers
+from plugins.violin_guard.handlers.ptt_gates import pending_close_errors
 
 _SPEC = {
     "openapi": "3.1.0",
@@ -162,3 +164,15 @@ def test_other_phases_get_no_recon_exit_hint(tmp_path: Path) -> None:
     ptt_handlers._attach_recommended_lanes(payload, str(eng), "EXPLOITATION")
 
     assert "exit_requirements" not in payload
+
+
+def test_pending_close_errors_names_the_gate_without_raising(tmp_path: Path) -> None:
+    eng = _scoped(_engagement(tmp_path, []))
+    (eng / "state").mkdir(parents=True, exist_ok=True)
+    ptt_path = eng / "state" / "ptt.md"
+    ptt.create_task(ptt_path, "PT-101", "Recon sweep", "RECON")
+
+    errors = pending_close_errors(eng, "PT-101")
+
+    assert errors, "an unsatisfied RECON close must report its requirements"
+    assert "evidence/recon" in errors[0] or "PTT" in errors[0]
