@@ -27,6 +27,7 @@ from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
+    recon_exit_missing,
 )
 from .ptt_rebind import (
     handle_rebind_pending_batch,
@@ -328,7 +329,21 @@ def _attach_closeout_checkpoint_hint(payload: dict[str, Any], eng_dir: str, task
 
 
 def _attach_recommended_lanes(payload: dict[str, Any], eng_dir: str, phase_value: str) -> None:
-    """Attach discovered untested API family lanes right when VULN_RESEARCH activates."""
+    """Attach phase hints on task activation: recon exit needs and API family lanes."""
+    if phase_value == "RECON":
+        # Name the missing recon categories at activation, not at a failed close.
+        try:
+            missing = recon_exit_missing(Path(eng_dir))
+        except Exception:
+            return
+        if missing:
+            payload["exit_requirements"] = missing
+            payload["exit_requirement_hint"] = (
+                "Save evidence under evidence/recon/ (or state/service-inventory.jsonl) for "
+                "these before closing the RECON task; a short note file covers a category that "
+                "is genuinely absent or excluded by RoE."
+            )
+        return
     if phase_value != "VULN_RESEARCH":
         return
     try:
