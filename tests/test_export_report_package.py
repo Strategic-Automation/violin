@@ -426,3 +426,27 @@ def test_redact_sanitizes_utf16_attachments(tmp_path: Path) -> None:
     assert secret not in bundled
     assert "/Users/alice/" not in bundled
     assert "[REDACTED" in bundled
+
+
+def test_export_rewrites_attachment_links_without_redaction(tmp_path: Path) -> None:
+    report = tmp_path / "report.md"
+    report.write_text("[Evidence](evidence.txt)\n", encoding="utf-8")
+    attachment = tmp_path / "evidence.txt"
+    attachment.write_text("raw evidence\n", encoding="utf-8")
+
+    result = erp.export_package(_export_args(report, tmp_path / "pkg.zip", attachment=[attachment]))
+
+    with zipfile.ZipFile(result["output"]) as archive:
+        assert "attachments/evidence.txt" in archive.read("report.md").decode("utf-8")
+
+
+def test_export_refuses_output_that_aliases_an_input(tmp_path: Path) -> None:
+    report = tmp_path / "report.md"
+    report.write_text("report\n", encoding="utf-8")
+    attachment = tmp_path / "evidence.txt"
+    attachment.write_text("raw evidence\n", encoding="utf-8")
+
+    with pytest.raises(erp.ExportError, match="must not be one of the selected inputs"):
+        erp.export_package(_export_args(report, attachment, attachment=[attachment]))
+
+    assert attachment.read_text(encoding="utf-8") == "raw evidence\n"

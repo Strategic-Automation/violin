@@ -106,6 +106,12 @@ jobs:
               --checksums dist/SHA256SUMS.txt
           fi
 
+      - name: Require protected release ref
+        if: steps.release_info.outputs.dry_run == 'false' && github.ref != 'refs/heads/master'
+        run: |
+          echo "::error::Publishing is restricted to refs/heads/master; this run targets $GITHUB_REF. Re-run with dry_run=true."
+          exit 1
+
       - name: Attest Build Provenance
         if: steps.release_info.outputs.dry_run == 'false'
         uses: actions/attest-build-provenance@v4
@@ -136,6 +142,15 @@ jobs:
               --notes-file RELEASE_NOTES.md \
               --target "$TARGET_SHA"
           elif gh release view "$TAG" >/dev/null 2>&1; then
+            # Never replace assets that were built from a different revision.
+            tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object.sha')
+            if [ "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object.type')" = "tag" ]; then
+              tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.object.sha')
+            fi
+            if [ "$tag_sha" != "$TARGET_SHA" ]; then
+              echo "::error::$TAG already points at $tag_sha; refusing to replace its assets with $TARGET_SHA."
+              exit 1
+            fi
             # Safe partial-release recovery: replace assets so truncated uploads cannot stick.
             echo "Recovering release assets for $TAG"
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
