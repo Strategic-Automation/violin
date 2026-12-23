@@ -162,6 +162,15 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     return missing
 
 
+def pending_close_errors(engagement: Path, task_id: str) -> list[str]:
+    """Return what a close of ``task_id`` would refuse on, without raising."""
+    try:
+        _validate_phase_exit(engagement, task_id, "[x]")
+    except ValueError as exc:
+        return [str(exc)]
+    return []
+
+
 def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
     """Block phase completion while required evidence or dispositions are incomplete."""
     if status != "[x]":

@@ -23,6 +23,7 @@ from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
+    pending_close_errors,
 )
 from .ptt_pending import (
     owned_active_tasks as _owned_active_tasks,
@@ -315,6 +316,11 @@ def _execute_batch_review(
     if conf_errors:
         payload["recovery_action"] = recovery_action
         payload["confidence_warnings"] = list(conf_errors)
+    if context["status"] != "[x]":
+        # State what still blocks the close now, so the next attempt is not blind.
+        pending = pending_close_errors(engagement, context["task_id"])
+        if pending:
+            payload["exit_requirements"] = pending
     if context["status"] in {"[x]", "[-]"}:
         completion = handoffs.complete_task_handoff_locked(
             engagement, context["task_id"], task_status=context["status"]
