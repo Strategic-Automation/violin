@@ -45,7 +45,6 @@ from ..gates.scope_gate import validate_scope
 from .base import _json, _serialize_errors
 
 _LANE_SCHEMA_VERSION = 1
-_TERMINAL_STATES = frozenset({"SUCCEEDED", "FAILED", "INTERRUPTED", "CANCELLED"})
 
 _lifecycle_resolver: Callable[[], Any] | None = None
 
@@ -190,8 +189,10 @@ def _lane_context(
         f"role: {role}",
         f"phase: {phase}",
         f"Write all evidence beneath: {evidence_dir}",
-        "Do NOT edit orchestrator files (scope/scope.yaml, state/ptt.md, "
-        "hypotheses.md, state/sessions.json, state/lanes/*).",
+        (
+            "Do NOT edit orchestrator files (scope/scope.yaml, state/ptt.md, "
+            "hypotheses.md, state/sessions.json, state/lanes/*)."
+        ),
         "Report findings back to the orchestrator lane by finishing with a concise summary.",
     ]
     if role == "prober":
