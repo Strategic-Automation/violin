@@ -131,3 +131,34 @@ def test_multi_surface_parenthetical_titles_still_warn() -> None:
     assert any("slash-separated" in warning for warning in warnings)
     assert "(color/sort)" in " ".join(warnings)
     assert findings.bundling_warnings("Coupon abuse (price/quantity/coupon tamper)")
+
+
+def _scoped(eng: Path) -> Path:
+    (eng / "scope").mkdir(parents=True, exist_ok=True)
+    (eng / "scope" / "scope.yaml").write_text(
+        """targets:
+  urls:
+    - https://t.example
+""",
+        encoding="utf-8",
+    )
+    return eng
+
+
+def test_recon_activation_names_the_missing_exit_categories(tmp_path: Path) -> None:
+    eng = _scoped(_engagement(tmp_path, ["curl -isS https://t/api/v1/auth/login"]))
+    payload: dict[str, object] = {}
+
+    ptt_handlers._attach_recommended_lanes(payload, str(eng), "RECON")
+
+    assert payload["exit_requirements"], "RECON activation must name what still blocks the close"
+    assert "evidence/recon/" in str(payload["exit_requirement_hint"])
+
+
+def test_other_phases_get_no_recon_exit_hint(tmp_path: Path) -> None:
+    eng = _engagement(tmp_path, ["curl -isS https://t/api/v1/auth/login"])
+    payload: dict[str, object] = {}
+
+    ptt_handlers._attach_recommended_lanes(payload, str(eng), "EXPLOITATION")
+
+    assert "exit_requirements" not in payload
