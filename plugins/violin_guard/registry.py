@@ -208,6 +208,9 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
                     "status": "invalid_arguments",
                     "error": summary,
                     "errors": errs,
+                    # Name the accepted fields: a guessed key (`technique2`,
+                    # `eng_dirref`) otherwise costs a call to discover.
+                    "accepted_fields": sorted(definition.model.model_fields),
                 },
                 ensure_ascii=False,
                 default=str,
