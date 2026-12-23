@@ -81,17 +81,27 @@ FORBIDDEN_NAMES = frozenset(
 FORBIDDEN_SUFFIXES = (".pem", ".key", ".pfx", ".p12", ".keystore", ".jks")
 
 VERIFICATION_LIMITS = [
-    "Offline verification recomputes each bundled file's SHA-256 and size against"
-    " manifest.json; it proves the package is internally complete and unaltered"
-    " since export.",
-    "It does NOT prove the findings are true, the evidence is authentic, or that a"
-    " human reviewed the report.",
-    "It does NOT prove this archive matches what the sender produced unless an"
-    " out-of-band SHA-256 of the archive is supplied via --sha256 and matches.",
-    "Redaction removes known credential and absolute-local-path patterns; it cannot"
-    " guarantee that no sensitive material remains.",
-    "A valid manifest never implies human approval: human_review_status defaults to"
-    " 'unknown' and is only set from an explicit --review-status value.",
+    (
+        "Offline verification recomputes each bundled file's SHA-256 and size against"
+        " manifest.json; it proves the package is internally complete and unaltered"
+        " since export."
+    ),
+    (
+        "It does NOT prove the findings are true, the evidence is authentic, or that a"
+        " human reviewed the report."
+    ),
+    (
+        "It does NOT prove this archive matches what the sender produced unless an"
+        " out-of-band SHA-256 of the archive is supplied via --sha256 and matches."
+    ),
+    (
+        "Redaction removes known credential and absolute-local-path patterns; it cannot"
+        " guarantee that no sensitive material remains."
+    ),
+    (
+        "A valid manifest never implies human approval: human_review_status defaults to"
+        " 'unknown' and is only set from an explicit --review-status value."
+    ),
 ]
 
 # Absolute local paths that leak the exporter's machine. Keep to the roots named

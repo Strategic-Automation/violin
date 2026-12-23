@@ -133,9 +133,6 @@ def _repeat_call_note(tool_name: str = "violin_record_ptt") -> str:
     )
 
 
-_REPEAT_CALL_NOTE = _repeat_call_note()
-
-
 def _prepare_skill_reservation_payload(
     eng_dir: str | Path,
     *,
