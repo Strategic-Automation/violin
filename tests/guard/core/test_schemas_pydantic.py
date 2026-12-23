@@ -365,3 +365,16 @@ def test_policy_refusals_return_a_result_instead_of_a_failed_tool_call():
     assert payload["status"] == "refused"
     assert payload["tool"] == "violin_status"
     assert "cannot close" in payload["error"]
+
+
+def test_invalid_arguments_lists_the_accepted_fields() -> None:
+    from plugins.violin_guard import registry
+
+    definition = next(
+        item for item in registry.TOOL_DEFINITIONS if item.name == "violin_record_checkpoint"
+    )
+    payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x", "bogus": 1}))
+
+    assert payload["status"] == "invalid_arguments"
+    assert "eng_dir" in payload["accepted_fields"]
+    assert "bogus" not in payload["accepted_fields"]
