@@ -157,15 +157,18 @@ def test_skill_name_as_vulnerability_class_explains_the_distinction() -> None:
     assert "Set vuln_class" in message
 
 
-def test_unknown_candidate_source_returns_accepted_values_and_routes() -> None:
+def test_unknown_candidate_source_falls_back_to_the_phase_route() -> None:
     decision = resolve_skill_route("recon", candidate_source="internet-search")
 
-    assert not decision.allowed
-    message = "\n".join(decision.mismatch_reasons)
-    assert "accepted normalized values and routes" in message
-    assert "source -> audit-context-building" in message
-    assert "username -> sherlock" in message
-    assert "api-enumeration -> api-testing" in message
+    assert decision.allowed == (decision.selected,)
+    assert decision.mismatch_reasons == ()
+
+
+def test_known_candidate_source_still_routes() -> None:
+    decision = resolve_skill_route("recon", candidate_source="api-enumeration")
+
+    assert decision.selected == "api-testing"
+    assert decision.mismatch_reasons == ()
 
 
 def test_candidate_source_label_selects_api_testing_route() -> None:
