@@ -200,7 +200,8 @@ def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | N
             "depth_reminder": (
                 "Before closing VULN_RESEARCH, verify weak/default creds (report any login "
                 "success as a standalone finding), JWT/MFA bypass, repeated failed-login rate-limit "
-                "check, discount/referral/negative-input business logic, and SQLi/SSRF/stored-XSS."
+                "check, discount/referral/negative-input business logic, SQLi/SSRF/stored-XSS, "
+                "and non-REST/agent surfaces (e.g. MCP/JSON-RPC /mcp/, /sse, tools/list)."
             ),
         }
     return None
