@@ -61,9 +61,23 @@ def test_recommended_lanes_attach_on_existing_task_transition() -> None:
 def test_infer_http_method_handles_flags_before_heuristics() -> None:
     assert orchestrator._infer_http_method("curl -X POST https://t/api") == "post"
     assert orchestrator._infer_http_method("curl --request=DELETE https://t/api") == "delete"
+    assert orchestrator._infer_http_method("curl -XPUT https://t/api") == "put"
     assert orchestrator._infer_http_method("curl -G --data-urlencode 'a=1' https://t/api") == "get"
     assert orchestrator._infer_http_method("curl -I https://t/api") == "head"
+    assert orchestrator._infer_http_method("curl -sSI https://t/api") == "head"
+    assert orchestrator._infer_http_method("curl --head https://t/api") == "head"
+    assert orchestrator._infer_http_method("curl -sS -i https://t/api") == "get"
+    assert orchestrator._infer_http_method("curl -sSi https://t/api") == "get"
+    assert orchestrator._infer_http_method("curl --include https://t/api") == "get"
+    assert orchestrator._infer_http_method("curl -sS -i -d 'a=1' https://t/api") == "post"
+    assert orchestrator._infer_http_method("curl -sS -i -X DELETE https://t/api") == "delete"
     assert orchestrator._infer_http_method("curl -d 'a=1' https://t/api") == "post"
+    assert (
+        orchestrator._infer_http_method("curl -sS -H 'If-None-Match: x' -o /tmp/I https://t/api")
+        == "get"
+    )
+    assert orchestrator._infer_http_method("curl -sS -d 'k=v' -G https://t/api") == "get"
+    assert orchestrator._infer_http_method("curl -sS -d '-I' https://t/api") == "post"
     assert orchestrator._infer_http_method("curl https://t/api") == "get"
 
 

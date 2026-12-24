@@ -77,19 +77,124 @@ def _family_for_path(path: str) -> str:
     return parts[0].lower() if parts else "root"
 
 
-def _infer_http_method(raw_command: str) -> str:
-    """Infer the HTTP method a single curl/wget invocation actually sends."""
-    low = raw_command.lower()
-    match = re.search(r"(?:-x|--request)[\s=]+['\"]?([a-z]+)", low)
-    if match:
-        return match.group(1)
-    if re.search(r"(?:^|\s)(?:-i|--head)(?:\s|$)", low):
-        return "head"
-    if re.search(r"(?:^|\s)(?:-g|--get)(?:\s|$)", low):
+# Options whose next argv token is a value, not a flag (prevents misreading -H/-o values).
+_CURL_VALUE_OPTIONS = frozenset(
+    {
+        "-H",
+        "--header",
+        "-o",
+        "--output",
+        "-u",
+        "--user",
+        "-b",
+        "--cookie",
+        "-c",
+        "--cookie-jar",
+        "-e",
+        "--referer",
+        "-A",
+        "--user-agent",
+        "-D",
+        "--dump-header",
+        "-w",
+        "--write-out",
+        "-x",
+        "--proxy",
+        "--resolve",
+        "--connect-to",
+        "-T",
+        "--upload-file",
+        "--cacert",
+        "--cert",
+        "--key",
+        "-m",
+        "--max-time",
+        "--connect-timeout",
+    }
+)
+_CURL_DATA_OPTIONS = frozenset(
+    {
+        "-d",
+        "--data",
+        "--data-raw",
+        "--data-binary",
+        "--data-ascii",
+        "--data-urlencode",
+        "--json",
+        "-F",
+        "--form",
+        "--form-string",
+    }
+)
+
+
+def _infer_http_method_from_words(words: list[str]) -> str:
+    """Infer the HTTP method a single curl/wget invocation sends from parsed argv."""
+    explicit: str | None = None
+    force_get = False
+    has_data = False
+    is_head = False
+    idx = 1  # skip executable
+    while idx < len(words):
+        tok = words[idx]
+        if tok == "--":
+            break
+        if tok in {"-X", "--request"} and idx + 1 < len(words):
+            explicit = words[idx + 1].strip("'\"").lower()
+            idx += 2
+            continue
+        if tok.startswith("--request="):
+            explicit = tok.split("=", 1)[1].strip("'\"").lower()
+            idx += 1
+            continue
+        if tok.startswith("-X") and len(tok) > 2:
+            explicit = tok[2:].strip("'\"").lower()
+            idx += 1
+            continue
+        if tok in _CURL_VALUE_OPTIONS:
+            idx += 2
+            continue
+        if tok in _CURL_DATA_OPTIONS:
+            has_data = True
+            idx += 2
+            continue
+        if tok in {"-G", "--get"}:
+            force_get = True
+        elif any(tok.startswith(f"{opt}=") for opt in _CURL_DATA_OPTIONS if opt.startswith("--")):
+            has_data = True
+        elif tok == "--head":
+            is_head = True
+        elif tok.startswith("-") and not tok.startswith("--") and len(tok) > 1:
+            flags = tok[1:]
+            # Combined short flags: -sSI is HEAD, -sSi is GET (include headers), -Gd is GET.
+            if "G" in flags:
+                force_get = True
+            if "I" in flags:
+                is_head = True
+            if "d" in flags or "F" in flags:
+                has_data = True
+        idx += 1
+    if explicit:
+        return explicit
+    if force_get:
         return "get"
-    if re.search(r"(?:^|\s)(?:-d|--data(?:-raw|-binary|-urlencode)?|-f|--form)(?:\s|=|$)", low):
+    if has_data:
         return "post"
+    if is_head:
+        return "head"
     return "get"
+
+
+def _infer_http_method(raw_command: str) -> str:
+    """Infer the HTTP method a single curl/wget command string actually sends."""
+    segments = [
+        segment
+        for segment in parse_bash_segments(raw_command)
+        if str(getattr(segment, "executable", "")).lower() in {"curl", "wget"}
+    ]
+    if segments:
+        return _infer_http_method_from_words(segments[0].words)
+    return _infer_http_method_from_words(raw_command.split())
 
 
 def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
@@ -120,7 +225,7 @@ def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
             continue
         for segment in segments:
             raw = str(getattr(segment, "raw_text", "") or low)
-            rows.append((_infer_http_method(raw), raw.lower()))
+            rows.append((_infer_http_method_from_words(segment.words), raw.lower()))
     return rows
 
 
