@@ -18,6 +18,7 @@ from ..core.engagement.disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
 )
+from ..core.engagement.phases import canonical_phase_key
 from ..core.engagement.service_inventory import credential_obligations
 from ..core.evidence import findings, history
 from ..core.evidence.redaction import redact_single_line
@@ -26,8 +27,7 @@ from ..gates import scope_gate
 # A REPORTING close is satisfied by a command that produced authenticated proof of
 # impact: one executed in an exploitation/later phase, or one executed under VULN_RESEARCH
 # with a trusting receipt (validation proof-of-concepts legitimately live there).
-_LATER_PROOF_PHASES = frozenset({"exploitation", "post_exploitation", "privesc", "flags"})
-_VULN_RESEARCH_PHASES = frozenset({"vuln_research", "vuln-research"})
+_LATER_PROOF_PHASES = frozenset({"EXPLOITATION", "POST_EXPLOITATION", "PRIVESC", "FLAGS"})
 
 
 def _redact_sensitive_note(note: str) -> str:
@@ -442,12 +442,12 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
             proof_commands: list[str] = []
             unreceipted: list[str] = []
             for entry in history.load_history(engagement):
-                entry_phase = entry.phase.strip().lower()
+                entry_phase = canonical_phase_key(entry.phase)
                 if entry_phase in _LATER_PROOF_PHASES or (
-                    entry_phase in _VULN_RESEARCH_PHASES and bool(entry.receipt)
+                    entry_phase == "VULN_RESEARCH" and bool(entry.receipt)
                 ):
                     proof_commands.append(entry.command)
-                elif entry_phase in _VULN_RESEARCH_PHASES:
+                elif entry_phase == "VULN_RESEARCH":
                     unreceipted.append(entry.command)
             if not proof_commands:
                 if unreceipted:
@@ -463,8 +463,8 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                         "phase), or under VULN_RESEARCH with a trusting receipt."
                     )
                 raise ValueError(
-                    "REPORTING cannot close: no commands were executed in EXPLOITATION or a "
-                    f"later phase with a receipt-backed proof. {remedy}"
+                    "REPORTING cannot close: no receipt-backed proof command was executed in "
+                    f"VULN_RESEARCH, EXPLOITATION, or a later phase. {remedy}"
                 )
         reactivated_deferred = [
             str(item["id"])

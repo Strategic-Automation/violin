@@ -256,8 +256,6 @@ def check_hypothesis_freshness(
     if not requires_hypothesis(phase):
         return result
 
-    is_operational_task = bool(task_id and task_id.strip().upper() in {"PT-103", "PT-104"})
-
     hyp_path = eng_dir / "hypotheses.md"
     try:
         hyps = hypotheses.parse_hypotheses(hyp_path)
@@ -275,11 +273,6 @@ def check_hypothesis_freshness(
         return result
 
     if not hyps:
-        if phase == Phase.EXPLOITATION and is_operational_task and not hypothesis_id:
-            result.add_info(
-                f"operational check under {task_id} in EXPLOITATION: hypothesis binding optional"
-            )
-            return result
         result.add_error(
             f"phase {phase.value} requires at least one hypothesis in hypotheses.md. "
             f"{hypotheses.describe_hypotheses_board(hyp_path)}. "
@@ -341,11 +334,6 @@ def check_hypothesis_freshness(
         ):
             relevant.append(hypothesis)
     if not relevant:
-        if phase == Phase.EXPLOITATION and is_operational_task and not hypothesis_id:
-            result.add_info(
-                f"operational check under {task_id} in EXPLOITATION: hypothesis binding optional"
-            )
-            return result
         eligible = [
             f"H-{hypothesis.id}@{normalize_target(hypothesis.target)}[phase:{hypothesis.phase}]"
             for hypothesis in hyps

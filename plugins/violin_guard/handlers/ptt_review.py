@@ -200,7 +200,8 @@ def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | N
             "depth_reminder": (
                 "Before closing VULN_RESEARCH, verify weak/default creds (report any login "
                 "success as a standalone finding), JWT/MFA bypass, repeated failed-login rate-limit "
-                "check, discount/referral/negative-input business logic, and SQLi/SSRF/stored-XSS."
+                "check, discount/referral/negative-input business logic, SQLi/SSRF/stored-XSS, "
+                "and non-REST/agent surfaces (e.g. MCP/JSON-RPC /mcp/, /sse, tools/list)."
             ),
         }
     return None
@@ -342,7 +343,7 @@ def _execute_batch_review(
         )
         outcome_norm = str(args.get("outcome") or "").strip().lower()
         caps_to_eval: list[str] = ["required_artifact_available"]
-        if task_phase == "EXPLOITATION" and outcome_norm == "validated":
+        if task_phase in {"VULN_RESEARCH", "EXPLOITATION"} and outcome_norm == "validated":
             caps_to_eval.insert(0, "initial_access")
         elif task_phase == "PRIVESC" and outcome_norm == "validated":
             caps_to_eval.insert(0, "privilege_level")
