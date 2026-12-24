@@ -188,6 +188,9 @@ TOOL_DEFINITIONS = (
 REGISTERED_TOOLS = [definition.name for definition in TOOL_DEFINITIONS]
 
 
+_MAX_VALIDATION_ERRORS = 10
+
+
 def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
     """Validate the raw Hermes payload before entering a public handler."""
 
@@ -198,24 +201,27 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
                 exclude_unset=definition.model is schemas.RecordHypothesisArgsModel
             )
         except ValidationError as exc:
-            errs = exc.errors(include_input=False, include_url=False)
+            all_errs = exc.errors(include_input=False, include_url=False)
+            errs = all_errs[:_MAX_VALIDATION_ERRORS]
+            omitted = len(all_errs) - len(errs)
             summary = "; ".join(
                 f"{'.'.join(str(p) for p in e.get('loc', ())) or 'args'}: {e.get('msg', 'invalid')}"
                 for e in errs
             )
-            return json.dumps(
-                {
-                    "status": "invalid_arguments",
-                    "guardrail_refusal": True,
-                    "error": summary,
-                    "errors": errs,
-                    # Name the accepted fields: a guessed key (`technique2`,
-                    # `eng_dirref`) otherwise costs a call to discover.
-                    "accepted_fields": sorted(definition.model.model_fields),
-                },
-                ensure_ascii=False,
-                default=str,
-            )
+            if omitted:
+                summary += f"; ... (+{omitted} more validation errors omitted)"
+            payload: dict[str, Any] = {
+                "status": "invalid_arguments",
+                "guardrail_refusal": True,
+                "error": summary,
+                "errors": errs,
+                # Name the accepted fields: a guessed key (`technique2`,
+                # `eng_dirref`) otherwise costs a call to discover.
+                "accepted_fields": sorted(definition.model.model_fields),
+            }
+            if omitted:
+                payload["omitted_errors"] = omitted
+            return json.dumps(payload, ensure_ascii=False, default=str)
         try:
             return definition.handler(values, **kwargs)
         except ValueError as exc:

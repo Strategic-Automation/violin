@@ -16,6 +16,7 @@ import psutil
 
 from ..core.commands.http_proof import normalize_http_proof_flags
 from ..core.engagement import state
+from ..core.engagement.phases import normalize_phase
 from ..engine.runtime_backend import resolve_backend
 from . import execution_concurrency
 from .execution_lifecycle import (
@@ -183,6 +184,9 @@ def _execute(
     # process runs so both the manifest and the executed argv record the fix.
     requested_command = command
     command = normalize_http_proof_flags(command)
+    with contextlib.suppress(ValueError):
+        # Canonicalize aliases like "vuln-research" -> "VULN_RESEARCH" before sealing.
+        phase = normalize_phase(phase).value
     engagement = resolved_engagement
     workdir = _resolve_cwd(engagement, cwd)
     timeout = _timeout(timeout_seconds)
