@@ -34,7 +34,9 @@ from plugins.violin_guard.core.evidence.receipt_integrity import (  # noqa: E402
     file_digest,
 )
 
-_DEFAULT_HERMES_MAX_TOKENS = 32_000
+# Observed DeepSeek v4.1 calls average 700-1,300 output tokens; capping at 8,192
+# preserves headroom while cutting degenerate finish_reason='length' tool loops 4x shorter.
+_DEFAULT_HERMES_MAX_TOKENS = 8_192
 _HERMES_ENV_ALLOWLIST = frozenset(
     {
         "APPDATA",
