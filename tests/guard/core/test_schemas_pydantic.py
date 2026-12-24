@@ -378,3 +378,31 @@ def test_invalid_arguments_lists_the_accepted_fields() -> None:
     assert payload["status"] == "invalid_arguments"
     assert "eng_dir" in payload["accepted_fields"]
     assert "bogus" not in payload["accepted_fields"]
+
+
+def test_policy_outcomes_are_flagged_so_hermes_does_not_count_a_failure() -> None:
+    """Hermes fails a result on an ``error`` key unless it is a guardrail refusal."""
+    import json as _json
+
+    from plugins.violin_guard.handlers.base import _json as guard_json
+
+    refused = _json.loads(guard_json("refused", ok=True, error="RECON cannot close yet"))
+    assert refused["guardrail_refusal"] is True
+    assert refused["status"] == "refused"
+
+    blocked = _json.loads(guard_json("blocked", error="stored-XSS needs a sink check"))
+    assert blocked["guardrail_refusal"] is True
+
+    failed = _json.loads(guard_json("error", ok=False, error="boom"))
+    assert "guardrail_refusal" not in failed
+
+
+def test_invalid_arguments_is_flagged_as_a_refusal() -> None:
+    from plugins.violin_guard import registry
+
+    definition = next(
+        item for item in registry.TOOL_DEFINITIONS if item.name == "violin_record_checkpoint"
+    )
+    payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x", "bogus": 1}))
+
+    assert payload["guardrail_refusal"] is True

@@ -206,6 +206,7 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
             return json.dumps(
                 {
                     "status": "invalid_arguments",
+                    "guardrail_refusal": True,
                     "error": summary,
                     "errors": errs,
                     # Name the accepted fields: a guessed key (`technique2`,

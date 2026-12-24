@@ -53,8 +53,16 @@ def _eng_path(eng_dir: str) -> Path:
     return state.resolve_eng_dir(eng_dir)
 
 
+# Hermes counts a tool result as a failed call when it carries an ``error`` key or a
+# failed status. A policy refusal is an answer, so it carries this flag too; without
+# it the transcript paints every guard decision as a red failure.
+_REFUSAL_STATUSES = frozenset({"refused", "blocked"})
+
+
 def _json(status_name: str, **payload) -> str:
     payload.pop("status", None)
+    if status_name in _REFUSAL_STATUSES:
+        payload.setdefault("guardrail_refusal", True)
     return json.dumps({"schema_version": 2, "status": status_name, **payload})
 
 
