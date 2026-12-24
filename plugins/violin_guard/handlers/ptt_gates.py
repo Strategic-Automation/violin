@@ -463,8 +463,8 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                         "phase), or under VULN_RESEARCH with a trusting receipt."
                     )
                 raise ValueError(
-                    "REPORTING cannot close: no commands were executed in EXPLOITATION or a "
-                    f"later phase with a receipt-backed proof. {remedy}"
+                    "REPORTING cannot close: no receipt-backed proof command was executed in "
+                    f"VULN_RESEARCH, EXPLOITATION, or a later phase. {remedy}"
                 )
         reactivated_deferred = [
             str(item["id"])

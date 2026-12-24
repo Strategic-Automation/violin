@@ -342,7 +342,7 @@ def _execute_batch_review(
         )
         outcome_norm = str(args.get("outcome") or "").strip().lower()
         caps_to_eval: list[str] = ["required_artifact_available"]
-        if task_phase == "EXPLOITATION" and outcome_norm == "validated":
+        if task_phase in {"VULN_RESEARCH", "EXPLOITATION"} and outcome_norm == "validated":
             caps_to_eval.insert(0, "initial_access")
         elif task_phase == "PRIVESC" and outcome_norm == "validated":
             caps_to_eval.insert(0, "privilege_level")
