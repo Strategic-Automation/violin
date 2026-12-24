@@ -148,7 +148,9 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
         ):
             missing.append(
                 "non-REST/RPC/agent surface probe (check /mcp/, /sse, /graphql, or JSON-RPC "
-                "endpoints — save raw response or note absent under evidence/recon/)"
+                "endpoints — on any 406 mentioning text/event-stream, retry with "
+                "Accept: application/json, text/event-stream and POST initialize/tools/list — "
+                "save raw response or note absent under evidence/recon/)"
             )
         if not any(
             re.search(r"\.js$|bundle|script|asset|spa|frontend|source[-_]?map", n)
