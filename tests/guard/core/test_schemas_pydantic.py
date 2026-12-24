@@ -431,3 +431,20 @@ def test_handler_value_error_is_flagged_as_a_refusal() -> None:
 
     assert payload["status"] == "refused"
     assert payload["guardrail_refusal"] is True
+
+
+def test_invalid_arguments_caps_error_list_for_spurious_keys() -> None:
+    """A malformed call with many extra keys must not return a huge error body."""
+    from plugins.violin_guard import registry
+
+    definition = next(
+        item for item in registry.TOOL_DEFINITIONS if item.name == "violin_record_checkpoint"
+    )
+    spurious = {f"receipt_paths_ignore{i}": i for i in range(50)}
+    payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x", **spurious}))
+
+    assert payload["status"] == "invalid_arguments"
+    assert payload["guardrail_refusal"] is True
+    assert len(payload["errors"]) == 10
+    assert payload["omitted_errors"] == 42
+    assert "+42 more validation errors omitted" in payload["error"]

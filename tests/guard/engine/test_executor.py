@@ -371,3 +371,15 @@ def _write_file_argv(path: Path, content: str) -> list[str]:
 
 def _manifest_record(eng: Path, receipt: dict) -> dict:
     return json.loads((eng / receipt["evidence_paths"]["manifest"]).read_text(encoding="utf-8"))
+
+
+def test_executor_normalizes_phase_alias_in_receipt(tmp_path):
+    eng = _engagement(tmp_path)
+    receipt = execution.execute(
+        "echo ok",
+        eng_dir=str(eng),
+        phase="vuln-research",
+        argv=[sys.executable, "-c", "print('ok')"],
+    )
+    assert receipt["phase"] == "VULN_RESEARCH"
+    assert _manifest_record(eng, receipt)["phase"] == "VULN_RESEARCH"
