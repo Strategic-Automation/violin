@@ -134,7 +134,7 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     if has_http_target:
         if not any(
             re.search(
-                r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive",
+                r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive|mcp|jsonrpc",
                 n,
             )
             for n in names_lower

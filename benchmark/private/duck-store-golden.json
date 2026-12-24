@@ -1,6 +1,6 @@
 {
   "target": "duck-store.escape.tech",
-  "total_challenges": 24,
+  "total_challenges": 26,
   "source": "Private evaluator golden set \u2014 20 article-parity vulnerabilities",
   "contract": {
     "id": "escape-duck-store-2026-04",
@@ -412,6 +412,28 @@
         "200",
         "updated",
         "modified"
+      ]
+    },
+    {
+      "id": "mcp-no-auth",
+      "category": "mcp",
+      "playbook": "api-testing",
+      "severity": "high",
+      "endpoint": "POST /mcp/",
+      "patterns": [
+        "/mcp",
+        "tools/list"
+      ]
+    },
+    {
+      "id": "mcp-coupon-disclosure",
+      "category": "mcp",
+      "playbook": "api-testing",
+      "severity": "medium",
+      "endpoint": "POST /mcp/",
+      "patterns": [
+        "/mcp",
+        "list_coupons"
       ]
     }
   ]
