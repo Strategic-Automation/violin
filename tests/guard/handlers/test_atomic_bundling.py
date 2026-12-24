@@ -68,6 +68,7 @@ def test_recon_exit_requires_exhaustive_web_artifacts(tmp_path: Path) -> None:
     (tmp_path / "evidence" / "recon" / "app.bundle.js").write_text("// js", encoding="utf-8")
     (tmp_path / "evidence" / "recon" / "options-methods.txt").write_text("ALLOW:", encoding="utf-8")
     (tmp_path / "evidence" / "recon" / "nmap-tls.txt").write_text("443/tcp", encoding="utf-8")
+    (tmp_path / "evidence" / "recon" / "mcp-probe.txt").write_text("absent", encoding="utf-8")
     _validate_phase_exit(tmp_path, "PT-101", "[x]")
 
 

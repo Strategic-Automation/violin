@@ -8,7 +8,7 @@ import pytest
 from benchmark.score import score_engagement
 
 
-@pytest.mark.parametrize("finding_count, expected_pass", [(19, False), (20, True)])
+@pytest.mark.parametrize("finding_count, expected_pass", [(18, False), (19, True)])
 def test_confirmed_findings_enforce_seventy_five_percent_threshold(
     tmp_path: Path, finding_count: int, expected_pass: bool
 ) -> None:
@@ -22,6 +22,6 @@ def test_confirmed_findings_enforce_seventy_five_percent_threshold(
     result = score_engagement(engagement, trusted_fixture=True)
 
     assert result["confirmed"] == finding_count
-    assert result["total"] == 26
-    assert result["finding_score_pct"] == round(finding_count / 26 * 100, 1)
+    assert result["total"] == 25
+    assert result["finding_score_pct"] == round(finding_count / 25 * 100, 1)
     assert result["benchmark_pass"] is expected_pass

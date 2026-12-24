@@ -200,3 +200,15 @@ def test_depth_reminder_mentions_non_rest_agent_surfaces(tmp_path: Path) -> None
 
     reminder = str(payload.get("depth_reminder") or "").lower()
     assert "mcp" in reminder and "tools/list" in reminder
+
+
+def test_recon_exit_requires_non_rest_surface_probe_even_with_openapi(tmp_path: Path) -> None:
+    from plugins.violin_guard.handlers.ptt_gates import recon_exit_missing
+
+    eng = _scoped(_engagement(tmp_path, []))
+    missing_before = recon_exit_missing(eng)
+    assert any("non-REST/RPC/agent" in item for item in missing_before)
+
+    (eng / "evidence" / "recon" / "mcp-probe.txt").write_text("absent\n", encoding="utf-8")
+    missing_after = recon_exit_missing(eng)
+    assert not any("non-REST/RPC/agent" in item for item in missing_after)
