@@ -3,7 +3,7 @@
 Tests:
 1. Recency hints suppressed during burst and active batch.
 2. Advisory hints do not deny handle_exec even with HERMES_YOLO_MODE unset.
-3. Operational checks under PT-103/PT-104 in EXPLOITATION do not require hypotheses.
+3. EXPLOITATION requires hypotheses (no PT-103/PT-104 exemption).
 4. generate-closeout.py works via CLI and venv discovery.
 """
 
@@ -81,7 +81,8 @@ def test_handle_exec_allows_pure_hints_without_yolo(monkeypatch, tmp_path):
 
     # Add a hypothesis that is older than 15 mins
     (eng / "hypotheses.md").write_text(
-        """# Hypotheses
+        """## Active Theories
+
 ### H-001: Test target validation
 - **Target:** 10.10.10.10
 - **Status:** Candidate
@@ -125,7 +126,7 @@ def test_handle_exec_allows_pure_hints_without_yolo(monkeypatch, tmp_path):
 
 
 def test_exploitation_operational_probes_without_hypothesis(monkeypatch, tmp_path):
-    """Under PT-103/PT-104 in EXPLOITATION, operational checks (CORS, rate-limiting) do not require hypotheses."""
+    """No PT-103/PT-104 exemption: EXPLOITATION probes on an empty board still require a hypothesis."""
     monkeypatch.delenv("HERMES_YOLO_MODE", raising=False)
     eng = _init_test_engagement(tmp_path)
 
@@ -150,9 +151,8 @@ def test_exploitation_operational_probes_without_hypothesis(monkeypatch, tmp_pat
             session_id=args["session_id"],
         )
     )
-    # Check that it did NOT produce hypothesis-missing error
-    assert not any("requires at least one hypothesis" in err for err in res.errors)
-    assert not any("no active hypothesis matches" in err for err in res.errors)
+    # Empty board in EXPLOITATION must now fail without a hypothesis
+    assert any("requires at least one hypothesis" in err for err in res.errors)
 
 
 def test_generate_closeout_standalone_script_execution(tmp_path):

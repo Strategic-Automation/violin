@@ -130,34 +130,23 @@ def test_recency_gate_suppressed_when_batch_in_progress(tmp_path: Path) -> None:
     assert not any("predates the latest execution" in h for h in result.hints)
 
 
-def test_operational_task_in_exploitation_hypothesis_optional(tmp_path: Path) -> None:
-    """PT-103/PT-104 operational checks (e.g. CORS/rate-limiting) do not require hypotheses."""
+def test_operational_task_in_exploitation_requires_hypothesis(tmp_path: Path) -> None:
+    """No PT-103/PT-104 exemption: any EXPLOITATION check on an empty board fails."""
     eng = tmp_path / "eng"
     eng.mkdir(parents=True, exist_ok=True)
     # Empty hypothesis board
     (eng / "hypotheses.md").write_text("# Hypotheses\n", encoding="utf-8")
 
-    # Under PT-103 in EXPLOITATION, check passes without error
-    result = command.check_hypothesis_freshness(
-        eng,
-        Phase.EXPLOITATION,
-        "curl -i http://10.129.47.140:1515/api/cors-test",
-        primary_target="10.129.47.140:1515",
-        task_id="PT-103",
-    )
-    assert not result.errors
-    assert any("operational check" in info for info in result.infos)
-
-    # Under PT-104 in EXPLOITATION, check also passes without error
-    result_pt104 = command.check_hypothesis_freshness(
-        eng,
-        Phase.EXPLOITATION,
-        "curl -i http://10.129.47.140:1515/api/rate-limit-test",
-        primary_target="10.129.47.140:1515",
-        task_id="PT-104",
-    )
-    assert not result_pt104.errors
-    assert any("operational check" in info for info in result_pt104.infos)
+    for task_id in ("PT-103", "PT-104"):
+        result = command.check_hypothesis_freshness(
+            eng,
+            Phase.EXPLOITATION,
+            "curl -i http://10.129.47.140:1515/api/cors-test",
+            primary_target="10.129.47.140:1515",
+            task_id=task_id,
+        )
+        assert result.errors
+        assert any("requires at least one hypothesis" in err for err in result.errors)
 
 
 def test_non_operational_task_in_exploitation_requires_hypothesis(tmp_path: Path) -> None:
