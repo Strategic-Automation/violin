@@ -190,3 +190,13 @@ def test_pending_close_errors_names_the_gate_without_raising(tmp_path: Path) -> 
 
     assert errors, "an unsatisfied RECON close must report its requirements"
     assert "evidence/recon" in errors[0] or "PTT" in errors[0]
+
+
+def test_depth_reminder_mentions_non_rest_agent_surfaces(tmp_path: Path) -> None:
+    eng = _engagement(tmp_path, [])
+    payload: dict[str, object] = {}
+
+    ptt_handlers._attach_recommended_lanes(payload, str(eng), "VULN_RESEARCH")
+
+    reminder = str(payload.get("depth_reminder") or "").lower()
+    assert "mcp" in reminder and "tools/list" in reminder

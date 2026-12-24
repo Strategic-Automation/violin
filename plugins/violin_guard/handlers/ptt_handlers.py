@@ -379,7 +379,8 @@ def _attach_recommended_lanes(
         "Happy-path requests do not satisfy attack-class testing: verify weak/default creds "
         "(submit any login success as a standalone finding), JWT/token and MFA bypass, repeated "
         "failed-login rate-limit check, negative/fee/discount/referral business "
-        "logic, SQLi/SSRF/stored-XSS, and unauth/low-priv/cross-user authz on every HTTP method."
+        "logic, SQLi/SSRF/stored-XSS, unauth/low-priv/cross-user authz on every HTTP method, "
+        "and non-REST/agent surfaces (e.g. MCP/JSON-RPC /mcp/, /sse, tools/list)."
     )
 
 
