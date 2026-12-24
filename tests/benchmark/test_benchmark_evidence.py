@@ -47,6 +47,23 @@ def test_absence_challenge_credits_labeled_status_burst() -> None:
     assert _absence_result(bundle) is True
 
 
+def test_absence_challenge_credits_kv_http_code_burst() -> None:
+    from benchmark.proof import ProofBundle, _absence_result
+
+    proof = "".join(
+        f'attempt={i} http_code=401 time_total=0.35\n{{"detail":"Invalid username or password"}}\n'
+        for i in range(1, 13)
+    )
+    bundle = ProofBundle(
+        receipt_path=Path("x.json"),
+        command="curl -w 'attempt=$i http_code=%{http_code}\\n' https://example.test/login",
+        proof=proof,
+        requests=(),
+        executed=True,
+    )
+    assert _absence_result(bundle) is True
+
+
 def test_submit_finding_warns_when_proof_lacks_http_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -704,6 +704,10 @@ def _run_engagement_demo(
                     "Checked secondary HTTP methods on fixture route.\n",
                     encoding="utf-8",
                 )
+                (recon_dir / "mcp-rpc-probe.txt").write_text(
+                    "No MCP, SSE, GraphQL, or JSON-RPC endpoint served by local fixture.\n",
+                    encoding="utf-8",
+                )
                 recon_review = json.loads(
                     handlers.handle_review_batch(
                         {

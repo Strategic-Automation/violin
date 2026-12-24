@@ -134,13 +134,21 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     if has_http_target:
         if not any(
             re.search(
-                r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive|mcp|jsonrpc",
+                r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive",
                 n,
             )
             for n in names_lower
         ):
             missing.append(
                 "crawler/metadata/API-schema check (robots.txt, sitemap.xml, /.well-known/, openapi/graphql/docs, or archive leads)"
+            )
+        if not passive_only and not any(
+            re.search(r"mcp|jsonrpc|graphql|grpc|sse|websocket|ws[-_]?probe|agent[-_]?surface", n)
+            for n in names_lower
+        ):
+            missing.append(
+                "non-REST/RPC/agent surface probe (check /mcp/, /sse, /graphql, or JSON-RPC "
+                "endpoints — save raw response or note absent under evidence/recon/)"
             )
         if not any(
             re.search(r"\.js$|bundle|script|asset|spa|frontend|source[-_]?map", n)

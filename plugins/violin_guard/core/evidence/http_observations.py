@@ -85,6 +85,13 @@ def parse_http_statuses(content: str) -> tuple[int, ...]:
         if label_status and _is_status_code_token(label_status.group(1)):
             statuses.append(int(label_status.group(1)))
             continue
+        # curl -w 'attempt=$i http_code=%{http_code} ...' key=value burst form.
+        kv_status = re.search(
+            r"\b(?:http_code|status_code|status|code)=(\d{3})\b", line, re.IGNORECASE
+        )
+        if kv_status and _is_status_code_token(kv_status.group(1)):
+            statuses.append(int(kv_status.group(1)))
+            continue
         # Scripted-client print form: `LABEL (200, '{...}')` or `(200, ...)` —
         # python-repr status tuple printed by a urllib/requests probe script.
         # The status may land in its own token (`(200,`) or glom onto a
