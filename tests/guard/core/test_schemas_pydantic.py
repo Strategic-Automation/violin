@@ -406,3 +406,28 @@ def test_invalid_arguments_is_flagged_as_a_refusal() -> None:
     payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x", "bogus": 1}))
 
     assert payload["guardrail_refusal"] is True
+
+
+def test_handler_value_error_is_flagged_as_a_refusal() -> None:
+    """An undecorated handler's policy refusal must not read as a failed call."""
+    from pydantic import BaseModel
+
+    from plugins.violin_guard import registry
+
+    class _Args(BaseModel):
+        eng_dir: str = "x"
+
+    def refuse(_values, **_kwargs):
+        raise ValueError("close gate: evidence missing")
+
+    definition = registry.ToolDefinition(
+        name="violin_record_checkpoint",
+        model=_Args,
+        schema={"type": "object", "properties": {}},
+        handler=refuse,
+        emoji="✓",
+    )
+    payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x"}))
+
+    assert payload["status"] == "refused"
+    assert payload["guardrail_refusal"] is True

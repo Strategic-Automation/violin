@@ -223,7 +223,14 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
             # tool outcomes, not crashes: answer with their message so the caller can fix
             # the call instead of the host rendering a failed tool invocation.
             return json.dumps(
-                {"status": "refused", "tool": definition.name, "error": str(exc)},
+                {
+                    "status": "refused",
+                    # A policy answer, not a failed call: Hermes renders a result
+                    # with this flag neutrally and stops counting retries against it.
+                    "guardrail_refusal": True,
+                    "tool": definition.name,
+                    "error": str(exc),
+                },
                 ensure_ascii=False,
             )
 
