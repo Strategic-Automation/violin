@@ -28,7 +28,7 @@ from ..runtime_state import (
     load_runtime_state,
     timestamp,
 )
-from .phases import normalize_phase, suppresses_heartbeat
+from .phases import canonical_phase_key, normalize_phase, suppresses_heartbeat
 from .storage import _state_dir, atomic_json, lock_file
 
 DEFAULT_SYNC_CREDIT = 5
@@ -105,7 +105,7 @@ def _lane_or_create_sync(runtime: RuntimeState, lane_id: str) -> SyncState:
 
 
 def sync_credit_limit(phase: str | None = None) -> int:
-    key = str(phase or "").strip().upper().replace("-", "_")
+    key = canonical_phase_key(phase)
     return PHASE_SYNC_CREDIT.get(key, DEFAULT_SYNC_CREDIT)
 
 

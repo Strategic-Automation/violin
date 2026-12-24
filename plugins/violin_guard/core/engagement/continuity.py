@@ -15,7 +15,7 @@ from ...core.evidence.redaction import redact_single_line, redact_text
 from ..schema_base import MAX_RECORD_BATCH_SIZE
 from . import deferred, ptt
 from .bootstrap import derive_host_from_name
-from .phases import normalize_phase
+from .phases import canonical_phase_key
 from .state import atomic_text, lock_file, require_existing_eng_dir, resolve_eng_dir, workflow_lock
 
 __all__ = [
@@ -55,10 +55,7 @@ def _dedupe_redacted_lines(items: list[str]) -> list[str]:
 
 def _normalize_phase_token(raw_phase: str) -> str:
     """Normalize a phase string to its canonical uppercase identifier."""
-    try:
-        return normalize_phase(raw_phase).value
-    except ValueError:
-        return raw_phase.strip().upper().replace("-", "_").replace(" ", "_")
+    return canonical_phase_key(raw_phase)
 
 
 def _derive_ptt_state(

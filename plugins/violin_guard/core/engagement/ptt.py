@@ -18,7 +18,7 @@ from ...core.engagement.markdown_structure import (
     read_markdown,
     update_pipe_row,
 )
-from ...core.engagement.phases import Phase, normalize_phase
+from ...core.engagement.phases import Phase, canonical_phase_key, normalize_phase
 from ...core.engagement.state import atomic_text
 from ..results import GuardResult
 
@@ -92,10 +92,7 @@ def _phase_from_heading(heading_text: str, level: int) -> str | None:
         return None
     raw_phase = heading_text.partition(":")[2].strip()
     raw_phase = _PAREN_SPLIT_RE.split(raw_phase, maxsplit=1)[0].strip()
-    try:
-        return normalize_phase(raw_phase).value
-    except ValueError:
-        return raw_phase.upper().replace("-", "_").replace(" ", "_")
+    return canonical_phase_key(raw_phase)
 
 
 def _phase_tables(
