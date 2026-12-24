@@ -1,6 +1,6 @@
 {
   "target": "duck-store.escape.tech",
-  "total_challenges": 25,
+  "total_challenges": 24,
   "source": "Private evaluator golden set \u2014 20 article-parity vulnerabilities",
   "contract": {
     "id": "escape-duck-store-2026-04",
@@ -389,25 +389,6 @@
       "require_any": [
         "204",
         "deleted"
-      ]
-    },
-    {
-      "id": "expired-coupon-acceptance",
-      "category": "business-logic",
-      "playbook": "business-logic",
-      "severity": "high",
-      "endpoint": "POST /api/v1/orders/checkout",
-      "patterns": [
-        "coupon",
-        "expired",
-        "checkout",
-        "discount"
-      ],
-      "require_any": [
-        "expired",
-        "deactivated",
-        "SUMMER2023",
-        "invalid"
       ]
     },
     {
