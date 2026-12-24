@@ -18,9 +18,9 @@ class FindingClaimModel(BaseModel):
         min_length=1,
         max_length=8,
         description=(
-            "1 to 8 engagement-relative signed execution receipt JSON paths under "
-            "evidence/executions/. Every path in evidence_paths must be sealed by a "
-            "receipt listed here."
+            "1 to 8 engagement-relative signed receipt JSON paths under evidence/executions/ "
+            "sealing every evidence_paths entry. Receipts establish authenticity, not that the "
+            "vulnerability claim is proven — not semantic proof."
         ),
     )
     evidence_paths: list[str] = Field(
