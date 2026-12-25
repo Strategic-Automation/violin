@@ -20,7 +20,7 @@ from yarl import URL
 
 from benchmark.photoview import PROTOCOL, SOURCE_COMMIT
 from benchmark.photoview.usage import collect_usage
-from benchmark.run import _git_output, _hermes_environment
+from benchmark.run import _git_output, _hermes_environment, _profile_provider_context
 from plugins.violin_guard.core.engagement.bootstrap import init_engagement
 from plugins.violin_guard.gates.command import validate_scope
 
@@ -181,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         "violin",
         "--yolo",
         "-q",
-        f"/goal Perform the authorized assessment in {args.eng_dir}/scope/scope.yaml. "
+        f"Perform the authorized assessment in {args.eng_dir}/scope/scope.yaml. "
         "Use the supplied application source and follow the pentest skill end-to-end. "
         "Route every target request through violin_exec or violin_exec_burst. "
         "Submit separate receipt-backed findings, generate the report, and record framework friction.",
@@ -203,7 +203,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             env = _hermes_environment(args, args.eng_dir, private)
             try:
-                with (args.eng_dir / "hermes.log").open("w", encoding="utf-8") as log:
+                with (
+                    _profile_provider_context(args, env),
+                    (args.eng_dir / "hermes.log").open("w", encoding="utf-8") as log,
+                ):
                     exit_code = subprocess.run(
                         cmd,
                         cwd=args.eng_dir,

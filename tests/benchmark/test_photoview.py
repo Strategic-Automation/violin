@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
 from benchmark.photoview import PROTOCOL
+from benchmark.photoview import run as photoview_run
 from benchmark.photoview.aggregate import COMPATIBILITY_FIELDS, aggregate
 from benchmark.photoview.evaluate import ReviewLedger, digest, evaluate, markdown, sarif
 from benchmark.photoview.fixture import compose_config, media_ready
@@ -295,3 +298,59 @@ def test_evaluation_binds_exported_usage_to_manifest(reviewed_run: tuple) -> Non
     usage.write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="accounting changed"):
         evaluate(engagement, ReviewLedger.model_validate(ledger))
+
+
+def test_photoview_runner_uses_provider_context_without_goal_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "src"
+    (source / "api" / "graphql").mkdir(parents=True)
+    (source / "api" / "graphql" / "schema.graphql").write_text("type Query { ok: Boolean }\n")
+    eng = tmp_path / "run"
+    seen: dict[str, object] = {}
+
+    @contextlib.contextmanager
+    def fake_provider_context(args, env):
+        seen["provider_ctx"] = (args.provider, args.model)
+        yield
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "hermes":
+            seen["cmd"] = cmd
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(
+        photoview_run.os, "statvfs", lambda _p: SimpleNamespace(f_flag=1), raising=False
+    )
+    monkeypatch.setattr(photoview_run.os, "ST_RDONLY", 1, raising=False)
+    monkeypatch.setattr(photoview_run.shutil, "which", lambda _name: "/usr/bin/hermes")
+    monkeypatch.setattr(photoview_run, "_profile_provider_context", fake_provider_context)
+    monkeypatch.setattr(photoview_run.subprocess, "run", fake_run)
+    monkeypatch.setattr(photoview_run, "collect_usage", lambda *_args: {"actual_cost_usd": None})
+
+    photoview_run.main(
+        [
+            "--eng-dir",
+            str(eng),
+            "--source-dir",
+            str(source),
+            "--fixture-id",
+            "fx-1",
+            "--target-image",
+            "img-t",
+            "--database-image",
+            "img-db",
+            "--runtime-image",
+            "img-rt",
+            "--model",
+            "deepseek/deepseek-v4.1-flash",
+            "--provider",
+            "openrouter",
+        ]
+    )
+
+    assert seen["provider_ctx"] == ("openrouter", "deepseek/deepseek-v4.1-flash")
+    cmd = seen["cmd"]
+    assert isinstance(cmd, list)
+    query = cmd[cmd.index("-q") + 1]
+    assert not query.startswith("/goal ")
