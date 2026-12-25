@@ -178,7 +178,7 @@ fi
 header "5. skill_view Reference Check"
 
 # Find all skill_view() calls across all SKILL.md files in the repo
-sv_refs=$(grep -rn 'skill_view(' "$REPO_ROOT/skills" --include='SKILL.md' 2>/dev/null || true)
+sv_refs=$(grep -rn 'skill_view(' "$REPO_ROOT/skills" --include='*.md' 2>/dev/null || true)
 if [ -z "$sv_refs" ]; then
   pass "No skill_view() references found in SKILL.md files"
 else
@@ -208,13 +208,14 @@ else
       pass "Referenced skill '$sv_name' exists locally: $local_skill_path"
     else
       # Check if it's a Hermes official/installed skill
-      hermes_skill_path="$HOME/.hermes/skills/$sv_name/SKILL.md"
+      hermes_skills_dir="${HERMES_HOME:-$HOME/.hermes}/skills"
+      hermes_skill_path="$hermes_skills_dir/$sv_name/SKILL.md"
       if [ -f "$hermes_skill_path" ]; then
         pass "Referenced skill '$sv_name' exists as Hermes skill"
       else
         # Check for category-qualified names like official/research/domain-intel
         # These need to be checked differently — find any SKILL.md with that name
-        found_any=$(find "$HOME/.hermes/skills" -name 'SKILL.md' -path "*/$sv_name/SKILL.md" 2>/dev/null | head -1)
+        found_any=$(find "$hermes_skills_dir" -name 'SKILL.md' -path "*/$sv_name/SKILL.md" 2>/dev/null | head -1)
         if [ -n "$found_any" ]; then
           pass "Referenced skill '$sv_name' found: $found_any"
         else

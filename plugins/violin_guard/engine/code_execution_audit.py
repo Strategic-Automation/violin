@@ -18,8 +18,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from ..core.commands.targets import (
     KNOWN_FILE_EXTENSIONS,
     _host_in_scope_data,
@@ -31,7 +29,7 @@ from ..core.engagement import state
 from ..core.engagement.ptt import find_active_task, parse_ptt
 from ..core.evidence import history
 from ..core.evidence.redaction import REDACTED, SENSITIVE_FIELD_KEYS, redact_text
-from ..gates import command
+from ..gates import command, scope_gate
 from .execution import PREVIEW_BYTES
 
 _HEADER = re.compile(r"^\s*#\s*violin:\s*(\{.*\})\s*$")
@@ -86,7 +84,6 @@ _LOCAL_ANALYSIS_IMPORTS = frozenset(
         "statistics",
         "string",
         "struct",
-        "sys",
         "tarfile",
         "tempfile",
         "textwrap",
@@ -152,15 +149,13 @@ def _load_scope_data(eng_dir: str | Path) -> dict:
     scope_path = state.resolve_eng_dir(str(eng_dir)) / "scope" / "scope.yaml"
     if not scope_path.exists():
         return {}
-    with scope_path.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle) or {}
+    return scope_gate.load_scope(scope_path)
 
 
 def _resolve_target(eng_dir: str) -> str:
     """Return the engagement's single declared in-scope target from scope.yaml."""
     scope_path = state.resolve_eng_dir(eng_dir) / "scope" / "scope.yaml"
-    with scope_path.open(encoding="utf-8") as handle:
-        scope_data = yaml.safe_load(handle) or {}
+    scope_data = scope_gate.load_scope(scope_path)
     target = resolve_target(scope_data, None, None)
     if not target:
         raise ValueError("no single declared target in scope")
@@ -174,7 +169,10 @@ def parse_metadata(source: object) -> tuple[dict[str, str] | None, str | None]:
     first_line = source.splitlines()[0] if source.splitlines() else ""
     match = _HEADER.fullmatch(first_line)
     if not match:
-        return None, "execute_code requires first-line metadata: " + _HEADER_FORM
+        return (
+            None,
+            f"execute_code requires first-line metadata: {_HEADER_FORM} (saw line 1: {first_line!r})",
+        )
     try:
         raw = json.loads(match.group(1))
     except json.JSONDecodeError as exc:
@@ -189,7 +187,13 @@ def parse_metadata(source: object) -> tuple[dict[str, str] | None, str | None]:
             cause = str(exc).strip()
             return None, _HEADER_ERROR + (f" Cause: {cause}" if cause else "")
         if not target or not session_id:
-            return None, _HEADER_ERROR
+            missing = [
+                name for name, val in (("target", target), ("session_id", session_id)) if not val
+            ]
+            return (
+                None,
+                f"{_HEADER_ERROR} Missing engagement state: {', '.join(missing)}.",
+            )
         raw["target"] = target
         raw["session_id"] = session_id
     elif set(raw) != _REQUIRED_FIELDS:
@@ -223,6 +227,16 @@ def _header_field_error(found: set[str]) -> str:
     )
 
 
+def _is_local_analysis_import(module_name: str) -> bool:
+    """True when ``module_name`` matches an allowed local-analysis module or submodule."""
+    if not module_name:
+        return False
+    return any(
+        module_name == allowed or module_name.startswith(f"{allowed}.")
+        for allowed in _LOCAL_ANALYSIS_IMPORTS
+    )
+
+
 def execution_class(source: object) -> str:
     """Classify whether Python can touch a target or launch another process.
 
@@ -232,13 +246,22 @@ def execution_class(source: object) -> str:
     tree = ast.parse(str(source))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            if any(
-                alias.name.split(".", 1)[0] not in _LOCAL_ANALYSIS_IMPORTS for alias in node.names
-            ):
+            if any(not _is_local_analysis_import(alias.name) for alias in node.names):
                 return "target_touching"
         elif isinstance(node, ast.ImportFrom):
-            root = (node.module or "").split(".", 1)[0]
-            if not root or root not in _LOCAL_ANALYSIS_IMPORTS:
+            module = node.module or ""
+            if node.level or not module:
+                return "target_touching"
+            if _is_local_analysis_import(module):
+                if any(
+                    not _is_local_analysis_import(f"{module}.{alias.name}")
+                    and alias.name in _TARGET_CAPABLE_NAMES
+                    for alias in node.names
+                ):
+                    return "target_touching"
+            elif any(
+                not _is_local_analysis_import(f"{module}.{alias.name}") for alias in node.names
+            ):
                 return "target_touching"
         elif isinstance(node, ast.Name) and node.id in _TARGET_CAPABLE_NAMES:
             return "target_touching"
@@ -255,6 +278,11 @@ def execution_class(source: object) -> str:
     return "local_analysis"
 
 
+def _audit_command_text(classification: str, digest: str, target: str) -> str:
+    """Return the single canonical command identity used by gate, receipt, and history."""
+    return f"execute_code class={classification} sha256={digest} target={target}"
+
+
 def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
     """Validate metadata against the same engagement gates as command execution."""
     metadata, error = parse_metadata(source)
@@ -265,10 +293,11 @@ def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
     except SyntaxError as exc:
         return None, f"execute_code source must parse as Python: {exc.msg}"
     classification = execution_class(source)
+    digest = source_digest(source)
     eng_dir = state.resolve_eng_dir(metadata["eng_dir"])
     gate = command.check_command(
         command.CheckCommandArgs(
-            command=f"execute_code class={classification} sha256={source_digest(source)}",
+            command=_audit_command_text(classification, digest, metadata["target"]),
             phase=metadata["phase"],
             eng_dir=str(eng_dir),
             scope=str(eng_dir / "scope" / "scope.yaml"),
@@ -286,10 +315,14 @@ def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
             continue
         value = node.value
-        if _is_local_path_literal(value):
-            continue  # Local filename and path strings are not network targets.
         if not _names_network_endpoint(value):
             continue  # Identifier-shaped text is not a network endpoint.
+        if (
+            _is_local_path_literal(value)
+            and "://" not in value
+            and not value.strip().startswith("//")
+        ):
+            continue  # Local filename and path strings are not network targets.
         for candidate in extract_target_candidates(f"probe {value}"):
             normalized = normalize_target(candidate)
             if normalized in {declared, "localhost", "127.0.0.1", "0.0.0.0", "::", "::1"}:
@@ -368,12 +401,11 @@ def prepare_execution(source: object) -> tuple[dict[str, str], Path]:
     receipt_path = evidence_dir / f"{stamp}-{audit_id[:8]}-execute-code.json"
     state.ensure_dir(evidence_dir)
     source_path.write_text(str(source), encoding="utf-8")
-    command_text = (
-        f"execute_code class={classification} sha256={digest} target={metadata['target']}"
-    )
+    command_text = _audit_command_text(classification, digest, metadata["target"])
     receipt = {
         "schema_version": 1,
         "audit_id": audit_id,
+        "eng_dir": str(eng_dir),
         "status": "starting",
         "command": command_text,
         "execution_class": classification,
@@ -457,6 +489,7 @@ def record_completion(
                 summary["exit_code"],
                 receipt_file.relative_to(eng_dir).as_posix(),
                 status=str(completed_receipt["status"]),
+                execution_id=str(receipt.get("audit_id") or "") or None,
             )
         state.atomic_json(receipt_file, completed_receipt)
     return receipt_file
@@ -469,7 +502,8 @@ def abandon_execution(receipt_path: str | Path, reason: str) -> None:
         receipt = state.read_json(receipt_file)
         if receipt.get("status") != "starting":
             return
-        eng_dir = receipt_file.resolve().parents[2]
+        stored_eng_dir = str(receipt.get("eng_dir") or "").strip()
+        eng_dir = Path(stored_eng_dir) if stored_eng_dir else receipt_file.resolve().parents[2]
         command_text = str(receipt.get("command") or "").strip()
         abandoned = {
             **receipt,
@@ -486,6 +520,7 @@ def abandon_execution(receipt_path: str | Path, reason: str) -> None:
                 -1,
                 receipt_file.relative_to(eng_dir).as_posix(),
                 status="abandoned",
+                execution_id=str(receipt.get("audit_id") or "") or None,
             )
         state.atomic_json(receipt_file, abandoned)
 

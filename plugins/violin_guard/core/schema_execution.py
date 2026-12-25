@@ -41,12 +41,15 @@ class HeartbeatDoneArgsModel(BaseModel):
 
 
 class ExecArgsModel(BaseModel):
-    """Authorize and execute one target command using any installed non-interactive Kali/Parrot CLI tool; there is no binary allowlist. Commands execute under POSIX shell (/bin/sh, dash on Debian/Ubuntu containers). Builtins like 'source' do not exist in POSIX shell ('source: not found'); use '. vars.sh' or 'export $(cat vars.sh)' / 'export $(grep -v "^#" vars.sh | xargs)' to load session variables. Multi-command syntax (&&, ;) is supported, but bash-isms (source, [[ ]], <()) will fail. Requires one unambiguous [~] PTT task. Scope, phase, hypothesis, history, evidence, timeout, and sync gates still apply, and runtime requirements such as installation, root, hardware, services, GUI, or a TTY are not bypassed. The tool appends exact command history but never updates PTT progress. Hard BLOCK and sync_required never create a process."""
+    """Authorize and execute one target command using any installed non-interactive Kali/Parrot CLI tool; there is no binary allowlist. Commands execute under POSIX shell (/bin/sh, dash on Debian/Ubuntu containers). Builtins like 'source' do not exist in POSIX shell ('source: not found'); use '. vars.sh' or 'export $(cat vars.sh)' / 'export $(grep -v "^#" vars.sh | xargs)' to load session variables. Multi-command syntax (&&, ;) is supported, but bash-isms (source, [[ ]], <()) will fail. Bare curl calls may have '-i' injected on stdout (or '-w' when writing body to a file) and wget may have '-S' injected (see requested_command/command_note in the result). Requires one unambiguous [~] PTT task. Scope, phase, hypothesis, history, evidence, timeout, and sync gates still apply, and runtime requirements such as installation, root, hardware, services, GUI, or a TTY are not bypassed. The tool appends exact command history but never updates PTT progress. Hard BLOCK and sync_required never create a process."""
 
     model_config = ConfigDict(extra="forbid")
 
     eng_dir: str
-    scope: str = ""
+    scope: str = Field(
+        "",
+        description="Optional filesystem path to scope.yaml; omit to use the engagement's canonical scope/scope.yaml",
+    )
     phase: str
     command: str = Field(
         ..., description="Exact on-target command for any installed CLI executable"
@@ -187,6 +190,23 @@ class ExecBurstArgsModel(BaseModel):
             "only files that command actually wrote and sealed. Pair each cited file with "
             "that command's receipt when calling violin_submit_finding; a requested output "
             "that was not written is not authenticated evidence."
+        ),
+    )
+    background: bool = Field(
+        False,
+        description=(
+            "run the burst in a tracked background job and return immediately with a "
+            "burst_id instead of blocking on the foreground budget"
+        ),
+    )
+    max_parallel: int = Field(
+        1,
+        ge=1,
+        le=16,
+        description=(
+            "Maximum concurrent commands within the engagement target concurrency limit. "
+            "Requires omitting burst-level evidence_outputs when > 1 (keep max_parallel=1 "
+            "when declaring shared evidence_outputs)."
         ),
     )
 

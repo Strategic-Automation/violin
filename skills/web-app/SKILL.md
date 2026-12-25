@@ -4,9 +4,9 @@ description: "Web application testing: injection and client-side flaws."
 version: 2.0.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, web, owasp, injection, client-side]
     related_skills: [pentest, identity-auth, api-testing, business-logic]
 ---

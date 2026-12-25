@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from ...core.commands.targets import extract_target_candidates
 from ..runtime_state import (
     ExecutionAccount,
     HeartbeatState,
+    LaneState,
     LastCheck,
     PendingBatch,
     PendingCommand,
@@ -23,6 +25,7 @@ from ..runtime_state import (
 from .runtime import (
     _RUNTIME_FILE,
     COMMAND_INTERVAL,
+    DEFAULT_LANE,
     DEFAULT_SYNC_CREDIT,
     PHASE_SYNC_CREDIT,
     _mutate_runtime,
@@ -32,15 +35,19 @@ from .runtime import (
     clear_pending_sync,
     commit_execution_start,
     get_heartbeat_reason,
+    get_lane,
     get_pending_sync,
     has_heartbeat_pending,
     has_pending_sync,
     has_reserved_sync_credit,
+    list_active_lanes,
     read_counts,
     rebind_pending_sync,
+    register_lane,
     release_reserved_sync_credit,
     reserve_sync_credit,
     set_heartbeat_pending,
+    stop_lane,
     sync_credit_limit,
     sync_credit_remaining,
     tick_message,
@@ -66,6 +73,7 @@ from .storage import (
 
 __all__ = [
     "COMMAND_INTERVAL",
+    "DEFAULT_LANE",
     "DEFAULT_SYNC_CREDIT",
     "PHASE_SYNC_CREDIT",
     "MAX_BURST_COMMANDS",
@@ -92,6 +100,7 @@ __all__ = [
     "mutate_json",
     "ExecutionAccount",
     "HeartbeatState",
+    "LaneState",
     "LastCheck",
     "PendingBatch",
     "PendingCommand",
@@ -110,6 +119,10 @@ __all__ = [
     "has_reserved_sync_credit",
     "get_pending_sync",
     "rebind_pending_sync",
+    "register_lane",
+    "stop_lane",
+    "get_lane",
+    "list_active_lanes",
     "set_heartbeat_pending",
     "clear_heartbeat_pending",
     "has_heartbeat_pending",
@@ -153,7 +166,10 @@ def _recorded_findings(eng_dir: Path) -> int:
 
     try:
         return len(findings.load_findings(eng_dir))
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError) as exc:
+        logging.getLogger(__name__).warning(
+            "failed to load findings for progress count in %s: %s", eng_dir, exc
+        )
         return 0
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import re
 import subprocess
 import threading
@@ -21,6 +22,7 @@ from ..core.evidence.receipt_integrity import (
     seal_execution_receipt,
     verify_runtime_receipt,
 )
+from . import execution_concurrency
 from .execution_support import (
     ACTIVE_BACKGROUND_STATES,
     MAX_OUTPUT_BYTES,
@@ -35,6 +37,8 @@ from .execution_support import (
     _terminate_tracked_process,
     _utc_now,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _safe_exit_code(terminal: dict[str, Any]) -> int:
@@ -75,6 +79,11 @@ def _finalize_execution(
     """
     with state.lock_file(manifest_path):
         record = state.read_json(manifest_path)
+        # Every terminal path lands here, so the engagement target slot is
+        # released exactly once for the execution, whether it finished in the
+        # foreground, was reaped by the background monitor, or recovered as
+        # lost/timed-out by status()/cancel().
+        execution_concurrency.release_slot(engagement, str(record.get("execution_id") or ""))
         if record.get("history_recorded"):
             return _attach_unproduced_diagnostics(record)
         if record.get("receipt_kind") == "execution" or any(
@@ -111,6 +120,13 @@ def _finalize_execution(
                     stderr_p.unlink()
                 record.setdefault("evidence_paths", {})["stderr"] = None
         record["declared_evidence_outputs"] = _produced_outputs(engagement, record)
+        empty_outputs = [
+            rel
+            for rel in record["declared_evidence_outputs"]
+            if (engagement / rel).is_file() and (engagement / rel).stat().st_size == 0
+        ]
+        if empty_outputs:
+            record["empty_evidence_outputs"] = empty_outputs
         record["terminal"] = terminal
         state.atomic_json(manifest_path, record)
         command = str(record.get("command") or "")
@@ -147,6 +163,58 @@ def _finalize_execution(
         return receipt
 
 
+def _watch_process(
+    proc: subprocess.Popen,
+    *,
+    manifest_path: Path,
+    stdout_path: Path,
+    stderr_path: Path,
+    deadline: float,
+    poll_interval: float = 0.05,
+    manifest_interval: float = 0.5,
+    stdout_file: Any = None,
+    stderr_file: Any = None,
+    terminate_fn: Any = None,
+) -> tuple[str, int]:
+    """Wait for ``proc`` enforcing deadline every tick and debouncing disk polling."""
+    terminator = terminate_fn or _terminate_process
+    status_name = "completed"
+    last_manifest_read = -1.0
+    while proc.poll() is None:
+        now = time.monotonic()
+        if now >= deadline:
+            status_name = "timed_out"
+            terminator(proc)
+            break
+        if last_manifest_read < 0 or now - last_manifest_read >= manifest_interval:
+            last_manifest_read = now
+            try:
+                current = state.read_json(manifest_path)
+            except (OSError, ValueError) as exc:
+                _LOGGER.warning("transient manifest read error during watch: %s", exc)
+                current = {}
+            if current.get("cancel_requested"):
+                status_name = "cancelled"
+                terminator(proc)
+                break
+            if stdout_file is not None:
+                stdout_file.flush()
+            if stderr_file is not None:
+                stderr_file.flush()
+            with contextlib.suppress(OSError):
+                if stdout_path.stat().st_size + stderr_path.stat().st_size > MAX_OUTPUT_BYTES:
+                    status_name = "output_limited"
+                    terminator(proc)
+                    break
+        time.sleep(poll_interval)
+    try:
+        exit_code = proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        terminator(proc)
+        exit_code = proc.wait(timeout=5)
+    return status_name, exit_code
+
+
 def _monitor_background(
     proc: subprocess.Popen,
     *,
@@ -154,33 +222,23 @@ def _monitor_background(
     manifest_path: Path,
     stdout_path: Path,
     stderr_path: Path,
-    timeout: int,
+    timeout: int | None = None,
+    deadline: float | None = None,
     output_locks: _EvidenceOutputLocks,
 ) -> None:
     try:
-        deadline = time.monotonic() + timeout
-        status_name = "completed"
-        while proc.poll() is None:
-            current = state.read_json(manifest_path)
-            if current.get("cancel_requested"):
-                status_name = "cancelled"
-                _terminate_process(proc)
-                break
-            if time.monotonic() >= deadline:
-                status_name = "timed_out"
-                _terminate_process(proc)
-                break
-            with contextlib.suppress(OSError):
-                if stdout_path.stat().st_size + stderr_path.stat().st_size > MAX_OUTPUT_BYTES:
-                    status_name = "output_limited"
-                    _terminate_process(proc)
-                    break
-            time.sleep(0.1)
-        try:
-            exit_code = proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            _terminate_process(proc)
-            exit_code = proc.wait(timeout=5)
+        effective_deadline = (
+            deadline if deadline is not None else time.monotonic() + int(timeout or 0)
+        )
+        status_name, exit_code = _watch_process(
+            proc,
+            manifest_path=manifest_path,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            deadline=effective_deadline,
+            poll_interval=0.1,
+            manifest_interval=0.5,
+        )
         if status_name == "completed" and exit_code != 0:
             status_name = "completed_with_error"
         _finalize_execution(
@@ -192,6 +250,21 @@ def _monitor_background(
             cancelled=status_name == "cancelled",
             output_limited=status_name == "output_limited",
         )
+    except Exception as exc:
+        _LOGGER.exception("background monitor failed for %s: %s", manifest_path, exc)
+        try:
+            _terminate_process(proc)
+        except OSError as term_exc:
+            _LOGGER.warning("failed terminating orphaned background process: %s", term_exc)
+        try:
+            _finalize_execution(
+                engagement=engagement,
+                manifest_path=manifest_path,
+                exit_code=-1,
+                status_name="failed_to_track",
+            )
+        except Exception:
+            _LOGGER.exception("failed finalizing errored background monitor %s", manifest_path)
     finally:
         output_locks.release()
 
@@ -230,6 +303,8 @@ def _start_background_monitor(
     output_locks: _EvidenceOutputLocks,
     stdout_preview: str = "",
     stderr_preview: str = "",
+    deadline: float | None = None,
+    finalize_on_error: bool = True,
 ) -> dict[str, Any]:
     remaining, consumed, _, _ = accounting
     monitor = threading.Thread(
@@ -241,6 +316,7 @@ def _start_background_monitor(
             "stdout_path": stdout_path,
             "stderr_path": stderr_path,
             "timeout": timeout,
+            "deadline": deadline,
             "output_locks": output_locks,
         },
         daemon=True,
@@ -249,19 +325,25 @@ def _start_background_monitor(
     try:
         monitor.start()
     except Exception:
-        # The monitor thread could not be created (e.g. resource exhaustion or
-        # interpreter shutdown). The subprocess is already running but untracked,
-        # so terminate it and finalize the receipt here rather than orphaning it.
-        # Re-raise so the caller's outer handler records the failure consistently.
-        with contextlib.suppress(Exception):
+        # Terminate the untracked subprocess. Direct callers default to finalizing
+        # here; ``execution_process._execute`` passes ``finalize_on_error=False``
+        # so it can append executor error diagnostics to stderr and seal ONCE.
+        try:
             _terminate_process(proc)
-        with contextlib.suppress(Exception):
-            _finalize_execution(
-                engagement=engagement,
-                manifest_path=manifest_path,
-                exit_code=-1,
-                status_name="failed_to_track",
-            )
+        except OSError as exc:
+            _LOGGER.warning("failed terminating process after monitor.start error: %s", exc)
+        if finalize_on_error:
+            try:
+                _finalize_execution(
+                    engagement=engagement,
+                    manifest_path=manifest_path,
+                    exit_code=-1,
+                    status_name="failed_to_track",
+                )
+            except Exception:
+                _LOGGER.exception(
+                    "failed finalizing manifest %s after monitor.start error", manifest_path
+                )
         raise
     output_locks.transfer()
     return {
@@ -294,6 +376,43 @@ def _finalize_from_refreshed(
     return _attach_unproduced_diagnostics(refreshed)
 
 
+def _reconcile_active_process(
+    engagement: Path,
+    manifest_path: Path,
+    record: dict[str, Any],
+    *,
+    active_statuses: set[str],
+) -> dict[str, Any]:
+    """Reconcile a live/starting tracked process against OS state and deadline."""
+    proc = _matching_process(record)
+    if proc is not None:
+        if _deadline_expired(record):
+            _terminate_tracked_process(proc)
+            _reconcile_execution_accounting(engagement, record)
+            return _finalize_execution(
+                engagement=engagement,
+                manifest_path=manifest_path,
+                exit_code=-1,
+                status_name="timed_out",
+                timed_out=True,
+            )
+        return record
+    # A live monitor may be finalizing a normally exited process as status observes
+    # its PID disappear; allow a brief grace window before marking it lost.
+    time.sleep(0.1)
+    with state.lock_file(manifest_path):
+        refreshed = state.read_json(manifest_path)
+    if refreshed.get("status") not in active_statuses:
+        return _finalize_from_refreshed(engagement, manifest_path, refreshed)
+    _reconcile_execution_accounting(engagement, record)
+    return _finalize_execution(
+        engagement=engagement,
+        manifest_path=manifest_path,
+        exit_code=-1,
+        status_name="lost",
+    )
+
+
 def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
     engagement = _resolve_engagement(eng_dir)
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", execution_id):
@@ -301,11 +420,8 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
     manifest_path = _find_execution_manifest(engagement, execution_id)
     if not manifest_path:
         raise ValueError("execution not found")
-    # Background finalization replaces this file atomically while status calls
-    # may arrive from another thread. On Windows, reading during the replace
-    # can transiently raise an OSError, which read_json intentionally maps to
-    # an empty document. Serialize the read with the finalizer's lock so a
-    # tracked execution is never misreported as missing.
+    # Serialize the read with the finalizer's lock so status calls never observe
+    # a half-finalized manifest or race a Windows atomic replace.
     with state.lock_file(manifest_path):
         record = state.read_json(manifest_path)
     if not record:
@@ -337,35 +453,22 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
                 record = updated
     if record.get("status") == "starting":
         if record.get("pid"):
-            proc = _matching_process(record)
-            if proc is not None:
-                if _deadline_expired(record):
-                    _terminate_tracked_process(proc)
-                    _reconcile_execution_accounting(engagement, record)
-                    return _finalize_execution(
-                        engagement=engagement,
-                        manifest_path=manifest_path,
-                        exit_code=-1,
-                        status_name="timed_out",
-                        timed_out=True,
-                    )
-                return _attach_unproduced_diagnostics(record)
-            time.sleep(0.1)
-            with state.lock_file(manifest_path):
-                refreshed = state.read_json(manifest_path)
-            if refreshed.get("status") != "starting":
-                return _finalize_from_refreshed(engagement, manifest_path, refreshed)
-        else:
-            # A persisted intent without a process identity is ambiguous after a
-            # short launch window. Charge it conservatively before recording lost.
-            intent_at = record.get("intent_at") or record.get("started_at")
-            if isinstance(intent_at, str):
-                with contextlib.suppress(ValueError):
-                    age = datetime.now(UTC) - datetime.fromisoformat(
-                        intent_at.replace("Z", "+00:00")
-                    )
-                    if age < timedelta(seconds=5):
-                        return _attach_unproduced_diagnostics(record)
+            return _attach_unproduced_diagnostics(
+                _reconcile_active_process(
+                    engagement,
+                    manifest_path,
+                    record,
+                    active_statuses={"starting"},
+                )
+            )
+        # A persisted intent without a process identity is ambiguous after a
+        # short launch window. Charge it conservatively before recording lost.
+        intent_at = record.get("intent_at") or record.get("started_at")
+        if isinstance(intent_at, str):
+            with contextlib.suppress(ValueError):
+                age = datetime.now(UTC) - datetime.fromisoformat(intent_at.replace("Z", "+00:00"))
+                if age < timedelta(seconds=5):
+                    return _attach_unproduced_diagnostics(record)
         _reconcile_execution_accounting(engagement, record)
         return _finalize_execution(
             engagement=engagement,
@@ -374,34 +477,12 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
             status_name="lost",
         )
     if record.get("status") in {"running", "ready"}:
-        proc = _matching_process(record)
-        if proc is None:
-            # A live monitor can be finalizing a normally exited process at
-            # the same moment status observes that its PID has disappeared.
-            # Give that atomic writer a short opportunity before classifying
-            # an untracked process as lost (important after application restart).
-            time.sleep(0.1)
-            with state.lock_file(manifest_path):
-                refreshed = state.read_json(manifest_path)
-            if refreshed.get("status") not in {"running", "ready"}:
-                return _finalize_from_refreshed(engagement, manifest_path, refreshed)
-            _reconcile_execution_accounting(engagement, record)
-            record = _finalize_execution(
-                engagement=engagement,
-                manifest_path=manifest_path,
-                exit_code=-1,
-                status_name="lost",
-            )
-        elif _deadline_expired(record):
-            _terminate_tracked_process(proc)
-            _reconcile_execution_accounting(engagement, record)
-            record = _finalize_execution(
-                engagement=engagement,
-                manifest_path=manifest_path,
-                exit_code=-1,
-                status_name="timed_out",
-                timed_out=True,
-            )
+        record = _reconcile_active_process(
+            engagement,
+            manifest_path,
+            record,
+            active_statuses={"running", "ready"},
+        )
     return _attach_unproduced_diagnostics(record)
 
 

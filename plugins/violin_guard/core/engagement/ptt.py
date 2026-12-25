@@ -11,13 +11,14 @@ from pathlib import Path
 
 from ...core.engagement.markdown_structure import (
     MarkdownBlock,
+    escape_table_cell,
     iter_markdown_blocks,
     pipe_cells,
     pipe_positions,
     read_markdown,
     update_pipe_row,
 )
-from ...core.engagement.phases import Phase, normalize_phase
+from ...core.engagement.phases import Phase, canonical_phase_key, normalize_phase
 from ...core.engagement.state import atomic_text
 from ..results import GuardResult
 
@@ -25,8 +26,10 @@ __all__ = [
     "PttTask",
     "PttValidationResult",
     "parse_ptt",
+    "parse_ptt_from_text",
     "validate_ptt",
     "find_active_task",
+    "find_task_by_id",
     "task_matches_phase",
     "update_task",
     "update_tasks",
@@ -72,11 +75,16 @@ class PttValidationResult:
         return GuardResult(errors=self.errors, warnings=self.warnings).exit_code()
 
 
+def parse_ptt_from_text(source: str) -> list[PttTask]:
+    """Parse task rows from Markdown text inside recognized phase sections."""
+    return [task for task, _line_index in _ptt_rows(source)]
+
+
 def parse_ptt(path: Path) -> list[PttTask]:
     """Parse task rows from pipe tables inside recognized phase sections."""
     if not path.exists():
         return []
-    return [task for task, _line_index in _ptt_rows(read_markdown(path))]
+    return parse_ptt_from_text(read_markdown(path))
 
 
 def _phase_from_heading(heading_text: str, level: int) -> str | None:
@@ -84,10 +92,7 @@ def _phase_from_heading(heading_text: str, level: int) -> str | None:
         return None
     raw_phase = heading_text.partition(":")[2].strip()
     raw_phase = _PAREN_SPLIT_RE.split(raw_phase, maxsplit=1)[0].strip()
-    try:
-        return normalize_phase(raw_phase).value
-    except ValueError:
-        return raw_phase.upper().replace("-", "_").replace(" ", "_")
+    return canonical_phase_key(raw_phase)
 
 
 def _phase_tables(
@@ -152,8 +157,17 @@ def _ptt_rows(source: str) -> list[tuple[PttTask, int]]:
     return rows
 
 
-def validate_ptt(tasks: list[PttTask]) -> PttValidationResult:
-    """Validate PTT tasks."""
+def validate_ptt(
+    tasks: list[PttTask], *, owned_active_tasks: set[str] | None = None
+) -> PttValidationResult:
+    """Validate PTT tasks.
+
+    With no ``owned_active_tasks`` the single-lane contract holds: exactly one
+    active ``[~]`` task is required. When ``owned_active_tasks`` is supplied
+    (multi-lane mode) any number of concurrent lanes may hold an active task, but
+    *every* ``[~]`` row's id must be owned by a lane or by the reviewing caller -
+    an unowned extra active task is rejected fail-closed.
+    """
     result = PttValidationResult(tasks=tasks)
     active_count = 0
     seen_ids = set()
@@ -177,14 +191,38 @@ def validate_ptt(tasks: list[PttTask]) -> PttValidationResult:
         if not task.title.strip():
             result.add_error(f"{task.id}: empty title")
 
-    if active_count == 0:
-        result.add_error(
-            "no active task ([~]) — exactly one required; use violin_record_ptt to open or reuse one"
-        )
-    elif active_count > 1:
-        result.add_error(f"multiple active tasks ({active_count}) — exactly one required")
+    if owned_active_tasks is None:
+        if active_count == 0:
+            result.add_error(
+                "no active task ([~]) — exactly one required; use violin_record_ptt to open or reuse one"
+            )
+        elif active_count > 1:
+            result.add_error(f"multiple active tasks ({active_count}) — exactly one required")
+    else:
+        owned = {str(task_id) for task_id in owned_active_tasks}
+        active_ids = [task.id for task in tasks if task.status == "[~]"]
+        unowned = [task_id for task_id in active_ids if task_id not in owned]
+        if not active_ids:
+            result.add_error(
+                "no active task ([~]) — at least one lane-owned active task is required"
+            )
+        if unowned:
+            result.add_error(
+                "active [~] task(s) not owned by an active lane: " + ", ".join(sorted(unowned))
+            )
 
     return result
+
+
+def find_task_by_id(tasks: list[PttTask], task_id: str) -> PttTask | None:
+    """Return the task with the given id, or ``None`` when absent."""
+    wanted = str(task_id or "").strip()
+    if not wanted:
+        return None
+    for task in tasks:
+        if task.id == wanted:
+            return task
+    return None
 
 
 def find_active_task(tasks: list[PttTask]) -> PttTask | None:
@@ -231,7 +269,10 @@ def update_tasks(path: Path, updates: dict[str, tuple[str, str]]) -> dict[str, P
         status, note = normalized[task_id]
         lines[target_idx] = _replace_task_row(lines[target_idx], status, note)
 
-    candidate = "".join(lines)
+    candidate = _sync_summary_bullets(
+        "".join(lines),
+        {task.id: task.status for task, _ in _ptt_rows("".join(lines))},
+    )
     candidate_tasks = [task for task, _ in _ptt_rows(candidate) if task.id in normalized]
     if len(candidate_tasks) != len(normalized) or any(
         (task.status, task.note) != normalized[task.id] for task in candidate_tasks
@@ -239,7 +280,7 @@ def update_tasks(path: Path, updates: dict[str, tuple[str, str]]) -> dict[str, P
         raise ValueError("PTT update would lose a task or note; refusing to write")
 
     atomic_text(path, candidate)
-    tasks = sync_ptt(path)
+    tasks = parse_ptt(path)
     result = {task.id: task for task in tasks if task.id in normalized}
     if len(result) != len(normalized):
         raise RuntimeError("internal error: updated PTT tasks were not found after rewrite")
@@ -263,7 +304,7 @@ def _replace_task_row(line: str, status: str, note: str) -> str:
     if cell_count < 4:
         raise ValueError("PTT row must contain at least four columns")
     updated = _replace_pipe_cell(line, 1, status)
-    return _replace_pipe_cell(updated, cell_count - 1, note.replace("|", "\\|"))
+    return _replace_pipe_cell(updated, cell_count - 1, escape_table_cell(note))
 
 
 def update_task(path: Path, task_id: str, status: str, note: str) -> PttTask:
@@ -298,8 +339,8 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
     ]
     if phase_heading is None:
         newline = "\r\n" if "\r\n" in content else "\n"
-        clean_title = title.strip().replace("|", "\\|").replace("\n", " ")
-        clean_note = note.strip().replace("|", "\\|").replace("\n", " ")
+        clean_title = escape_table_cell(title)
+        clean_note = escape_table_cell(note)
         separator = ""
         if content and not content.endswith(newline + newline):
             separator = newline if content.endswith(newline) else newline + newline
@@ -313,8 +354,12 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
             + f"| {task_id} | [ ] | {clean_title} | {clean_note} |"
             + newline
         )
-        atomic_text(path, content + addition)
-        sync_ptt(path)
+        candidate = content + addition
+        candidate = _sync_summary_bullets(
+            candidate,
+            {task.id: task.status for task, _ in _ptt_rows(candidate)},
+        )
+        atomic_text(path, candidate)
         return next(task for task in parse_ptt(path) if task.id == task_id)
     if len(tables) != 1:
         raise ValueError(f"phase {canonical_phase} must contain exactly one Markdown task table")
@@ -327,7 +372,7 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
         raise ValueError(f"phase {canonical_phase} task table must have at least four columns")
 
     def clean_cell(value: str) -> str:
-        return value.strip().replace("|", "\\|").replace("\n", " ")
+        return escape_table_cell(value)
 
     cells = [task_id, "[ ]", clean_cell(title)]
     cells.extend([""] * (column_count - 4))
@@ -336,9 +381,44 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
     if table_end > 0 and not lines[table_end - 1].endswith(("\n", "\r")):
         lines[table_end - 1] += newline
     lines.insert(table_end, "| " + " | ".join(cells) + " |" + newline)
-    atomic_text(path, "".join(lines))
-    sync_ptt(path)
+    candidate = "".join(lines)
+    candidate = _sync_summary_bullets(
+        candidate,
+        {task.id: task.status for task, _ in _ptt_rows(candidate)},
+    )
+    atomic_text(path, candidate)
     return next(task for task in parse_ptt(path) if task.id == task_id)
+
+
+_SUMMARY_BULLET_RE = re.compile(
+    r"^(?P<prefix>\s*-\s*)(?P<status>\[[ x~!-]\])(?P<rest>\s+(?P<id>PT-[\w-]+)\b.*)"
+)
+
+
+def _sync_summary_bullets(content: str, task_statuses: dict[str, str]) -> str:
+    """Return ``content`` with top-level summary checklist items synced in memory."""
+    if not task_statuses:
+        return content
+    lines = content.splitlines(keepends=True)
+    blocks = list(iter_markdown_blocks(content))
+    summary_end = min(
+        (heading.start for heading in blocks if heading.kind == "heading" and heading.level >= 2),
+        default=len(lines),
+    )
+    modified = False
+    for i, line in enumerate(lines[:summary_end]):
+        if any(block.kind == "protected" and block.start <= i < block.end for block in blocks):
+            continue
+        m = _SUMMARY_BULLET_RE.match(line)
+        if m:
+            t_id = m.group("id")
+            if t_id in task_statuses:
+                new_status = task_statuses[t_id]
+                new_line = line[: m.start("status")] + new_status + line[m.end("status") :]
+                if new_line != line:
+                    lines[i] = new_line
+                    modified = True
+    return "".join(lines) if modified else content
 
 
 def sync_ptt(path: Path) -> list[PttTask]:
@@ -348,36 +428,9 @@ def sync_ptt(path: Path) -> list[PttTask]:
     tasks = parse_ptt(path)
     if not tasks:
         return []
-    task_statuses = {task.id: task.status for task in tasks}
-
     content = read_markdown(path)
-    lines = content.splitlines(keepends=True)
-    blocks = list(iter_markdown_blocks(content))
-    summary_end = min(
-        (heading.start for heading in blocks if heading.kind == "heading" and heading.level >= 2),
-        default=len(lines),
-    )
-    modified = False
-
-    bullet_re = re.compile(
-        r"^(?P<prefix>\s*-\s*)(?P<status>\[[ x~!-]\])(?P<rest>\s+(?P<id>PT-[\w-]+)\b.*)"
-    )
-    for i, line in enumerate(lines[:summary_end]):
-        if any(block.kind == "protected" and block.start <= i < block.end for block in blocks):
-            continue
-        m = bullet_re.match(line)
-        if m:
-            t_id = m.group("id")
-            if t_id in task_statuses:
-                new_status = task_statuses[t_id]
-                status_start = m.start("status")
-                status_end = m.end("status")
-                new_line = line[:status_start] + new_status + line[status_end:]
-                if new_line != line:
-                    lines[i] = new_line
-                    modified = True
-
-    if modified:
-        atomic_text(path, "".join(lines))
+    updated = _sync_summary_bullets(content, {task.id: task.status for task in tasks})
+    if updated != content:
+        atomic_text(path, updated)
         tasks = parse_ptt(path)
     return tasks

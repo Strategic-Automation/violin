@@ -40,7 +40,7 @@ def parse_http_observations(content: str) -> tuple[HTTPObservation, ...]:
         candidate = line.strip()
         if not candidate.startswith("{"):
             continue
-        with contextlib.suppress(json.JSONDecodeError, TypeError, ValueError):
+        with contextlib.suppress(json.JSONDecodeError, KeyError, TypeError, ValueError):
             value = json.loads(candidate)
             if not isinstance(value, dict) or value.get("type") != "http_observation":
                 continue
@@ -79,12 +79,18 @@ def parse_http_statuses(content: str) -> tuple[int, ...]:
                 if 100 <= status <= 599:
                     statuses.append(status)
             continue
-        # curl -w 'HTTPCODE:%{http_code}' form: HTTPCODE:200
-        if parts[0].upper().startswith("HTTPCODE:"):
-            with contextlib.suppress(ValueError):
-                status = int(parts[0].split(":")[-1])
-                if 100 <= status <= 599:
-                    statuses.append(status)
+        # curl -w 'HTTPCODE:%{http_code}' or '<label>:%{http_code}' (no space after colon,
+        # so HTTP headers like `Content-Length: 200` never match).
+        label_status = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*:(\d{3})", parts[0])
+        if label_status and _is_status_code_token(label_status.group(1)):
+            statuses.append(int(label_status.group(1)))
+            continue
+        # curl -w 'attempt=$i http_code=%{http_code} ...' key=value burst form.
+        kv_status = re.search(
+            r"\b(?:http_code|status_code|status|code)=(\d{3})\b", line, re.IGNORECASE
+        )
+        if kv_status and _is_status_code_token(kv_status.group(1)):
+            statuses.append(int(kv_status.group(1)))
             continue
         # Scripted-client print form: `LABEL (200, '{...}')` or `(200, ...)` —
         # python-repr status tuple printed by a urllib/requests probe script.
@@ -116,9 +122,16 @@ def parse_http_statuses(content: str) -> tuple[int, ...]:
         # metadata and must never be read as observed statuses.
         if _HEADER_LINE.match(line.strip()):
             continue
+        # Pipe-delimited burst form: evidence saved as "| 401 | 401 | ..." from
+        # a shell loop. Split the delimiters so every status is counted.
+        if "|" in line.strip():
+            pipe_tokens = [token.strip() for token in line.split("|") if token.strip()]
+            if len(pipe_tokens) >= 2 and all(_is_status_code_token(token) for token in pipe_tokens):
+                statuses.extend(int(token) for token in pipe_tokens)
+                continue
         # Bare form: a line of only 3-digit HTTP status codes (100-599),
         # e.g. `-w '%{http_code} '` on a rapid burst probe: "401 401 401 ...".
-        if all(_is_status_code_token(token) for token in parts):
+        if len(parts) >= 2 and all(_is_status_code_token(token) for token in parts):
             statuses.extend(int(token) for token in parts)
             continue
         # Labeled burst form: `-w "req $i %{http_code}\\n"` emits "req 1 401".

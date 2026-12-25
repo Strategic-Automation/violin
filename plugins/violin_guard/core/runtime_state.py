@@ -1,4 +1,10 @@
-"""Versioned executor state for Violin 4.0 engagements."""
+"""Versioned executor state for Violin 4.0 engagements.
+
+Schema v2 adds lane-partitioned sync state (``lanes``) on top of the original
+single-lane document. Every v1 document remains readable: its single ``sync``
+partition is preserved verbatim and the missing ``lanes`` map simply defaults to
+empty, so single-lane engagements are byte-for-byte unaffected.
+"""
 
 from __future__ import annotations
 
@@ -85,18 +91,43 @@ class SyncState(_StateModel):
     execution_accounts: dict[str, ExecutionAccount] = Field(default_factory=dict)
 
 
+class LaneState(_StateModel):
+    """One concurrent subagent lane's isolated sync partition.
+
+    The implicit single-lane engagement ("default") is represented by the
+    top-level ``RuntimeState.sync``; ``LaneState`` entries exist only for
+    explicitly registered non-default lanes.
+    """
+
+    lane_id: str
+    session_id: str = ""
+    task_id: str | None = None
+    role: str = "default"
+    sync: SyncState = Field(default_factory=SyncState)
+    status: Literal["active", "stopped"] = "active"
+    updated_at: str = ""
+
+
 class RuntimeState(_StateModel):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 2
     sync: SyncState = Field(default_factory=SyncState)
     counts: CountsState = Field(default_factory=CountsState)
     heartbeat: HeartbeatState = Field(default_factory=HeartbeatState)
+    lanes: dict[str, LaneState] = Field(default_factory=dict)
 
 
 _LEGACY_FILES = ("sync.json", "counts.json", "heartbeat.json")
 
 
 def load_runtime_state(path: Path) -> RuntimeState:
-    """Load v4 state, reject legacy state, or return clean-engagement defaults."""
+    """Load v4 state, reject legacy state, or return clean-engagement defaults.
+
+    Both schema v1 (single-lane) and v2 (lane-partitioned) documents load. A v1
+    document is migrated in memory to v2 with an empty ``lanes`` map while its
+    top-level ``sync`` state is preserved intact. Any other schema version,
+    malformed JSON, or a document that fails the typed boundary is rejected
+    fail-closed.
+    """
     legacy = [name for name in _LEGACY_FILES if (path.parent / name).exists()]
     if legacy:
         names = ", ".join(legacy)
@@ -107,9 +138,14 @@ def load_runtime_state(path: Path) -> RuntimeState:
 
     if path.exists():
         try:
-            return RuntimeState.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
+            state = RuntimeState.model_validate_json(path.read_text(encoding="utf-8"), strict=True)
         except (OSError, json.JSONDecodeError, ValidationError) as exc:
             raise RuntimeStateError(f"runtime state is malformed or unsupported: {exc}") from exc
+        if state.schema_version == 1:
+            # Migrate the legacy single-lane document in memory; the next write
+            # persists it as v2. The top-level `sync` partition is untouched.
+            state = state.model_copy(update={"schema_version": 2})
+        return state
     return RuntimeState()
 
 

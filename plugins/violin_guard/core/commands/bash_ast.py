@@ -41,6 +41,73 @@ _INTERPRETER_CODE_FLAGS: dict[str, tuple[str, ...]] = {
     "awk": ("-f",),
 }
 
+# Transparency wrappers that may precede the real command.
+_WRAPPER_COMMANDS = frozenset(
+    {"command", "env", "exec", "nice", "nohup", "setsid", "sudo", "time", "timeout"}
+)
+
+_ASSIGNMENT_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
+_WINDOWS_PATH_RE = re.compile(r"^[A-Za-z]:\\")
+_ESCAPED_CHAR_RE = re.compile(r"\\(.)")
+_PIPE_OP_RE = re.compile(r"(?<!\|)\|(?!\|)")
+_TIMEOUT_DURATION_RE = re.compile(r"\d+(?:\.\d+)?[smhd]?")
+
+
+def canonical_command_name(token: str) -> str:
+    """Return a bare, lower-case command name from one shell word.
+
+    Handles quotes (``"curl"``), full paths (``/usr/bin/curl`` or
+    ``C:\\Windows\\System32\\curl.exe``), Windows ``.exe`` suffix, and backslash
+    escaping (``c\\url``, ``s\\h``).
+    """
+    cleaned = token.strip().strip("'\"")
+    if _WINDOWS_PATH_RE.match(cleaned):
+        base = cleaned.rsplit("\\", 1)[-1]
+    else:
+        cleaned = _ESCAPED_CHAR_RE.sub(r"\1", cleaned)
+        base = cleaned.rsplit("/", 1)[-1]
+    if base.lower().endswith(".exe"):
+        base = base[:-4]
+    return base.lower()
+
+
+def resolve_effective_command(words: list[str]) -> str:
+    """Resolve the real command a segment runs, skipping transparency wrappers.
+
+    ``sudo -E bash`` -> ``bash``; ``env FOO=bar sh`` -> ``sh``; ``nohup curl ...``
+    -> ``curl``; ``/usr/bin/curl`` -> ``curl``; ``timeout 30 bash`` -> ``bash``.
+    """
+    index = 0
+    while index < len(words):
+        token = words[index]
+        if (
+            "=" in token
+            and not token.startswith("-")
+            and not token.startswith("/")
+            and _ASSIGNMENT_RE.match(token)
+        ):
+            index += 1
+            continue
+        name = canonical_command_name(token)
+        if not name:
+            index += 1
+            continue
+        if name in _WRAPPER_COMMANDS:
+            wrapper = name
+            index += 1
+            while index < len(words):
+                following = words[index].strip().strip("'\"")
+                if following.startswith("-") or _ASSIGNMENT_RE.match(following):
+                    index += 1
+                    continue
+                if wrapper == "timeout" and _TIMEOUT_DURATION_RE.fullmatch(following):
+                    index += 1
+                    continue
+                break
+            continue
+        return name
+    return ""
+
 
 @dataclass
 class CommandSegment:
@@ -48,6 +115,16 @@ class CommandSegment:
     words: list[str] = field(default_factory=list)
     executable: str = ""
     redirects: list[str] = field(default_factory=list)
+    span: tuple[int, int] | None = None
+    next_operator: str = ""
+    in_substitution: bool = False
+    stderr_redirected: bool = False
+    assignments: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def pipes_into_next(self) -> bool:
+        """True when stdout is piped directly into the following segment."""
+        return bool(_PIPE_OP_RE.search(self.next_operator))
 
 
 # A here-document redirect (<<[-]TAG ... TAG). bashlex cannot parse heredoc
@@ -95,6 +172,9 @@ class _WordCollector(bashlex.ast.nodevisitor):
     def __init__(self) -> None:
         self.words: list[str] = []
 
+    def visitcommandsubstitution(self, n: Any, command: Any) -> bool:
+        return False
+
     def visitword(self, n: Any, word: str) -> None:
         self.words.append(word)
 
@@ -109,34 +189,79 @@ class _CommandVisitor(bashlex.ast.nodevisitor):
     def __init__(self, command: str):
         self.command = command
         self.segments: list[CommandSegment] = []
+        self._segment_scopes: list[tuple[int, ...]] = []
         self.words: list[str] = []
+        self._scope_stack: list[int] = []
+        self._next_scope_id = 1
+
+    def visitcommandsubstitution(self, node: Any, command: Any) -> bool:
+        scope_id = self._next_scope_id
+        self._next_scope_id += 1
+        self._scope_stack.append(scope_id)
+        try:
+            self.visit(command)
+        finally:
+            self._scope_stack.pop()
+        return False
 
     def visitcommand(self, node: Any, parts: list[Any]) -> None:
-        start, end = node.pos
+        start, end = int(node.pos[0]), int(node.pos[1])
         segment_text = self.command[start:end]
 
         collector = _WordCollector()
+        redirects: list[str] = []
+        assignments: list[tuple[str, str]] = []
+        stderr_redirected = False
         for part in parts:
+            kind = getattr(part, "kind", None)
+            if kind == "assignment":
+                word = str(getattr(part, "word", ""))
+                match = _ASSIGNMENT_RE.match(word)
+                if match:
+                    assignments.append((match.group(1), match.group(2).strip("'\"")))
+            elif kind == "redirect":
+                redir_input = getattr(part, "input", None)
+                redir_type = str(getattr(part, "type", "") or "")
+                if redir_input == 2 or redir_type in {"&>", "&>>"}:
+                    stderr_redirected = True
+                output = getattr(part, "output", None)
+                if hasattr(output, "word"):
+                    redirects.append(str(output.word))
             collector.visit(part)
         words = collector.words
         self.words.extend(words)
 
-        executable = self._extract_executable(words)
-        redirects = [
-            str(part.output.word)
-            for part in parts
-            if getattr(part, "kind", None) == "redirect"
-            and hasattr(getattr(part, "output", None), "word")
-        ]
+        executable = resolve_effective_command(words)
         self.segments.append(
             CommandSegment(
                 raw_text=segment_text,
                 words=words,
                 executable=executable,
                 redirects=redirects,
+                span=(start, end),
+                in_substitution=bool(self._scope_stack),
+                stderr_redirected=stderr_redirected,
+                assignments=assignments,
             )
         )
+        self._segment_scopes.append(tuple(self._scope_stack))
         self._visit_interpreter_code(words, executable)
+
+    def finalize_operators(self) -> None:
+        """Populate ``next_operator`` between consecutive AST segments in the same scope."""
+        for index, current in enumerate(self.segments[:-1]):
+            scope = self._segment_scopes[index]
+            if current.span is None:
+                continue
+            for nxt_index in range(index + 1, len(self.segments)):
+                if self._segment_scopes[nxt_index] != scope:
+                    continue
+                nxt = self.segments[nxt_index]
+                if nxt.span is not None and nxt.span[0] >= current.span[1]:
+                    current.next_operator = self.command[current.span[1] : nxt.span[0]]
+                    if "|&" in current.next_operator:
+                        current.stderr_redirected = True
+                break
 
     def _visit_interpreter_code(self, words: list[str], executable: str) -> None:
         """Recurse into interpreter -c / -e arguments so their executed
@@ -156,16 +281,6 @@ class _CommandVisitor(bashlex.ast.nodevisitor):
                             self.words.extend(collector.words)
                 break
 
-    @staticmethod
-    def _extract_executable(words: list[str]) -> str:
-        for word in words:
-            if "=" in word and not word.startswith("-") and not word.startswith("/"):
-                continue
-            if word.lower() in {"command", "env", "exec", "nice", "sudo", "timeout"}:
-                continue
-            return word.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
-        return ""
-
 
 # A command the AST parser declines still has to yield its contained commands:
 # ``for i in 1 2 3; do n=$((i+1)); curl "$B/items/$n"; done`` is one unparseable
@@ -174,7 +289,7 @@ class _CommandVisitor(bashlex.ast.nodevisitor):
 # which would hide every command inside it from the callers that classify
 # commands and correlate requests.
 _FALLBACK_BREAKS: frozenset[str] = frozenset(
-    {";", "&&", "||", "|", "&", "do", "then", "else", "elif", "fi", "done", "esac"}
+    {";", "&&", "||", "|", "|&", "&", "do", "then", "else", "elif", "fi", "done", "esac"}
 )
 
 
@@ -188,15 +303,24 @@ def _fallback_tokens(command: str) -> list[str]:
         return command.split()
 
 
-def _segment_from_words(words: list[str]) -> list[CommandSegment]:
+def _segment_from_words(words: list[str], next_operator: str = "") -> list[CommandSegment]:
     if not words:
         return []
-    raw_text = " ".join(words)
+    assignments: list[tuple[str, str]] = []
+    for word in words:
+        match = _ASSIGNMENT_RE.match(word)
+        if not match or word.startswith("-"):
+            break
+        assignments.append((match.group(1), match.group(2).strip("'\"")))
     return [
         CommandSegment(
-            raw_text=raw_text,
+            raw_text=" ".join(words),
             words=list(words),
-            executable=_CommandVisitor._extract_executable(words),
+            executable=resolve_effective_command(words),
+            next_operator=next_operator,
+            stderr_redirected="|&" in next_operator
+            or any(token.startswith(("2>", "2>&", "&>")) for token in words),
+            assignments=assignments,
         )
     ]
 
@@ -207,7 +331,7 @@ def _fallback_segments(command: str) -> list[CommandSegment]:
     words: list[str] = []
     for token in _fallback_tokens(command):
         if token in _FALLBACK_BREAKS:
-            segments.extend(_segment_from_words(words))
+            segments.extend(_segment_from_words(words, next_operator=token))
             words = []
             continue
         words.append(token)
@@ -234,6 +358,7 @@ def parse_bash_segments(command: str) -> list[CommandSegment]:
         for node in nodes:
             visitor.visit(node)
         if visitor.segments:
+            visitor.finalize_operators()
             return visitor.segments
 
     segments = _fallback_segments(command)
@@ -241,8 +366,13 @@ def parse_bash_segments(command: str) -> list[CommandSegment]:
         return segments
 
     words = command.split()
-    exec_name = _CommandVisitor._extract_executable(words)
-    return [CommandSegment(raw_text=command, words=words, executable=exec_name)]
+    return [
+        CommandSegment(
+            raw_text=command,
+            words=words,
+            executable=resolve_effective_command(words),
+        )
+    ]
 
 
 def extract_all_command_words(command: str) -> list[str]:
@@ -263,10 +393,6 @@ def extract_all_command_words(command: str) -> list[str]:
                 cleaned = word.strip("'\"`")
                 if cleaned:
                     all_words.append(cleaned)
-                    # Split only on shell operator characters, never on plain
-                    # spaces: quoted text labels ("echo '=== SSRF 1.2.3.4 ==='")
-                    # must stay one word, or bare IPs inside labels become
-                    # false-positive connection targets.
                     if any(char in cleaned for char in (";", "|", "&", ">", "<")):
                         for sub in re.split(r"[;|&><]+", cleaned):
                             sub_clean = sub.strip("'\"` \t")
@@ -278,3 +404,13 @@ def extract_all_command_words(command: str) -> list[str]:
         return list(dict.fromkeys(shlex.split(command, posix=True)))
     except ValueError:
         return list(dict.fromkeys(command.split()))
+
+
+__all__ = [
+    "CommandSegment",
+    "canonical_command_name",
+    "extract_all_command_words",
+    "parse_bash_segments",
+    "resolve_effective_command",
+    "split_heredoc_body",
+]

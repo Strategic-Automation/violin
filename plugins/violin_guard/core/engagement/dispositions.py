@@ -104,40 +104,63 @@ def _validate_batch(
     accepted_keys: set[str],
     *,
     require_corroboration: bool = False,
-) -> list[tuple[int, str, dict[str, Any]]]:
-    """Validate every batch item before any state mutation occurs."""
+    allow_partial: bool = False,
+) -> tuple[list[tuple[int, str, dict[str, Any]]], list[dict[str, Any]]]:
+    """Validate batch items, rejecting all on error unless ``allow_partial`` is set."""
     seen_keys: dict[str, int] = {}
     validated: list[tuple[int, str, dict[str, Any]]] = []
+    rejected: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    def _reject(index: int, key: str, message: str) -> None:
+        errors.append(message)
+        rejected.append({"index": index, "key": key, "error": message})
+
     for index, item in enumerate(entries):
         if not isinstance(item, dict):
-            raise ValueError(f"entries[{index}]: expected an object")
+            _reject(index, "", f"entries[{index}]: expected an object")
+            continue
         raw_key = str(item.get("key") or "")
         normalized_key = raw_key.strip().lower()
         if not normalized_key:
-            raise ValueError(f"entries[{index}] ({raw_key!r}): disposition key must not be empty")
+            _reject(
+                index, raw_key, f"entries[{index}] ({raw_key!r}): disposition key must not be empty"
+            )
+            continue
         if normalized_key in seen_keys:
             first_index = seen_keys[normalized_key]
-            raise ValueError(
+            _reject(
+                index,
+                normalized_key,
                 f"entries[{index}] ({normalized_key!r}): duplicate disposition key in batch "
-                f"(already provided at entries[{first_index}])"
+                f"(already provided at entries[{first_index}])",
             )
+            continue
         seen_keys[normalized_key] = index
 
         if normalized_key not in accepted_keys:
             accepted_display = (
                 ", ".join(sorted(accepted_keys)) if accepted_keys else "(none declared)"
             )
-            raise ValueError(
+            _reject(
+                index,
+                normalized_key,
                 f"entries[{index}] ({normalized_key!r}): unknown {document} key; "
-                f"accepted keys: {accepted_display}"
+                f"accepted keys: {accepted_display}",
             )
+            continue
 
         status = str(item.get("status") or "").strip().lower()
         reason = str(item.get("evidence_or_reason") or "").strip()
         if reason:
             path_errors = evidence_reference_path_errors(normalized_key, reason, eng_path)
             if path_errors:
-                raise ValueError(f"entries[{index}] ({normalized_key!r}): {path_errors[0]}")
+                _reject(
+                    index,
+                    normalized_key,
+                    f"entries[{index}] ({normalized_key!r}): {path_errors[0]}",
+                )
+                continue
 
         entry_payload = _normalize_entry_payload(item, status, reason)
         if status != "pending":
@@ -148,12 +171,30 @@ def _validate_batch(
                 require_corroboration=require_corroboration,
             )
             if entry_errors:
-                raise ValueError(
-                    f"entries[{index}] ({normalized_key!r}): {'; '.join(entry_errors)}"
+                _reject(
+                    index,
+                    normalized_key,
+                    f"entries[{index}] ({normalized_key!r}): {'; '.join(entry_errors)}",
                 )
+                continue
 
         validated.append((index, normalized_key, entry_payload))
-    return validated
+
+    def _format_errors() -> str:
+        joined = "; ".join(errors)
+        if "negative_confidence" in joined or "result_disposition" in joined:
+            joined += (
+                ' — template for result_disposition="negative": '
+                '{"control_check": "...", "alternate_input_check": "...", '
+                '"negative_evidence": "evidence/...", "scope_confirmed": true}'
+            )
+        return joined
+
+    if errors and not allow_partial:
+        raise ValueError(_format_errors())
+    if errors and not validated:
+        raise ValueError(_format_errors())
+    return validated, rejected
 
 
 def record_dispositions(
@@ -161,6 +202,8 @@ def record_dispositions(
     *,
     document: str,
     entries: Sequence[dict[str, Any]],
+    allow_partial: bool = False,
+    rejected_out: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Validate and atomically persist 1-25 coverage or methodology dispositions."""
     if document not in _DOCUMENT_TARGETS:
@@ -179,13 +222,16 @@ def record_dispositions(
         doc_data, existing_entries = _load_disposition_mapping(doc_path, section_key)
         depth = load_assessment_depth(eng_path)
         accepted_keys = _accepted_keys(eng_path, document, existing_entries)
-        validated = _validate_batch(
+        validated, rejected = _validate_batch(
             eng_path,
             document,
             entries,
             accepted_keys,
             require_corroboration=(depth == "deep"),
+            allow_partial=allow_partial,
         )
+        if rejected_out is not None:
+            rejected_out.extend(rejected)
 
         incoming = {key: payload for _, key, payload in validated}
         applied: set[str] = set()

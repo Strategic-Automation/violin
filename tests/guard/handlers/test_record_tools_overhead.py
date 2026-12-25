@@ -124,7 +124,7 @@ def test_all_record_tools_share_schema_and_error_payload_conventions(
 
         blank_direct = json.loads(direct({**base_payloads[tool_name], "eng_dir": blank}))
         assert blank_direct["schema_version"] == 2
-        assert blank_direct["status"] == "error"
+        assert blank_direct["status"] == "refused"
         assert isinstance(blank_direct["error"], str) and blank_direct["error"]
 
     # Non-existent engagement directory fails closed without creating state/ artifacts.
@@ -133,7 +133,7 @@ def test_all_record_tools_share_schema_and_error_payload_conventions(
     for caller in (invoke, direct):
         resp = json.loads(caller(missing_payload))
         assert resp["schema_version"] == 2
-        assert resp["status"] == "error"
+        assert resp["status"] == "refused"
         assert isinstance(resp["error"], str) and resp["error"]
         assert not missing_dir.exists()
 
@@ -202,7 +202,7 @@ def test_all_record_tools_enforce_bounded_batch_limit_25_without_mutation(tmp_pa
 
         direct_resp = json.loads(DIRECT_HANDLERS[tool_name](payload))
         assert direct_resp["schema_version"] == 2
-        assert direct_resp["status"] == "error", tool_name
+        assert direct_resp["status"] == "refused", tool_name
         assert "25" in direct_resp["error"]
 
     assert (tmp_path / "hypotheses.md").read_bytes() == board_before
@@ -244,7 +244,7 @@ def test_all_record_tools_reject_invalid_late_item_with_zero_mutation(tmp_path: 
         )
     )
     assert hyp_err["schema_version"] == 2
-    assert hyp_err["status"] == "error"
+    assert hyp_err["status"] == "refused"
     assert "hypotheses[1]" in hyp_err["error"]
     assert "H-002" in hyp_err["error"]
     assert board.read_bytes() == board_before
@@ -271,7 +271,7 @@ def test_all_record_tools_reject_invalid_late_item_with_zero_mutation(tmp_path: 
         )
     )
     assert log_err["schema_version"] == 2
-    assert log_err["status"] == "error"
+    assert log_err["status"] == "refused"
     assert "entries[1]" in log_err["error"]
     assert "DEC-002" in log_err["error"]
     assert board.read_bytes() == board_before
@@ -293,7 +293,7 @@ def test_all_record_tools_reject_invalid_late_item_with_zero_mutation(tmp_path: 
         )
     )
     assert log_blank_direct["schema_version"] == 2
-    assert log_blank_direct["status"] == "error"
+    assert log_blank_direct["status"] == "refused"
     assert "entries[1]" in log_blank_direct["error"]
     assert "DEC-003" in log_blank_direct["error"]
     assert board.read_bytes() == board_before
@@ -319,7 +319,7 @@ def test_all_record_tools_reject_invalid_late_item_with_zero_mutation(tmp_path: 
         )
     )
     assert disp_err["schema_version"] == 2
-    assert disp_err["status"] == "error"
+    assert disp_err["status"] == "refused"
     assert "entries[1]" in disp_err["error"]
     assert "get /api/v1/unknown" in disp_err["error"]
     assert matrix.read_bytes() == matrix_before
@@ -335,7 +335,7 @@ def test_all_record_tools_reject_invalid_late_item_with_zero_mutation(tmp_path: 
         )
     )
     assert ckpt_err["schema_version"] == 2
-    assert ckpt_err["status"] == "error"
+    assert ckpt_err["status"] == "refused"
     assert "expected_revision=99" in ckpt_err["error"]
     assert ckpt.read_bytes() == ckpt_before
     assert not summary.exists()

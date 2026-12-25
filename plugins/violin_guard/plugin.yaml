@@ -1,5 +1,5 @@
 name: violin_guard
-version: 4.2.0
+version: 4.3.0
 manifest_version: 2
 api_version: 1
 requires_hermes: '>=0.21.5'
@@ -15,7 +15,7 @@ tags:
 kind: standalone
 python_dependencies:
   - bashlex>=0.18,<1
-  - cryptography>=45,<51
+  - cryptography>=50.0.0,<52
   - filelock>=4.3.0,<5
   - pydantic>=2.0,<3
   - psutil>=6.0.0,<9
@@ -40,10 +40,18 @@ provides_tools:
   - violin_status
   - violin_record_checkpoint
   - violin_manage_deferred
+  - violin_worker_spawn
+  - violin_worker_status
+  - violin_worker_steer
+  - violin_worker_cancel
+  - violin_worker_collect
 provides_hooks:
   - pre_tool_call
   - post_tool_call
   - transform_tool_result
   - pre_llm_call
   - on_session_reset
+  - post_compaction
   - on_session_finalize
+  - subagent_start
+  - subagent_stop

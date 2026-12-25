@@ -8,9 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from ...core.skills.skill_policy import validate_skill_selection
+from ..engagement import sessions
 from .skill_receipt_store import (
+    _advance_session_generation,
     _context,
     _delivery_key,
+    _get_session_generation,
     _is_sha256_digest,
     _load,
     _mutate,
@@ -80,7 +83,19 @@ def prepare_delivery(
 
     policy = validate_skill_selection(skill, phase, vulnerability_class, candidate_source)
     if policy.mismatch_reasons:
-        raise ValueError("; ".join(policy.mismatch_reasons))
+        # A mis-named but routable skill is a naming slip, not a policy violation:
+        # rebind to the routed skill the policy already derived for this work.
+        routed = policy.selected or ""
+        rerouted = bool(routed) and routed != skill and routed in (policy.allowed or (routed,))
+        if rerouted:
+            corrected = validate_skill_selection(
+                routed, phase, vulnerability_class, candidate_source
+            )
+            if not corrected.mismatch_reasons:
+                skill = routed
+                policy = corrected
+        if policy.mismatch_reasons:
+            raise ValueError("; ".join(policy.mismatch_reasons))
 
     def reserve(data: dict[str, Any]) -> DeliveryReservation:
         current_session, generation = _context(data, session_id.strip())
@@ -153,7 +168,9 @@ def complete_delivery(
             raise ValueError("only the reservation owner may complete delivery")
         if entry.get("owner_token") != reservation.owner_token:
             raise ValueError("delivery reservation owner is stale; prepare a new delivery")
-        content_digest = skill_content_digest(result.content) if result.ready else None
+        content_digest = (
+            skill_content_digest(result.content) if result.ready else reservation.content_digest
+        )
         if entry.get("content_digest") != reservation.content_digest:
             raise ValueError("delivery content digest does not match its reservation")
         if result.ready and content_digest != reservation.content_digest:
@@ -186,9 +203,7 @@ def advance_context_generation(eng_dir: str | Path, session_id: str) -> int:
     """Invalidate active bindings after Hermes context reset/compression."""
 
     def advance(data: dict[str, Any]) -> int:
-        _context(data, session_id.strip())
-        data["context"]["generation"] = int(data["context"].get("generation") or 0) + 1
-        return data["context"]["generation"]
+        return _advance_session_generation(data, session_id.strip())
 
     return _mutate(eng_dir, advance)
 
@@ -218,15 +233,40 @@ def bind_task(
             "technique": technique.strip(),
             "bound_at": _now(),
         }
-        data["bindings"][task_id] = binding
+        binding_key = (
+            f"{task_id}::{delivery['session_id']}"
+            if sessions.is_child_session(eng_dir, str(delivery["session_id"]))
+            else task_id
+        )
+        data["bindings"][binding_key] = binding
         return binding
 
     return _mutate(eng_dir, bind)
 
 
-def get_binding(eng_dir: str | Path, task_id: str) -> dict[str, Any] | None:
+def get_binding(eng_dir: str | Path, task_id: str, session_id: str = "") -> dict[str, Any] | None:
     data, _ = _load(_path(eng_dir))
-    return data["bindings"].get(task_id)
+    bindings = data.get("bindings") or {}
+    if session_id:
+        scoped = bindings.get(f"{task_id}::{session_id}")
+        if scoped:
+            return scoped
+    return bindings.get(task_id)
+
+
+def _effective_binding_owner(
+    eng_dir: str | Path, binding: dict[str, Any], session_id: str
+) -> str | None:
+    """Return the session id whose context generation governs ``binding``, or None."""
+    owner = str(binding.get("session_id") or "")
+    if not owner:
+        return None
+    if owner == session_id:
+        return session_id
+    # Verified delegated children inherit their parent's active task binding read-only.
+    if session_id and sessions.parent_of(eng_dir, session_id) == owner:
+        return owner
+    return None
 
 
 def binding_readiness(
@@ -237,16 +277,19 @@ def binding_readiness(
     data, recovered = _load(_path(eng_dir))
     if recovered:
         return None, "skill receipt state is unavailable; prepare the selected skill again"
-    context = data.get("context") or {}
-    binding = (data.get("bindings") or {}).get(task_id)
+    bindings = data.get("bindings") or {}
+    binding = bindings.get(f"{task_id}::{session_id}") or bindings.get(task_id)
     if not binding:
         return None, "the active PTT task has no delivered skill binding"
-    # Compare against the binding's own session id (not the store's current
-    # context), so this layer and check_skill_binding agree on ownership and a
-    # cross-session echo of another context's id does not read as ready.
-    if str(binding.get("session_id") or "") != session_id:
+    effective_owner = _effective_binding_owner(eng_dir, binding, session_id)
+    if effective_owner is None:
         return None, "the skill binding belongs to a different session"
-    if int(binding.get("context_generation", -1)) != int(context.get("generation") or 0):
+    # Generation is tracked per session, so compare against the binding owner's
+    # context (parent's context when a verified child inherits it read-only).
+    current_gen = _get_session_generation(data, effective_owner)
+    if current_gen is None:
+        return None, "skill context is missing for this session; prepare the selected skill again"
+    if int(binding.get("context_generation", -1)) != current_gen:
         return None, "the skill binding is stale after a context reset"
     delivery = (data.get("deliveries") or {}).get(binding.get("delivery_id"))
     if not delivery or delivery.get("status") != "delivered":

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -11,13 +12,14 @@ import yaml
 
 from plugins.violin_guard import handlers, registry
 from plugins.violin_guard.core import schema_deferred, schemas
-from plugins.violin_guard.core.engagement import bootstrap, continuity, deferred, ptt
+from plugins.violin_guard.core.engagement import bootstrap, continuity, deferred, ptt, state
 from plugins.violin_guard.core.engagement.disposition_policy import disposition_entry_errors
+from plugins.violin_guard.core.evidence import history
 from plugins.violin_guard.core.skills.skill_receipts import SkillViewResult
 from plugins.violin_guard.engine import execution
 from plugins.violin_guard.handlers import ptt_handlers
 from plugins.violin_guard.handlers.ptt_gates import _validate_phase_exit
-from tests.guard.receipt_fixture import bind_active_task
+from tests.guard.receipt_fixture import bind_active_task, record_started_command
 
 
 class _ReadySkillAdapter:
@@ -243,7 +245,7 @@ def test_credentials_and_session_deferrals_never_persist_raw_secrets(tmp_path: P
             }
         )
     )
-    assert secret_ev["status"] == "error"
+    assert secret_ev["status"] == "refused"
     assert not (eng / deferred.DEFERRED_REL).exists()
 
     # Redacts accidental secrets in prose/detail fields and never stores raw tokens/passwords.
@@ -529,7 +531,7 @@ def test_coverage_matrix_deferred_status_and_close_gate(tmp_path: Path) -> None:
             }
         )
     )
-    assert bad_disp["status"] == "error"
+    assert bad_disp["status"] == "refused"
     assert "DEF-NNN" in bad_disp["error"]
 
     # Pure policy check also enforces DEF-NNN when eng_dir is None.
@@ -719,3 +721,76 @@ def test_unconfirmed_scope_blocks_non_scope_reactivation(tmp_path: Path) -> None
     assert len(res_blocked["blocked"]) == 1
     assert res_blocked["blocked"][0]["status"] == "blocked"
     assert "confirmed" in res_blocked["blocked"][0]["blocked_reason"]
+
+
+def _arm_vuln_research_batch(eng: Path) -> None:
+    """Arm a pending VULN_RESEARCH batch for the active PT-030 task."""
+    command = "curl -sS https://10.10.10.10/api/v1/internal/job"
+    executions = eng / "evidence" / "executions"
+    executions.mkdir(parents=True, exist_ok=True)
+    manifest = executions / "batch-command.json"
+    stdout = executions / "batch-command.stdout.txt"
+    stdout.write_text("HTTP/1.1 403 Forbidden\n", encoding="utf-8")
+    state.atomic_json(
+        manifest,
+        {
+            "command": command,
+            "phase": "VULN_RESEARCH",
+            "completed_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "exit_code": 0,
+            "evidence_paths": {
+                "manifest": manifest.relative_to(eng).as_posix(),
+                "stdout": stdout.relative_to(eng).as_posix(),
+            },
+        },
+    )
+    history.append_history(eng, command, "VULN_RESEARCH", 0, manifest.relative_to(eng).as_posix())
+    record_started_command(eng, command, phase="VULN_RESEARCH", task_id="PT-030")
+
+
+def test_vuln_research_validated_review_reactivates_initial_access(tmp_path: Path) -> None:
+    """A VULN_RESEARCH review marked 'validated' fires initial_access reactivation.
+
+    Non-destructive paired-control PoCs may execute under VULN_RESEARCH, so a
+    validated VULN_RESEARCH review is an initial-access-obtained signal for
+    waiting deferred items — not only an EXPLOITATION review.
+    """
+    eng = _init_engagement(tmp_path)
+    def_tool = _manage_deferred_tool()
+
+    rec = json.loads(
+        def_tool(
+            {
+                "eng_dir": str(eng),
+                "action": "RECORD",
+                "task_id": "PT-030",
+                "coverage_key": "post /api/v1/internal/job",
+                "reason": "Requires initial access on 10.10.10.10 before probing internal job handler",
+                "activate_when": {"capability": "initial_access", "target": "10.10.10.10"},
+                "evidence": ["evidence/vuln-research/unauth-check.txt"],
+            }
+        )
+    )
+    assert rec["status"] == "ok"
+    assert rec["record"]["status"] == "waiting"
+
+    _arm_vuln_research_batch(eng)
+    reviewed = json.loads(
+        handlers.handle_review_batch(
+            {
+                "eng_dir": str(eng),
+                "id": "PT-030",
+                "status": "[~]",
+                "note": "Paired-control validation of unauth access path completed",
+                "outcome": "validated",
+                "evidence_paths": ["evidence/vuln-research/unauth-check.txt"],
+                "next_action": "record the validated finding",
+            }
+        )
+    )
+    assert reviewed["status"] == "ok", reviewed
+    assert "deferred_reactivations" in reviewed
+    reactivated = reviewed["deferred_reactivations"]["newly_reactivated"]
+    assert [item["id"] for item in reactivated] == ["DEF-001"]
+    assert reactivated[0]["queued_task_id"] == "PT-DEF-001"
+    assert deferred.get_deferred(eng, "DEF-001")["status"] == "reactivated"

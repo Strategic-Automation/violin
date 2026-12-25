@@ -349,3 +349,102 @@ def test_exported_tool_schemas_have_no_dangling_refs_after_defs_inlining() -> No
             schemas.RecordBoardLogArgsModel,
             {"eng_dir": "/tmp/eng", "entries": [{"entry_kind": "unknown"}]},
         )
+
+
+def test_policy_refusals_return_a_result_instead_of_a_failed_tool_call():
+    """A guard refusal is an outcome the caller must read, not a crashed invocation."""
+    definition = next(item for item in TOOL_DEFINITIONS if item.name == "violin_status")
+
+    def refuse(_values, **_kwargs):
+        raise ValueError("VULN_RESEARCH cannot close — fix ALL of the following: …")
+
+    refusing = type(definition)(
+        definition.name, definition.model, definition.schema, refuse, definition.emoji
+    )
+    payload = json.loads(_validated_handler(refusing)({"eng_dir": "/tmp/eng"}))
+    assert payload["status"] == "refused"
+    assert payload["tool"] == "violin_status"
+    assert "cannot close" in payload["error"]
+
+
+def test_invalid_arguments_lists_the_accepted_fields() -> None:
+    from plugins.violin_guard import registry
+
+    definition = next(
+        item for item in registry.TOOL_DEFINITIONS if item.name == "violin_record_checkpoint"
+    )
+    payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x", "bogus": 1}))
+
+    assert payload["status"] == "invalid_arguments"
+    assert "eng_dir" in payload["accepted_fields"]
+    assert "bogus" not in payload["accepted_fields"]
+
+
+def test_policy_outcomes_are_flagged_so_hermes_does_not_count_a_failure() -> None:
+    """Hermes fails a result on an ``error`` key unless it is a guardrail refusal."""
+    import json as _json
+
+    from plugins.violin_guard.handlers.base import _json as guard_json
+
+    refused = _json.loads(guard_json("refused", ok=True, error="RECON cannot close yet"))
+    assert refused["guardrail_refusal"] is True
+    assert refused["status"] == "refused"
+
+    blocked = _json.loads(guard_json("blocked", error="stored-XSS needs a sink check"))
+    assert blocked["guardrail_refusal"] is True
+
+    failed = _json.loads(guard_json("error", ok=False, error="boom"))
+    assert "guardrail_refusal" not in failed
+
+
+def test_invalid_arguments_is_flagged_as_a_refusal() -> None:
+    from plugins.violin_guard import registry
+
+    definition = next(
+        item for item in registry.TOOL_DEFINITIONS if item.name == "violin_record_checkpoint"
+    )
+    payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x", "bogus": 1}))
+
+    assert payload["guardrail_refusal"] is True
+
+
+def test_handler_value_error_is_flagged_as_a_refusal() -> None:
+    """An undecorated handler's policy refusal must not read as a failed call."""
+    from pydantic import BaseModel
+
+    from plugins.violin_guard import registry
+
+    class _Args(BaseModel):
+        eng_dir: str = "x"
+
+    def refuse(_values, **_kwargs):
+        raise ValueError("close gate: evidence missing")
+
+    definition = registry.ToolDefinition(
+        name="violin_record_checkpoint",
+        model=_Args,
+        schema={"type": "object", "properties": {}},
+        handler=refuse,
+        emoji="✓",
+    )
+    payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x"}))
+
+    assert payload["status"] == "refused"
+    assert payload["guardrail_refusal"] is True
+
+
+def test_invalid_arguments_caps_error_list_for_spurious_keys() -> None:
+    """A malformed call with many extra keys must not return a huge error body."""
+    from plugins.violin_guard import registry
+
+    definition = next(
+        item for item in registry.TOOL_DEFINITIONS if item.name == "violin_record_checkpoint"
+    )
+    spurious = {f"receipt_paths_ignore{i}": i for i in range(50)}
+    payload = json.loads(registry._validated_handler(definition)({"eng_dir": "x", **spurious}))
+
+    assert payload["status"] == "invalid_arguments"
+    assert payload["guardrail_refusal"] is True
+    assert len(payload["errors"]) == 10
+    assert payload["omitted_errors"] == 42
+    assert "+42 more validation errors omitted" in payload["error"]

@@ -85,6 +85,9 @@ def _prepare_review_engagement(tmp_path: Path) -> Path:
     )
     history.append_history(eng, command, "RECON", 0, manifest.relative_to(eng).as_posix())
     record_started_command(eng, command)
+    recon_dir = eng / "evidence" / "recon"
+    recon_dir.mkdir(parents=True, exist_ok=True)
+    (recon_dir / "nmap-ports.txt").write_text("80/tcp open http\n", encoding="utf-8")
     return eng
 
 
@@ -311,7 +314,7 @@ def test_inconclusive_and_failed_rejected_at_write_and_close_gate(
             }
         )
     )
-    assert write_resp["status"] == "error"
+    assert write_resp["status"] == "refused"
     assert bad_disposition in write_resp["error"]
     assert matrix_path.read_bytes() == before
 

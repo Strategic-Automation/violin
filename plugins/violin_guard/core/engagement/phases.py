@@ -25,6 +25,7 @@ class Phase(StrEnum):
 
 __all__ = [
     "Phase",
+    "canonical_phase_key",
     "normalize_phase",
     "requires_hypothesis",
     "suppresses_heartbeat",
@@ -47,9 +48,23 @@ _PHASE_LOOKUP.update(
 )
 
 
+def canonical_phase_key(phase_name: str | None) -> str:
+    """Collapse any phase spelling to its canonical UPPER_UNDERSCORE key.
+
+    Blank input yields ``""``; known aliases map to the enum's canonical value
+    (e.g. ``"flag"`` -> ``"FLAGS"``); unknown names keep their normalized form.
+    """
+    raw = str(phase_name or "").strip()
+    if not raw:
+        return ""
+    key = raw.upper().replace("-", "_").replace(" ", "_")
+    phase = _PHASE_LOOKUP.get(key)
+    return phase.value if phase is not None else key
+
+
 def normalize_phase(phase_name: str) -> Phase:
     """Normalize a phase string to a Phase enum, accepting aliases."""
-    key = phase_name.strip().upper().replace("-", "_")
+    key = canonical_phase_key(phase_name)
     phase = _PHASE_LOOKUP.get(key)
     if phase is not None:
         return phase

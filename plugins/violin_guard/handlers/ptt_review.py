@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 from typing import Any
@@ -10,22 +11,30 @@ from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
 from ..core.engagement.depth_profiles import load_assessment_depth
 from ..core.engagement.disposition_policy import evaluate_negative_confidence
 from ..core.engagement.phases import requires_hypothesis
-from ..core.evidence.history import history_contains
 from ..core.skills.skill_receipts import get_binding
 from ..core.skills.skill_view import HermesSkillViewAdapter
 from .base import (
     _eng_path,
     _json,
     _prepare_skill_reservation_payload,
-    _running_background_command,
     _serialize_errors,
 )
 from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
+    pending_close_errors,
 )
-from .ptt_pending import validate_pending_phases
+from .ptt_pending import (
+    owned_active_tasks as _owned_active_tasks,
+)
+from .ptt_pending import (
+    resolve_lane_id as _resolve_lane_id,
+)
+from .ptt_pending import (
+    validate_pending_history,
+    validate_pending_phases,
+)
 
 
 def _task_row_contains(path: Path, task_id: str, marker: str) -> bool:
@@ -64,47 +73,54 @@ def _validate_review_ptt_state(
     status: str,
     batch_id: str,
     pending: dict[str, Any],
+    *,
+    lane_id: str = "default",
 ) -> tuple[Path, str, bool]:
     """Verify the PTT is in a valid state for batch review."""
     ptt_path = _eng_path(eng_dir) / "state" / "ptt.md"
     tasks = ptt.parse_ptt(ptt_path)
-    selected = next((item for item in tasks if item.id == task_id), None)
+    selected = ptt.find_task_by_id(tasks, task_id)
     if selected is None:
         raise ValueError(f"batch task {task_id!r} is missing from the PTT")
     marker = f"[reviewed-batch:{batch_id}]"
     already_recorded = selected.status == status and _task_row_contains(ptt_path, task_id, marker)
     if not already_recorded:
-        validation = ptt.validate_ptt(tasks)
+        owned = _owned_active_tasks(eng_dir, task_id)
+        validation = ptt.validate_ptt(tasks, owned_active_tasks=owned)
         if validation.errors:
             raise ValueError(
                 "PTT must have exactly one valid active task before batch review: "
                 + "; ".join(validation.errors)
             )
-        active = ptt.find_active_task(tasks)
-        if not active or active.id != task_id:
-            raise ValueError(f"batch task {task_id!r} must be the sole active [~] task")
+        if owned is None:
+            active = ptt.find_active_task(tasks)
+            if not active or active.id != task_id:
+                raise ValueError(f"batch task {task_id!r} must be the sole active [~] task")
+        else:
+            if selected.status != "[~]":
+                raise ValueError(f"batch task {task_id!r} must be an active [~] task")
+            active = selected
         validate_pending_phases(active, pending, task_label="batch task")
     return ptt_path, marker, already_recorded
 
 
 def _validate_review_history(eng_dir: str, pending: dict[str, Any]) -> None:
     """Ensure every pending command has been recorded in the execution history."""
-    for item in pending.get("commands") or []:
-        command = str(item.get("command") or "") if isinstance(item, dict) else str(item or "")
-        if command and not history_contains(eng_dir, command):
-            if _running_background_command(eng_dir, command):
-                continue
-            raise ValueError(
-                f"pending command not yet in exact history: {command!r}; "
-                "wait for execution completion before review"
-            )
+    validate_pending_history(
+        eng_dir,
+        pending,
+        allow_running_background=True,
+        wait_hint="wait for execution completion before review",
+    )
 
 
-def _validate_review_batch(args: dict[str, Any], pending: dict[str, Any]) -> dict[str, Any]:
+def _validate_review_batch(
+    args: dict[str, Any], pending: dict[str, Any], *, lane_id: str = "default"
+) -> dict[str, Any]:
     """Validate all preconditions for a batch review."""
     eng_dir, task_id, note, status, batch_id, _ = _validate_review_identity(args, pending)
     ptt_path, marker, already_recorded = _validate_review_ptt_state(
-        eng_dir, task_id, status, batch_id, pending
+        eng_dir, task_id, status, batch_id, pending, lane_id=lane_id
     )
     _validate_review_history(eng_dir, pending)
     return {
@@ -142,6 +158,7 @@ def _handle_review_batch_skill_reservation(
         session_fallback="review",
         extra_fields={"released": False},
         adapter_cls=HermesSkillViewAdapter,
+        tool_name="violin_review_batch",
     )
     if early_resp is not None:
         return args, early_resp
@@ -149,14 +166,57 @@ def _handle_review_batch_skill_reservation(
     return updated_args, None
 
 
+def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | None:
+    """Summarize remaining close-gate items proactively so models avoid blind close errors."""
+    root = Path(eng_dir)
+    if phase_value == "RECON":
+        from .ptt_gates import recon_exit_missing
+
+        missing = recon_exit_missing(root, force=True)
+        return {
+            "phase": "RECON",
+            "ready_to_close": not missing,
+            "missing_recon": missing,
+        }
+    if phase_value == "VULN_RESEARCH":
+        from ..core.engagement import hypotheses as hyp_mod
+        from ..orchestrator import discover_schema_families
+
+        untested = [
+            {"family": fam["family"], "skill": fam["skill"], "count": len(fam["untested_ops"])}
+            for fam in discover_schema_families(root)
+            if fam["untested_ops"]
+        ]
+        unresolved = [
+            f"H-{item.id}"
+            for item in hyp_mod.parse_hypotheses(root / "hypotheses.md")
+            if item.canonical_status() in {"Candidate", "Likely"}
+        ]
+        return {
+            "phase": "VULN_RESEARCH",
+            "ready_to_close": not untested and not unresolved,
+            "untested_api_families": untested,
+            "unresolved_hypotheses": unresolved,
+            "depth_reminder": (
+                "Before closing VULN_RESEARCH, verify weak/default creds (report any login "
+                "success as a standalone finding), JWT/MFA bypass, repeated failed-login rate-limit "
+                "check, discount/referral/negative-input business logic, SQLi/SSRF/stored-XSS, "
+                "and non-REST/agent surfaces (e.g. MCP/JSON-RPC /mcp/, /sse, tools/list)."
+            ),
+        }
+    return None
+
+
 def _execute_batch_review(
     engagement: Path,
     pending: dict[str, Any],
     args: dict[str, Any],
     skill: str,
+    *,
+    lane_id: str = "default",
 ) -> str:
     """Validate and execute the core batch review transition."""
-    context = _validate_review_batch(args, pending)
+    context = _validate_review_batch(args, pending, lane_id=lane_id)
     result_disposition = args.get("result_disposition")
     negative_confidence = args.get("negative_confidence")
     conf_errors: tuple[str, ...] = ()
@@ -242,7 +302,10 @@ def _execute_batch_review(
             str(result_disposition).strip().lower() if result_disposition is not None else None
         ),
     )
-    state.clear_pending_sync(engagement)
+    if lane_id == state.DEFAULT_LANE:
+        state.clear_pending_sync(engagement)
+    else:
+        state.clear_pending_sync(engagement, lane_id=lane_id)
     payload: dict[str, Any] = {
         "batch_id": context["batch_id"],
         "task_id": context["task_id"],
@@ -254,6 +317,11 @@ def _execute_batch_review(
     if conf_errors:
         payload["recovery_action"] = recovery_action
         payload["confidence_warnings"] = list(conf_errors)
+    if context["status"] != "[x]":
+        # State what still blocks the close now, so the next attempt is not blind.
+        pending = pending_close_errors(engagement, context["task_id"])
+        if pending:
+            payload["exit_requirements"] = pending
     if context["status"] in {"[x]", "[-]"}:
         completion = handoffs.complete_task_handoff_locked(
             engagement, context["task_id"], task_status=context["status"]
@@ -275,7 +343,7 @@ def _execute_batch_review(
         )
         outcome_norm = str(args.get("outcome") or "").strip().lower()
         caps_to_eval: list[str] = ["required_artifact_available"]
-        if task_phase == "EXPLOITATION" and outcome_norm == "validated":
+        if task_phase in {"VULN_RESEARCH", "EXPLOITATION"} and outcome_norm == "validated":
             caps_to_eval.insert(0, "initial_access")
         elif task_phase == "PRIVESC" and outcome_norm == "validated":
             caps_to_eval.insert(0, "privilege_level")
@@ -294,6 +362,21 @@ def _execute_batch_review(
             "newly_blocked": newly_blocked,
             "summary": deferred_summary,
         }
+    if context["status"] == "[~]":
+        with contextlib.suppress(Exception):
+            review_phase = (
+                ptt.normalize_phase(reviewed_task.phase).value
+                if (
+                    reviewed_task := ptt.find_task_by_id(
+                        ptt.parse_ptt(engagement / "state" / "ptt.md"), context["task_id"]
+                    )
+                )
+                and reviewed_task.phase
+                else str(context.get("phase") or "")
+            )
+            readiness = _build_close_readiness(str(engagement), review_phase)
+            if readiness is not None:
+                payload["close_readiness"] = readiness
     return _json("ok", **payload)
 
 
@@ -303,15 +386,17 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
     eng_dir = str(args.get("eng_dir") or "").strip()
     if not eng_dir:
         raise ValueError("eng_dir is required")
+    lane_id = _resolve_lane_id(args, kwargs)
     engagement = _eng_path(eng_dir)
     review_lock = engagement / "state" / "review-batch.json"
     try:
         with state.workflow_lock(engagement), state.lock_file(review_lock):
-            if state.has_reserved_sync_credit(engagement):
+            lane_kw = {} if lane_id == state.DEFAULT_LANE else {"lane_id": lane_id}
+            if state.has_reserved_sync_credit(engagement, **lane_kw):
                 raise ValueError(
                     "sync reservation still awaiting execution accounting; recover it with violin_exec_status before review"
                 )
-            pending = state.get_pending_sync(engagement)
+            pending = state.get_pending_sync(engagement, **lane_kw)
             if not pending:
                 return _json(
                     "ok",
@@ -331,9 +416,8 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
             skill = str(args.get("skill") or "").strip()
             binding_skill = str(binding.get("skill") or "")
             if skill and skill != "fp-check" and skill != binding_skill:
-                # The delivered skill binding is the task-specific source of truth and
-                # always wins over an explicitly passed skill (which may be the phase
-                # default, e.g. 'pentest'). Default to the delivered binding skill.
+                # Intentional anti-deadlock invariant: the delivered task binding wins
+                # over a phase-default or conflicting skill argument.
                 skill = ""
             review_skill = skill or binding_skill
             args = {
@@ -352,7 +436,7 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
                 )
                 if early_response is not None:
                     return early_response
-            return _execute_batch_review(engagement, pending, args, review_skill)
+            return _execute_batch_review(engagement, pending, args, review_skill, lane_id=lane_id)
     except (OSError, ValueError) as exc:
         return _json(
             "blocked",

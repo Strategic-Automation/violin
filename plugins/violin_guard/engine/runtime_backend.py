@@ -6,6 +6,7 @@ import copy
 import ctypes
 import importlib.metadata
 import importlib.util
+import json
 import os
 import platform
 import re
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
@@ -63,10 +65,6 @@ def _default_repo_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def _default_platform_system() -> str:
-    return platform.system()
-
-
 def _default_geteuid() -> int | None:
     getter = getattr(os, "geteuid", None)
     return getter() if callable(getter) else None
@@ -79,30 +77,6 @@ def _default_windows_is_admin() -> bool:
         return False
 
 
-def _default_run_command(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(*args, **kwargs)
-
-
-def _default_which(command: str) -> str | None:
-    return shutil.which(command)
-
-
-def _default_sys_executable() -> str:
-    return sys.executable
-
-
-def _default_sys_prefix() -> str:
-    return sys.prefix
-
-
-def _default_sys_base_prefix() -> str:
-    return sys.base_prefix
-
-
-def _default_find_spec(module_name: str) -> Any:
-    return importlib.util.find_spec(module_name)
-
-
 def _default_dist_version(dist_name: str) -> str | None:
     try:
         return importlib.metadata.version(dist_name)
@@ -110,56 +84,36 @@ def _default_dist_version(dist_name: str) -> str | None:
         return None
 
 
-def _default_native_probe() -> bool:
-    return _native_kali_or_parrot()
-
-
-def _default_path_exists(path: Path) -> bool:
-    return path.exists()
-
-
-def _default_is_file(path: Path) -> bool:
-    return path.is_file()
-
-
-def _default_is_executable(path: Path) -> bool:
-    return os.access(path, os.X_OK)
-
-
 def _default_read_head(path: Path, size: int = 256) -> bytes:
     with path.open("rb") as handle:
         return handle.read(size)
-
-
-def _default_monotonic() -> float:
-    return time.monotonic()
 
 
 @dataclass(frozen=True)
 class PreflightProbes:
     """Injectable probe callables for bounded, read-only preflight diagnostics."""
 
-    platform_system: Callable[[], str] = _default_platform_system
+    platform_system: Callable[[], str] = platform.system
     geteuid: Callable[[], int | None] = _default_geteuid
     is_admin: Callable[[], bool] | None = None
-    run_command: Callable[..., subprocess.CompletedProcess[str]] = _default_run_command
+    run_command: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
     which: Callable[[str], str | None] | None = None
     env: Callable[[], Mapping[str, str]] = _read_only_env
     home: Callable[[], Path] = Path.home
     repo_root: Callable[[], Path] = _default_repo_root
-    sys_executable: Callable[[], str] = _default_sys_executable
-    sys_prefix: Callable[[], str] = _default_sys_prefix
-    sys_base_prefix: Callable[[], str] = _default_sys_base_prefix
-    find_spec: Callable[[str], Any] = _default_find_spec
+    sys_executable: Callable[[], str] = lambda: sys.executable
+    sys_prefix: Callable[[], str] = lambda: sys.prefix
+    sys_base_prefix: Callable[[], str] = lambda: sys.base_prefix
+    find_spec: Callable[[str], Any] = importlib.util.find_spec
     dist_version: Callable[[str], str | None] = _default_dist_version
-    native_probe: Callable[[], bool] = _default_native_probe
+    native_probe: Callable[[], bool] = lambda: _native_kali_or_parrot()
     docker_probe: Callable[[str], dict[str, Any]] | None = None
-    path_exists: Callable[[Path], bool] = _default_path_exists
-    is_file: Callable[[Path], bool] = _default_is_file
-    is_executable: Callable[[Path], bool] = _default_is_executable
+    path_exists: Callable[[Path], bool] = Path.exists
+    is_file: Callable[[Path], bool] = Path.is_file
+    is_executable: Callable[[Path], bool] = lambda path: os.access(path, os.X_OK)
     read_head: Callable[[Path, int], bytes] = _default_read_head
     wordlist_candidates: Mapping[str, Sequence[str | Path]] | None = None
-    monotonic: Callable[[], float] = _default_monotonic
+    monotonic: Callable[[], float] = time.monotonic
 
 
 @dataclass(frozen=True)
@@ -205,7 +159,13 @@ def _docker_container_ready(
     expected = f"/engagements/{engagement.name}"
     if running.strip().lower() != "true":
         return False, f"Docker container {container!r} is not running"
-    if expected not in mounts:
+    try:
+        parsed_mounts = json.loads(mounts)
+    except json.JSONDecodeError:
+        return False, f"Docker container {container!r} returned unreadable mounts metadata"
+    if not isinstance(parsed_mounts, list) or not any(
+        isinstance(mount, dict) and mount.get("Destination") == expected for mount in parsed_mounts
+    ):
         return False, f"Docker container {container!r} does not mount {expected}"
     return True, expected
 
@@ -214,7 +174,7 @@ def resolve_backend(
     requested: str,
     engagement: Path,
     *,
-    container: str = "kali-pentest",
+    container: str | None = None,
     docker_probe: Callable | None = None,
     native_probe: Callable | None = None,
     cache_ttl: float = 5.0,
@@ -225,6 +185,11 @@ def resolve_backend(
     spawn subprocesses on every call; stale results are bounded by the TTL so a
     container starting/stopping mid-session is still picked up after the window.
     """
+    active_container = (
+        container
+        if container is not None
+        else (os.environ.get("VIOLIN_KALI_CONTAINER") or "kali-pentest")
+    )
     active_docker_probe = docker_probe or _docker_container_ready
     active_native_probe = native_probe or _native_kali_or_parrot
     choice = str(requested or "auto").strip().lower()
@@ -234,16 +199,29 @@ def resolve_backend(
     if choice == "local":
         return BackendResolution(choice, "local", host)
     if choice == "docker":
-        ready, detail = _cached_docker_probe(active_docker_probe, container, engagement, cache_ttl)
+        ready, detail = _cached_docker_probe(
+            active_docker_probe, active_container, engagement, cache_ttl
+        )
         if not ready:
             raise ValueError(f"Docker backend unavailable: {detail}")
-        return BackendResolution(choice, "docker", host, container, detail)
+        return BackendResolution(choice, "docker", host, active_container, detail)
     if active_native_probe():
         return BackendResolution(choice, "local", host)
-    ready, detail = _cached_docker_probe(active_docker_probe, container, engagement, cache_ttl)
+    ready, detail = _cached_docker_probe(
+        active_docker_probe, active_container, engagement, cache_ttl
+    )
     if ready:
-        return BackendResolution(choice, "docker", host, container, detail)
+        return BackendResolution(choice, "docker", host, active_container, detail)
     return BackendResolution(choice, "local", host, fallback_reason=detail)
+
+
+def _probe_cache_key(probe: Callable) -> object:
+    if probe is _docker_container_ready:
+        return "default"
+    try:
+        return weakref.ref(probe)
+    except TypeError:
+        return probe
 
 
 def _cached_docker_probe(
@@ -254,26 +232,40 @@ def _cached_docker_probe(
 ) -> tuple[bool, str]:
     """Run the docker probe at most once per ``ttl`` per (probe, container, eng)."""
     now = time.monotonic()
-    key = (id(probe), container, str(engagement.resolve()))
-    entry = _BACKEND_CACHE.get(key)
-    if entry is not None and (now - entry[0]) < ttl:
-        return entry[1]
+    probe_key = _probe_cache_key(probe)
+    key = (probe_key, container, str(engagement.resolve()))
+    with _BACKEND_CACHE_LOCK:
+        stale_keys = [
+            existing_key
+            for existing_key, (stamp, _) in _BACKEND_CACHE.items()
+            if (now - stamp) >= ttl
+            or (isinstance(existing_key[0], weakref.ReferenceType) and existing_key[0]() is None)
+        ]
+        for stale_key in stale_keys:
+            _BACKEND_CACHE.pop(stale_key, None)
+        entry = _BACKEND_CACHE.get(key)
+        if entry is not None and (now - entry[0]) < ttl:
+            return entry[1]
     result = probe(container, engagement)
-    _BACKEND_CACHE[key] = (now, result)
+    with _BACKEND_CACHE_LOCK:
+        _BACKEND_CACHE[key] = (now, result)
     return result
 
 
-_BACKEND_CACHE: dict[tuple[int, str, str], tuple[float, tuple[bool, str]]] = {}
+_BACKEND_CACHE_LOCK = threading.Lock()
+_BACKEND_CACHE: dict[tuple[object, str, str], tuple[float, tuple[bool, str]]] = {}
 _PREFLIGHT_CACHE_LOCK = threading.Lock()
-_PREFLIGHT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_PREFLIGHT_CACHE: dict[object, tuple[float, dict[str, Any]]] = {}
 _DEFAULT_PROBES = PreflightProbes()
 _VALID_PROBE_FIELDS = frozenset(field.name for field in fields(PreflightProbes))
 
 
 def clear_preflight_cache() -> None:
-    """Clear cached preflight diagnostics (primarily for deterministic tests)."""
+    """Clear cached preflight diagnostics and backend probes."""
     with _PREFLIGHT_CACHE_LOCK:
         _PREFLIGHT_CACHE.clear()
+    with _BACKEND_CACHE_LOCK:
+        _BACKEND_CACHE.clear()
 
 
 def _coerce_probes(probes: PreflightProbes | Mapping[str, Any] | None) -> PreflightProbes:
@@ -295,7 +287,7 @@ def _resolve_which_fn(
     if probe_set.which is not None:
         return probe_set.which
     if probe_set.env is _read_only_env:
-        return _default_which
+        return shutil.which
     path_value = env.get("PATH", "")
     return lambda command: shutil.which(command, path=path_value)
 
@@ -604,9 +596,13 @@ def _probe_tools_and_paths(
         "cli_environment_helper_exists": probe_set.is_file(cli_env_helper),
         "recommended_python": project_venv_python or sys_exe,
         "recommended_command": (
-            f"{project_venv_python} scripts/violin_guard.py"
-            if project_venv_python
-            else f"{sys_exe} scripts/violin_guard.py"
+            f"uv run --project {repo_root} python scripts/violin_guard.py"
+            if uv_available
+            else (
+                f"{project_venv_python} scripts/violin_guard.py"
+                if project_venv_python
+                else f"{sys_exe} scripts/violin_guard.py"
+            )
         ),
         "remediation": (
             None
@@ -944,6 +940,27 @@ def _run_preflight_probes(probe_set: PreflightProbes, *, cache_ttl: float) -> di
     }
 
 
+def _preflight_cache_key(probes: PreflightProbes | Mapping[str, Any] | None) -> object:
+    if probes is None:
+        return "default"
+    if isinstance(probes, PreflightProbes):
+        return (
+            "custom",
+            tuple(getattr(probes, field.name) for field in fields(PreflightProbes)),
+        )
+    return ("mapping", tuple(sorted(probes.items())))
+
+
+def _adapt_preflight_docker_probe(
+    docker_probe: Callable[[str], Mapping[str, Any]],
+) -> Callable[[str, Path], tuple[bool, str]]:
+    def _probe(container: str, _engagement: Path) -> tuple[bool, str]:
+        result = docker_probe(container)
+        return bool(result.get("ready")), str(result.get("detail") or "")
+
+    return _probe
+
+
 def collect_preflight_diagnostics(
     *,
     probes: PreflightProbes | Mapping[str, Any] | None = None,
@@ -957,10 +974,21 @@ def collect_preflight_diagnostics(
     probe overrides) to inject deterministic probes in tests.
     """
     probe_set = _coerce_probes(probes)
-    cache_key = "default" if probes is None else f"custom:{id(probes)}"
+    try:
+        cache_key = _preflight_cache_key(probes)
+        hash(cache_key)
+    except TypeError:
+        cache_key = None
     now = probe_set.monotonic()
-    if use_cache:
+    if use_cache and cache_key is not None:
         with _PREFLIGHT_CACHE_LOCK:
+            stale = [
+                existing_key
+                for existing_key, (stamp, _) in _PREFLIGHT_CACHE.items()
+                if (now - stamp) >= cache_ttl
+            ]
+            for existing_key in stale:
+                _PREFLIGHT_CACHE.pop(existing_key, None)
             entry = _PREFLIGHT_CACHE.get(cache_key)
             if entry is not None and (now - entry[0]) < cache_ttl:
                 cached_payload = copy.deepcopy(entry[1])
@@ -968,8 +996,16 @@ def collect_preflight_diagnostics(
                 return cached_payload
 
     payload = _run_preflight_probes(probe_set, cache_ttl=cache_ttl)
-    with _PREFLIGHT_CACHE_LOCK:
-        _PREFLIGHT_CACHE[cache_key] = (now, copy.deepcopy(payload))
+    if cache_key is not None:
+        with _PREFLIGHT_CACHE_LOCK:
+            stale = [
+                existing_key
+                for existing_key, (stamp, _) in _PREFLIGHT_CACHE.items()
+                if (now - stamp) >= cache_ttl
+            ]
+            for existing_key in stale:
+                _PREFLIGHT_CACHE.pop(existing_key, None)
+            _PREFLIGHT_CACHE[cache_key] = (now, copy.deepcopy(payload))
     return payload
 
 
@@ -983,7 +1019,17 @@ def runtime_readiness(
     probe_set = _coerce_probes(probes)
     env = probe_set.env()
     which = _resolve_which_fn(probe_set, env)
-    resolution = resolve_backend("auto", engagement, native_probe=probe_set.native_probe)
+    backend_docker_probe = (
+        _adapt_preflight_docker_probe(probe_set.docker_probe)
+        if probe_set.docker_probe is not None
+        else None
+    )
+    resolution = resolve_backend(
+        "auto",
+        engagement,
+        docker_probe=backend_docker_probe,
+        native_probe=probe_set.native_probe,
+    )
     return {
         "native_kali_or_parrot": bool(probe_set.native_probe()),
         "docker_executable": bool(which("docker")),

@@ -12,9 +12,10 @@ from typing import Any
 from ...core.engagement import state
 
 _FILE_NAME = "skills.json"
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _MAX_DELIVERIES = 200
 _MAX_BINDINGS = 200
+_MAX_CONTEXTS = 200
 _PREPARING_TTL_SECONDS = 300
 
 
@@ -68,13 +69,37 @@ def _path(eng_dir: str | Path) -> Path:
 
 
 def _empty(session_id: str = "", generation: int = 0) -> dict[str, Any]:
+    cleaned = str(session_id or "")
     return {
         "schema_version": _SCHEMA_VERSION,
-        "context": {"session_id": session_id, "generation": generation},
+        "context": {"session_id": cleaned, "generation": generation},
+        "contexts": (
+            {
+                cleaned: {
+                    "generation": int(generation),
+                    "parent_session_id": None,
+                    "updated_at": _now(),
+                }
+            }
+            if cleaned
+            else {}
+        ),
         "deliveries": {},
         "bindings": {},
         "view_reservations": {},
     }
+
+
+def _valid_context_entry(entry: Any) -> bool:
+    """One per-session context is a dict carrying a non-negative int generation."""
+
+    if not isinstance(entry, dict):
+        return False
+    generation = entry.get("generation", 0)
+    if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+        return False
+    parent = entry.get("parent_session_id")
+    return parent is None or isinstance(parent, str)
 
 
 def _load(path: Path) -> tuple[dict[str, Any], bool]:
@@ -84,11 +109,16 @@ def _load(path: Path) -> tuple[dict[str, Any], bool]:
         return _empty(), False
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except json.JSONDecodeError:
         return _empty(), True
     if not isinstance(raw, dict) or raw.get("schema_version") != _SCHEMA_VERSION:
         return _empty(), True
     if not isinstance(raw.get("context"), dict) or not isinstance(raw.get("deliveries"), dict):
+        return _empty(), True
+    contexts = raw.get("contexts")
+    if not isinstance(contexts, dict):
+        return _empty(), True
+    if not all(_valid_context_entry(entry) for entry in contexts.values()):
         return _empty(), True
     raw.setdefault("bindings", {})
     raw.setdefault("view_reservations", {})
@@ -108,16 +138,87 @@ def _mutate(eng_dir: str | Path, mutation: Callable[[dict[str, Any]], Any]) -> A
         return result
 
 
-def _context(data: dict[str, Any], session_id: str) -> tuple[str, int]:
-    context = data.setdefault("context", {"session_id": "", "generation": 0})
-    recorded = str(context.get("session_id") or "")
-    if recorded and recorded != session_id:
-        # A new Hermes session is a new context, never proof of the old load.
-        context["session_id"] = session_id
-        context["generation"] = int(context.get("generation") or 0) + 1
-    elif not recorded:
-        context["session_id"] = session_id
-    return str(context["session_id"]), int(context.get("generation") or 0)
+def _context(
+    data: dict[str, Any], session_id: str, parent_session_id: str | None = None
+) -> tuple[str, int]:
+    """Return ``(session_id, generation)`` for this session's own context.
+
+    Generation is tracked per session so one session's reset never invalidates
+    another session's deliveries or bindings. The legacy single ``context``
+    pointer is kept in sync (and a generation advanced directly through it is
+    folded back into the owning session) for callers that still read it.
+    """
+
+    session_id = str(session_id or "")
+    contexts = data.get("contexts")
+    if not isinstance(contexts, dict):
+        contexts = {}
+        data["contexts"] = contexts
+    legacy = data.get("context")
+    if not isinstance(legacy, dict):
+        legacy = {"session_id": "", "generation": 0}
+        data["context"] = legacy
+
+    entry = contexts.get(session_id)
+    if not isinstance(entry, dict):
+        entry = {
+            "generation": 0,
+            "parent_session_id": parent_session_id,
+            "updated_at": _now(),
+        }
+        contexts[session_id] = entry
+    else:
+        if parent_session_id and not entry.get("parent_session_id"):
+            entry["parent_session_id"] = parent_session_id
+        entry.setdefault("parent_session_id", None)
+        generation_value = entry.get("generation")
+        if isinstance(generation_value, bool) or not isinstance(generation_value, int):
+            entry["generation"] = 0
+
+    # Reconcile a direct legacy advance (``advance_context_generation`` mutates
+    # ``data["context"]["generation"]``) so this session's generation tracks it.
+    legacy_session = str(legacy.get("session_id") or "")
+    legacy_generation = legacy.get("generation")
+    if (
+        legacy_session == session_id
+        and isinstance(legacy_generation, int)
+        and not isinstance(legacy_generation, bool)
+        and legacy_generation > int(entry.get("generation") or 0)
+    ):
+        entry["generation"] = legacy_generation
+
+    generation = int(entry.get("generation") or 0)
+    legacy["session_id"] = session_id
+    legacy["generation"] = generation
+    return session_id, generation
+
+
+def _get_session_generation(data: dict[str, Any], session_id: str) -> int | None:
+    """Return this session's recorded generation, or ``None`` when unknown."""
+
+    contexts = data.get("contexts")
+    if not isinstance(contexts, dict):
+        return None
+    entry = contexts.get(str(session_id or ""))
+    if not isinstance(entry, dict):
+        return None
+    generation = entry.get("generation")
+    if isinstance(generation, bool) or not isinstance(generation, int):
+        return None
+    return generation
+
+
+def _advance_session_generation(data: dict[str, Any], session_id: str) -> int:
+    """Bump exactly one session's generation, leaving every other session intact."""
+
+    session_id = str(session_id or "")
+    _context(data, session_id)
+    contexts = data["contexts"]
+    entry = contexts[session_id]
+    entry["generation"] = int(entry.get("generation") or 0) + 1
+    entry["updated_at"] = _now()
+    data["context"]["generation"] = entry["generation"]
+    return entry["generation"]
 
 
 def _delivery_key(session_id: str, generation: int, skill: str, content_digest: str) -> str:
@@ -128,12 +229,13 @@ def _prune(data: dict[str, Any]) -> None:
     """Bound every unbounded map in the receipt document.
 
     Runs after each mutation (and inline on delivery prepare): expired in-flight
-    view reservations are dropped, and old bindings are capped so neither map can
-    grow without limit across a long engagement.
+    view reservations are dropped, and old bindings/contexts are capped so no map
+    can grow without limit across a long engagement.
     """
     _prune_deliveries(data)
     _prune_view_reservations(data)
     _prune_bindings(data)
+    _prune_contexts(data)
 
 
 def _prune_deliveries(data: dict[str, Any]) -> None:
@@ -151,6 +253,7 @@ def _prune_deliveries(data: dict[str, Any]) -> None:
 
 def _prune_view_reservations(data: dict[str, Any]) -> None:
     """Drop expired in-flight view reservations so they cannot accumulate."""
+
     reservations = data.get("view_reservations")
     if not isinstance(reservations, dict):
         return
@@ -160,9 +263,24 @@ def _prune_view_reservations(data: dict[str, Any]) -> None:
 
 def _prune_bindings(data: dict[str, Any]) -> None:
     """Cap the bindings map, keeping the most recently bound entries."""
+
     bindings = data.get("bindings")
     if not isinstance(bindings, dict) or len(bindings) <= _MAX_BINDINGS:
         return
     ordered = sorted(bindings.items(), key=lambda item: str(item[1].get("bound_at") or ""))
     for task_id, _ in ordered[: len(bindings) - _MAX_BINDINGS]:
         bindings.pop(task_id, None)
+
+
+def _prune_contexts(data: dict[str, Any]) -> None:
+    """Cap the per-session contexts map, dropping the least recently touched."""
+
+    contexts = data.get("contexts")
+    if not isinstance(contexts, dict) or len(contexts) <= _MAX_CONTEXTS:
+        return
+    ordered = sorted(
+        contexts.items(),
+        key=lambda item: str(item[1].get("updated_at") or "") if isinstance(item[1], dict) else "",
+    )
+    for session_id, _ in ordered[: len(contexts) - _MAX_CONTEXTS]:
+        contexts.pop(session_id, None)

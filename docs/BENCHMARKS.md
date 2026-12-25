@@ -167,7 +167,7 @@ the article's early-April-2026 Docker snapshot.
 ## Non-determinism (multi-run accounting)
 
 A single agentic run is a noisy sample. The same frozen image scores very differently
-run-to-run — agentic benchmarks show pass@1 swings of several points even at
+run-to-run. Agentic benchmarks show pass@1 swings of several points even at
 temperature 0 (On Randomness in Agentic Evals, arXiv 2602.07150). A one-off score is
 therefore not a capability measure; report the distribution instead:
 
@@ -182,19 +182,28 @@ run that submitted zero findings, and reports:
 
 | Metric | Meaning |
 |---|---|
-| **mean pass@1** | Expected single-run score — the headline reliability estimate |
+| **mean pass@1** | Expected single-run score: the headline reliability estimate |
 | **std / range** | How much run-to-run noise the estimate carries |
-| **pass@k** | Optimistic bound — distinct challenges solved in *any* of the N runs |
-| **pass^k** | Pessimistic floor — challenges solved in *every* run (reliable capability) |
+| **pass@k** | Optimistic bound: distinct challenges solved in *any* of the N runs |
+| **pass^k** | Pessimistic floor: challenges solved in *every* run (reliable capability) |
 | **per-challenge solve rate** | Which classes are reliable vs. flaky |
 
-Engagements with a manifest but no findings file are reported as `incomplete`
-(truncated or still running); log-tee directories without a manifest are skipped as
-stubs, so neither fabricates a zero-score floor.
+Report at least three independent runs per revision. For the baseline and
+candidate, record each clean source commit and its runtime image digest. Match
+the target snapshot, model, provider, settings, and host evaluator revision
+across both groups. Aggregate each revision separately and report mean pass@1
+alongside the per-case solve rates.
 
-Report at least three independent runs. Prefer mean pass@1 (not the best run) as the
-capability number, and treat a pass^k near zero as a signal that the finding classes
-are not yet reliable across runs.
+List every attempted run and its outcome. The aggregate excludes incomplete and
+protocol-incomparable runs from its statistics and lists skipped directories
+that are only stubs. For each completed run, report the host scorer's
+`benchmark_pass`. A comparable run can contribute to the mean even when it
+fails the individual release gate.
+
+For token cost comparisons, report how many runs recorded usage and how many
+yielded a value for `tokens_per_confirmed_finding` in each group. A run with
+zero confirmed findings has an undefined ratio. State how you combined the
+measured values and use the same calculation for both revisions.
 
 ## Components
 

@@ -241,7 +241,7 @@ Content-Type: application/xml
 | **.NET** | `XmlReaderSettings.DtdProcessing = DtdProcessing.Prohibit` | `.XmlResolver = null;` |
 | **Python** | `from lxml import etree; parser = etree.XMLParser(resolve_entities=False, no_network=True)` | `defusedxml` package recommended |
 | **Python (xml.etree)** | Use `defusedxml` instead of stdlib | `from defusedxml.ElementTree import parse` |
-| **Ruby** | Set `:external_entities => false` | `LibXML::XML::Parser.options = XML::Parser::Options::NOENT` |
+| **Ruby** | Disable external entity expansion (`noent` off) | `Nokogiri::XML(input) { \|cfg\| cfg.nonet }` (avoid `XML::Parser::Options::NOENT`, which *enables* entity substitution) |
 | **Go** | Disable external entities in XML decoder | `decoder.Strict = true; decoder.Entity = xml.HTMLEntity` |
 
 ### Input Validation
@@ -257,7 +257,7 @@ Content-Type: application/xml
 ## Stop Conditions
 - Generic baseline — see `references/shared-safety.md` §Generic Stop Conditions (pause on unexpected behavior, scope breach, or WAF/IDS trip).
 
-## Blocked / Out of Scope
+## Blocked Actions
 
 The following actions are **prohibited** during testing:
 

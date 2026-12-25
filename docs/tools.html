@@ -3,20 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Tool reference — Violin</title>
+    <title>Tool reference | Violin</title>
     <meta
       name="description"
-      content="Sixteen registered Hermes tools share one guarded execution boundary. Select a tool to see its purpose and context."
+      content="Twenty-one registered Hermes tools share one guarded execution boundary. Select a tool to see its purpose and context."
     />
     <link
       rel="canonical"
       href="https://strategic-automation.github.io/violin/tools.html"
     />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Tool reference — Violin" />
+    <meta property="og:title" content="Tool reference | Violin" />
     <meta
       property="og:description"
-      content="Sixteen registered Hermes tools share one guarded execution boundary. Select a tool to see its purpose and context."
+      content="Twenty-one registered Hermes tools share one guarded execution boundary. Select a tool to see its purpose and context."
     />
     <meta
       property="og:url"
@@ -104,10 +104,9 @@
             </nav>
           </details>
           <div class="page-heading">
-            <p class="eyebrow">Violin / Documentation</p>
             <h1>Tool reference</h1>
             <p class="intro">
-              Sixteen registered Hermes tools share one guarded execution
+              Twenty-one registered Hermes tools share one guarded execution
               boundary. Select a tool to see its purpose and context.
             </p>
           </div>
@@ -249,6 +248,56 @@
                   typed prerequisite capabilities and scope/ROE re-evaluation
                 </p>
                 <p class="muted">Context: Deferred Coverage</p>
+              </div>
+            </details>
+            <details class="disclosure tool">
+              <summary><code>violin_worker_spawn</code></summary>
+              <div class="disclosure-body">
+                <p>
+                  Spawn a guarded asynchronous worker lane with role-scoped
+                  toolsets and isolated lane state
+                </p>
+                <p class="muted">Context: Async Workers</p>
+              </div>
+            </details>
+            <details class="disclosure tool">
+              <summary><code>violin_worker_status</code></summary>
+              <div class="disclosure-body">
+                <p>
+                  Inspect status, progress, and lane metadata for active or
+                  completed async worker lanes
+                </p>
+                <p class="muted">Context: Async Workers</p>
+              </div>
+            </details>
+            <details class="disclosure tool">
+              <summary><code>violin_worker_steer</code></summary>
+              <div class="disclosure-body">
+                <p>
+                  Send course-correction instructions to a running async worker
+                  lane
+                </p>
+                <p class="muted">Context: Async Workers</p>
+              </div>
+            </details>
+            <details class="disclosure tool">
+              <summary><code>violin_worker_cancel</code></summary>
+              <div class="disclosure-body">
+                <p>
+                  Cancel a running async worker lane cleanly and record final
+                  state
+                </p>
+                <p class="muted">Context: Async Workers</p>
+              </div>
+            </details>
+            <details class="disclosure tool">
+              <summary><code>violin_worker_collect</code></summary>
+              <div class="disclosure-body">
+                <p>
+                  Collect completed async worker outputs, evidence paths, and
+                  lineage summaries for lead review
+                </p>
+                <p class="muted">Context: Async Workers</p>
               </div>
             </details>
           </section>

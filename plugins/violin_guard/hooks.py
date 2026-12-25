@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from .core.engagement import ptt, state
+from .core.engagement import ptt, sessions, state
 from .core.skills.skill_receipts import (
     advance_context_generation,
     binding_readiness,
@@ -20,66 +22,135 @@ from .gates.browser_scope import (
     BROWSER_SCOPED_TOOLS,
     check_browser_post_result,
     check_browser_pre_call,
+    is_browser_scoped_tool,
 )
-from .gates.state_write_guard import check_state_file_patch, check_state_file_write
+from .gates.state_write_guard import (
+    check_child_write_protection,
+    check_state_file_patch,
+    check_state_file_write,
+)
 from .gates.terminal_policy import block_terminal_command
+from .gates.untrusted_boundary import UNTRUSTED_EXTERNAL_TOOLS, wrap_untrusted_text
 
-_SESSION_ENGAGEMENTS: dict[str, str] = {}
+_IN_DELEGATED_CHILD_RESOLVER: Any = None
+
+
+def set_in_delegated_child_resolver(resolver: Any) -> None:
+    """Bind Hermes ``ctx.in_delegated_child`` for plugins running under isolation: host."""
+    global _IN_DELEGATED_CHILD_RESOLVER
+    _IN_DELEGATED_CHILD_RESOLVER = resolver
+
+
+def _is_delegated_child(eng_dir: str, session_id: str) -> bool:
+    """Detect delegated child via ctx helper (isolation: host), module helper, or lineage store."""
+    if callable(_IN_DELEGATED_CHILD_RESOLVER):
+        with contextlib.suppress(Exception):
+            if _IN_DELEGATED_CHILD_RESOLVER():
+                return True
+    try:
+        from hermes_cli.plugin_session import in_delegated_child
+
+        if in_delegated_child():
+            return True
+    except Exception:
+        pass
+    if eng_dir and session_id:
+        with contextlib.suppress(Exception):
+            return sessions.is_child_session(eng_dir, session_id)
+    return False
+
+
+_LOGGER = logging.getLogger(__name__)
+_SESSION_ENGAGEMENTS: OrderedDict[str, str] = OrderedDict()
 _SESSION_ENGAGEMENTS_LOCK = threading.Lock()
 _MAX_SESSION_ENGAGEMENTS = 256
 
 
-def _record_session_engagement(session_id: object, eng_dir: object) -> None:
-    sid = str(session_id or "").strip()
+def _engagement_keys(session_id: object, conversation_id: object = None) -> tuple[str, ...]:
+    """Return engagement lookup keys, most rotation-stable first.
+
+    A runtime-supplied ``conversation_id`` outlives a ``session_id`` rotation, so it
+    is the preferred key; the session id stays a key so single-session behaviour and
+    the absent-conversation fallback are unchanged. Callers must source
+    ``conversation_id`` from the runtime context — never from tool arguments, which
+    the model can echo — exactly as ``session_id`` is sourced today.
+    """
+    ordered = (str(conversation_id or "").strip(), str(session_id or "").strip())
+    return tuple(dict.fromkeys(key for key in ordered if key))
+
+
+_PLUGIN_STATE_STORE: Any = None
+_PLUGIN_STATE_KEY = "session_engagements"
+
+
+def set_plugin_state_store(store: Any) -> None:
+    """Bind Hermes ``ctx.state`` for durable session-to-engagement associations."""
+    global _PLUGIN_STATE_STORE
+    _PLUGIN_STATE_STORE = store
+
+
+def _record_session_engagement(
+    session_id: object, eng_dir: object, conversation_id: object = None
+) -> None:
     ed = str(eng_dir or "").strip()
-    if not sid or not ed:
+    keys = _engagement_keys(session_id, conversation_id)
+    if not keys or not ed:
         return
     with _SESSION_ENGAGEMENTS_LOCK:
-        if len(_SESSION_ENGAGEMENTS) >= _MAX_SESSION_ENGAGEMENTS:
-            prune_count = max(1, len(_SESSION_ENGAGEMENTS) - _MAX_SESSION_ENGAGEMENTS + 1)
-            for key in list(_SESSION_ENGAGEMENTS.keys())[:prune_count]:
-                _SESSION_ENGAGEMENTS.pop(key, None)
-        _SESSION_ENGAGEMENTS[sid] = ed
+        unchanged = all(_SESSION_ENGAGEMENTS.get(key) == ed for key in keys)
+        for key in keys:
+            _SESSION_ENGAGEMENTS[key] = ed
+            _SESSION_ENGAGEMENTS.move_to_end(key)
+        while len(_SESSION_ENGAGEMENTS) > _MAX_SESSION_ENGAGEMENTS:
+            _SESSION_ENGAGEMENTS.popitem(last=False)
+        if not unchanged and _PLUGIN_STATE_STORE is not None:
+            try:
+                current = _PLUGIN_STATE_STORE.get(_PLUGIN_STATE_KEY, {})
+                mapping = dict(current) if isinstance(current, dict) else {}
+                for key in keys:
+                    mapping[key] = ed
+                while len(mapping) > _MAX_SESSION_ENGAGEMENTS:
+                    mapping.pop(next(iter(mapping)), None)
+                _PLUGIN_STATE_STORE.set(_PLUGIN_STATE_KEY, mapping)
+            except Exception:
+                _LOGGER.warning("failed persisting session engagement mapping", exc_info=True)
 
 
-def _get_session_engagement(session_id: object) -> str:
-    sid = str(session_id or "").strip()
-    if not sid:
-        return ""
-    with _SESSION_ENGAGEMENTS_LOCK:
-        return _SESSION_ENGAGEMENTS.get(sid, "")
+def _get_session_engagement(session_id: object, conversation_id: object = None) -> str:
+    keys = _engagement_keys(session_id, conversation_id)
+    for key in keys:
+        with _SESSION_ENGAGEMENTS_LOCK:
+            hit = _SESSION_ENGAGEMENTS.get(key, "")
+            if hit:
+                _SESSION_ENGAGEMENTS.move_to_end(key)
+                return hit
+    if _PLUGIN_STATE_STORE is not None and keys:
+        try:
+            current = _PLUGIN_STATE_STORE.get(_PLUGIN_STATE_KEY, {})
+            if isinstance(current, dict):
+                for key in keys:
+                    hit = str(current.get(key) or "")
+                    if hit:
+                        with _SESSION_ENGAGEMENTS_LOCK:
+                            _SESSION_ENGAGEMENTS[key] = hit
+                            _SESSION_ENGAGEMENTS.move_to_end(key)
+                        return hit
+        except Exception:
+            _LOGGER.warning("failed reading session engagement mapping", exc_info=True)
+    return ""
 
 
 _EXECUTE_CODE_RECEIPTS: dict[str, tuple[str, str]] = {}
 _EXECUTE_CODE_RECEIPTS_LOCK = threading.Lock()
+_MAX_EXECUTE_CODE_RECEIPTS = 256
+_EXECUTE_CODE_FINALIZED: OrderedDict[str, None] = OrderedDict()
 _EXECUTE_CODE_AUDIT_FAILURES: dict[str, str] = {}
 _MAX_EXECUTE_CODE_AUDIT_FAILURES = 256
 _TARGET_TOOLS = {
     "violin_exec",
     "violin_exec_burst",
 }
-_BROWSER_TARGET_TOOLS = {
-    "browser_exec",
-    "browser_cdp",
-    "browser_dialog",
-    "browser_vault",
-    "browser_vault_list",
-    "browser_vault_unlock",
-    "browser_vault_fill",
-    "browser_vault_save_login",
-    "browser_vault_enter_code",
-    "browser_navigate",
-    "browser_click",
-    "browser_type",
-    "browser_select",
-    "browser_scroll",
-    "browser_press",
-    "browser_vision",
-    "browser_console",
-    "browser_back",
-    "browser_snapshot",
-    "browser_get_images",
-}
+_BROWSER_TARGET_TOOLS = BROWSER_SCOPED_TOOLS
 
 
 def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, Any]) -> str | None:
@@ -89,15 +160,28 @@ def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, An
     # violin_status.skill.session_id; when the hook cannot vouch for it, target
     # activity is blocked rather than bound against an echoed id.
     hook_session = str(hook.get("session_id") or "")
-    session_id = hook_session or str(args.get("session_id") or "")
-    eng_dir = str(args.get("eng_dir") or _get_session_engagement(session_id) or "")
+    session_id = hook_session
+    eng_dir = str(
+        args.get("eng_dir")
+        or _get_session_engagement(session_id, hook.get("conversation_id"))
+        or ""
+    )
     if not eng_dir:
         return (
             f"{tool_name} needs an engagement associated through violin_status or a Violin tool "
             "before browser or target activity is allowed"
         )
     tasks = ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md")
-    active = ptt.find_active_task(tasks)
+    active = None
+    if session_id:
+        caller_lane = sessions.lane_for_session(eng_dir, session_id)
+        if caller_lane != state.DEFAULT_LANE:
+            lane_info = state.get_lane(eng_dir, caller_lane) or {}
+            lane_task_id = str(lane_info.get("task_id") or "").strip()
+            if lane_task_id:
+                active = ptt.find_task_by_id(tasks, lane_task_id)
+    if active is None:
+        active = ptt.find_active_task(tasks)
     if not active:
         return "target activity requires exactly one active [~] PTT task"
     if not hook_session:
@@ -145,8 +229,10 @@ def _abandon_execute_code_receipts(session_id: object, reason: str) -> None:
                 _EXECUTE_CODE_RECEIPTS.pop(key)
                 abandoned.append(receipt)
     for receipt in abandoned:
-        with contextlib.suppress(Exception):
+        try:
             code_execution_audit.abandon_execution(receipt, reason)
+        except Exception:
+            _LOGGER.warning("failed to abandon execute_code receipt %s", receipt, exc_info=True)
 
 
 def _pre_tool_call_hook(
@@ -158,11 +244,30 @@ def _pre_tool_call_hook(
     # record a caller-only args.session_id: an echoed value must not vouch for
     # the skill-binding session used by later gates.
     hook_session_id = str(kwargs.get("session_id") or "")
-    session_id = hook_session_id or str(args.get("session_id") or "")
+    hook_conversation_id = str(kwargs.get("conversation_id") or "")
     eng_dir = str(args.get("eng_dir") or "")
     if hook_session_id and eng_dir:
-        _record_session_engagement(hook_session_id, eng_dir)
-        state.record_session_id(eng_dir, hook_session_id)
+        _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
+        if not _is_delegated_child(eng_dir, hook_session_id):
+            state.record_session_id(eng_dir, hook_session_id)
+    resolved_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
+    if tool_name in {
+        "write_file",
+        "patch",
+        "edit_file",
+        "str_replace",
+        "multi_edit",
+        "write",
+    } and _is_delegated_child(resolved_eng_dir, hook_session_id):
+        lane_id = "default"
+        if resolved_eng_dir and hook_session_id:
+            with contextlib.suppress(Exception):
+                lane_id = sessions.lane_for_session(resolved_eng_dir, hook_session_id)
+        child_block = check_child_write_protection(
+            tool_name, args, is_child=True, eng_dir=resolved_eng_dir, lane_id=lane_id
+        )
+        if child_block:
+            return {"action": "block", "message": child_block}
     if tool_name == "write_file":
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
         if write_block:
@@ -171,12 +276,12 @@ def _pre_tool_call_hook(
         patch_block = check_state_file_patch(args)
         if patch_block:
             return {"action": "block", "message": patch_block}
-    if tool_name in _TARGET_TOOLS or tool_name in _BROWSER_TARGET_TOOLS:
+    if tool_name in _TARGET_TOOLS or is_browser_scoped_tool(tool_name):
         blocked = _check_turn_binding(tool_name or "", args, kwargs)
         if blocked:
             return {"action": "block", "message": blocked}
-    if tool_name in BROWSER_SCOPED_TOOLS:
-        browser_eng_dir = eng_dir or _get_session_engagement(session_id)
+    if is_browser_scoped_tool(tool_name):
+        browser_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
         browser_block = check_browser_pre_call(tool_name, args, browser_eng_dir)
         if browser_block:
             return {"action": "block", "message": browser_block}
@@ -197,7 +302,11 @@ def _pre_tool_call_hook(
                 metadata, receipt = code_execution_audit.prepare_execution(args.get("code"))
             except Exception as exc:
                 return {"action": "block", "message": str(exc)}
-            receipt_session = session_id or metadata["session_id"]
+            receipt_session = hook_session_id or metadata["session_id"]
+            if len(_EXECUTE_CODE_RECEIPTS) >= _MAX_EXECUTE_CODE_RECEIPTS:
+                oldest = next(iter(_EXECUTE_CODE_RECEIPTS), None)
+                if oldest is not None:
+                    _EXECUTE_CODE_RECEIPTS.pop(oldest, None)
             _EXECUTE_CODE_RECEIPTS[tool_call_id] = (receipt_session, str(receipt))
         return None
     if tool_name != "terminal":
@@ -245,6 +354,9 @@ def _finalize_execute_code(
     with _EXECUTE_CODE_RECEIPTS_LOCK:
         pending = _EXECUTE_CODE_RECEIPTS.pop(tool_call_id, None)
         if pending is None:
+            if tool_call_id in _EXECUTE_CODE_FINALIZED:
+                _EXECUTE_CODE_FINALIZED.pop(tool_call_id, None)
+                return
             msg = "execute_code intent receipt is missing for tool_call_id"
             _record_execute_code_failure_locked(tool_call_id, msg)
             raise ValueError(msg)
@@ -259,6 +371,11 @@ def _finalize_execute_code(
         code_execution_audit.abandon_execution(receipt, f"completion failed: {exc}")
         _record_execute_code_failure(tool_call_id, str(exc))
         raise
+    with _EXECUTE_CODE_RECEIPTS_LOCK:
+        _EXECUTE_CODE_FINALIZED[tool_call_id] = None
+        _EXECUTE_CODE_FINALIZED.move_to_end(tool_call_id)
+        while len(_EXECUTE_CODE_FINALIZED) > _MAX_EXECUTE_CODE_AUDIT_FAILURES:
+            _EXECUTE_CODE_FINALIZED.popitem(last=False)
 
 
 def _post_tool_call_hook(
@@ -273,10 +390,14 @@ def _post_tool_call_hook(
         _finalize_execute_code(args, result, duration_ms, kwargs)
     if tool_name in {"web_search", "web_extract"}:
         session_id = str(kwargs.get("session_id") or "")
-        eng_dir = _get_session_engagement(session_id)
+        eng_dir = _get_session_engagement(session_id, kwargs.get("conversation_id"))
         if eng_dir:
-            with contextlib.suppress(Exception):
+            try:
                 state.record_research_attempt(eng_dir, tool_name, not bool(result is None))
+            except Exception:
+                _LOGGER.warning(
+                    "failed to record research attempt for %s", tool_name, exc_info=True
+                )
 
     if tool_name != "violin_record_ptt":
         return
@@ -307,7 +428,8 @@ def _post_tool_call_hook(
                 turn_id=turn_id,
                 api_request_id=api_request_id,
             )
-    except Exception:
+    except (json.JSONDecodeError, OSError, ValueError) as exc:
+        _LOGGER.warning("failed to record turn binding from violin_record_ptt: %s", exc)
         return
 
 
@@ -319,10 +441,13 @@ def _transform_tool_result_hook(
     **kwargs: Any,
 ) -> str | None:
     """Quarantine out-of-scope browser output or audit-failed execute_code results."""
-    if tool_name in BROWSER_SCOPED_TOOLS:
+    if is_browser_scoped_tool(tool_name):
         browser_args = args if isinstance(args, dict) else {}
         session_id = str(kwargs.get("session_id") or "")
-        browser_eng_dir = str(browser_args.get("eng_dir") or _get_session_engagement(session_id))
+        browser_eng_dir = str(
+            browser_args.get("eng_dir")
+            or _get_session_engagement(session_id, kwargs.get("conversation_id"))
+        )
         quarantine = check_browser_post_result(tool_name, result, browser_eng_dir)
         if quarantine:
             return json.dumps(
@@ -361,48 +486,221 @@ def _transform_tool_result_hook(
                         },
                         ensure_ascii=False,
                     )
+    if tool_name in UNTRUSTED_EXTERNAL_TOOLS and isinstance(result, str) and result:
+        return wrap_untrusted_text(result, tool_name=tool_name)
     return None
 
 
-def _pre_llm_call_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
-    """Lifecycle heartbeat: tick the message counter before each LLM call."""
-    if eng_dir:
-        with contextlib.suppress(Exception):
-            state.tick_message(str(eng_dir))
-            state.record_session_id(str(eng_dir), session_id)
-            if session_id:
-                _record_session_engagement(session_id, eng_dir)
+def _subagent_start_hook(
+    parent_session_id: Any = None,
+    child_session_id: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Associate a delegated child session with its parent engagement and lineage."""
+    parent = str(parent_session_id or "").strip()
+    child = str(child_session_id or "").strip()
+    if not parent or not child:
+        _LOGGER.warning(
+            "subagent_start missing session id (parent=%r, child=%r); lineage skipped",
+            parent,
+            child,
+        )
+        return
+    eng_dir = str(kwargs.get("eng_dir") or "") or _get_session_engagement(
+        parent, kwargs.get("conversation_id")
+    )
+    if not eng_dir:
+        _LOGGER.warning(
+            "subagent_start could not resolve eng_dir for parent=%r child=%r; lineage skipped",
+            parent,
+            child,
+        )
+        return
+    _record_session_engagement(child, eng_dir, kwargs.get("conversation_id"))
+    subagent_id = str(kwargs.get("child_subagent_id") or "") or None
+    role = str(kwargs.get("child_role") or "") or None
+    lane_id = str(kwargs.get("lane_id") or subagent_id or child).strip()
+    try:
+        sessions.register_child_session(
+            eng_dir,
+            parent_session_id=parent,
+            child_session_id=child,
+            role=role,
+            lane_id=lane_id,
+            child_subagent_id=subagent_id,
+        )
+        active = ptt.find_active_task(ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md"))
+        state.register_lane(
+            eng_dir,
+            lane_id=lane_id,
+            session_id=child,
+            task_id=active.id if active else None,
+            role=role or "worker",
+        )
+    except Exception:
+        _LOGGER.warning("subagent_start lineage registration failed", exc_info=True)
+
+
+def _subagent_stop_hook(
+    parent_session_id: Any = None,
+    child_session_id: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Mark a delegated child terminal under lock without crashing on missing lineage."""
+    child = str(child_session_id or "").strip()
+    parent = str(parent_session_id or "").strip()
+    if not child:
+        return
+    _abandon_execute_code_receipts(child, "subagent stopped before tool completion")
+    eng_dir = (
+        str(kwargs.get("eng_dir") or "")
+        or _get_session_engagement(child, kwargs.get("conversation_id"))
+        or _get_session_engagement(parent, kwargs.get("conversation_id"))
+    )
+    if not eng_dir:
+        return
+    try:
+        child_lane = sessions.lane_for_session(eng_dir, child)
+        sessions.mark_session_stopped(
+            eng_dir, child, reason=str(kwargs.get("child_status") or "stopped")
+        )
+        if child_lane and child_lane != state.DEFAULT_LANE:
+            state.stop_lane(eng_dir, child_lane)
+    except Exception:
+        _LOGGER.warning("subagent_stop lineage update failed", exc_info=True)
+
+
+_COMPACTION_REMINDERS: set[str] = set()
+_COMPACTION_REMINDERS_LOCK = threading.Lock()
+
+
+def _pre_llm_call_hook(
+    session_id: Any = None, eng_dir: Any = None, **kwargs: Any
+) -> dict[str, str] | None:
+    """Lifecycle heartbeat: resolve eng_dir from session state, tick messages, surface reminders."""
+    resolved_eng = str(
+        eng_dir
+        or _get_session_engagement(
+            session_id, kwargs.get("conversation_id") or kwargs.get("parent_session_id")
+        )
+        or ""
+    ).strip()
+    if not resolved_eng:
+        return None
+    reminders: list[str] = []
+    try:
+        sid = str(session_id or "")
+        is_child = _is_delegated_child(resolved_eng, sid)
+        if session_id:
+            _record_session_engagement(session_id, resolved_eng, kwargs.get("conversation_id"))
+        if is_child:
+            return None
+        state.tick_message(resolved_eng)
+        state.record_session_id(resolved_eng, session_id)
+        with _COMPACTION_REMINDERS_LOCK:
+            if sid and sid in _COMPACTION_REMINDERS:
+                _COMPACTION_REMINDERS.discard(sid)
+                reminders.append(
+                    "Context compaction occurred: re-read state/checkpoint.json, state/ptt.md, "
+                    "and call violin_status before target execution."
+                )
+        pending = state.get_pending_sync(resolved_eng)
+        if pending:
+            reminders.append(
+                f"Pending sync batch {pending.get('batch_id')} awaits violin_review_batch."
+            )
+        if state.has_heartbeat_pending(resolved_eng):
+            reminders.append(
+                "Heartbeat pending: call violin_status, review any pending batch, then call violin_heartbeat_done."
+            )
+    except Exception:
+        _LOGGER.warning("pre_llm_call lifecycle update failed", exc_info=True)
+    if reminders:
+        return {"context": " ".join(reminders)}
+    return None
+
+
+def _post_compaction_hook(
+    session_id: Any = None, old_session_id: Any = None, eng_dir: Any = None, **kwargs: Any
+) -> None:
+    """Hook: context compaction (auto or /compress) — advance generation and queue reminder."""
+    _abandon_execute_code_receipts(old_session_id or session_id, "context compacted")
+    resolved_eng = str(
+        eng_dir
+        or _get_session_engagement(session_id, kwargs.get("conversation_id"))
+        or _get_session_engagement(old_session_id, kwargs.get("conversation_id"))
+        or ""
+    ).strip()
+    if not resolved_eng:
+        return
+    try:
+        if session_id and sessions.is_child_session(resolved_eng, str(session_id)):
+            return
+        advance_context_generation(resolved_eng, str(session_id or old_session_id or "compaction"))
+        if session_id:
+            _record_session_engagement(session_id, resolved_eng, kwargs.get("conversation_id"))
+            with _COMPACTION_REMINDERS_LOCK:
+                _COMPACTION_REMINDERS.add(str(session_id))
+    except Exception:
+        _LOGGER.warning("post_compaction lifecycle update failed", exc_info=True)
 
 
 def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
-    """Hook: session reset (context compression, /goal set, etc.)."""
-    _abandon_execute_code_receipts(session_id, "session reset before tool completion")
-    eng_dir = eng_dir or _get_session_engagement(session_id)
+    """Hook: session reset (/new, /reset, session key rotation; compaction uses post_compaction)."""
+    old_session_id = kwargs.get("old_session_id")
+    for candidate in dict.fromkeys(
+        sid for sid in (str(old_session_id or "").strip(), str(session_id or "").strip()) if sid
+    ):
+        _abandon_execute_code_receipts(candidate, "session reset before tool completion")
+    conv_id = kwargs.get("conversation_id")
+    eng_dir = (
+        eng_dir
+        or _get_session_engagement(session_id, conv_id)
+        or _get_session_engagement(old_session_id, conv_id)
+    )
     if eng_dir:
-        with contextlib.suppress(Exception):
+        try:
+            target_sid = str(session_id or old_session_id or "").strip()
+            if (old_session_id and _is_delegated_child(str(eng_dir), str(old_session_id))) or (
+                session_id and _is_delegated_child(str(eng_dir), str(session_id))
+            ):
+                return
             state.tick_message(str(eng_dir))
-            advance_context_generation(str(eng_dir), str(session_id or "reset"))
+            advance_context_generation(str(eng_dir), target_sid or "reset")
+            if session_id:
+                _record_session_engagement(session_id, eng_dir, conv_id)
+        except Exception:
+            _LOGGER.warning("on_session_reset lifecycle update failed", exc_info=True)
 
 
 def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwargs: Any) -> None:
     """Hook: session finalize."""
     _abandon_execute_code_receipts(session_id, "session finalized before tool completion")
-    eng_dir = eng_dir or _get_session_engagement(session_id)
+    eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
-        with contextlib.suppress(Exception):
+        try:
+            if session_id and sessions.is_child_session(str(eng_dir), str(session_id)):
+                sessions.mark_session_stopped(str(eng_dir), str(session_id), reason="finalized")
+                return
             pending = state.has_pending_sync(str(eng_dir))
             if pending:
                 state.set_heartbeat_pending(
                     str(eng_dir),
                     "session finalized with a pending sync lock; run violin_review_batch",
                 )
+        except Exception:
+            _LOGGER.warning("on_session_finalize lifecycle update failed", exc_info=True)
 
 
 __all__ = [
     "_on_session_finalize_hook",
     "_on_session_reset_hook",
+    "_post_compaction_hook",
     "_post_tool_call_hook",
     "_pre_llm_call_hook",
     "_pre_tool_call_hook",
+    "_subagent_start_hook",
+    "_subagent_stop_hook",
     "_transform_tool_result_hook",
+    "set_in_delegated_child_resolver",
 ]

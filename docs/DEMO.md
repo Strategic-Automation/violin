@@ -3,10 +3,10 @@
 This guide reproduces the public Violin Guard demonstration against an isolated local
 loopback HTTP fixture (`violin-demo-fixture/1.0.0`, revision `2026-12-08-r1`).
 
-> **Scope of this artifact:** This deterministic run verifies Violin Guard's scope gates,
-> receipt-backed skill binding, signed execution receipts, disposition closeout, and
-> continuity checkpoints end to end. It is **not** a statistical capability benchmark score —
-> see [docs/BENCHMARKS.md](BENCHMARKS.md) for multi-run benchmark methodology.
+> This deterministic run verifies Violin Guard's scope gates, receipt-backed skill
+> binding, signed execution receipts, disposition closeout, and continuity checkpoints
+> end to end. It is not a statistical capability benchmark score; see
+> [docs/BENCHMARKS.md](BENCHMARKS.md) for multi-run benchmark methodology.
 
 ## Regenerate Locally
 
@@ -18,12 +18,12 @@ The script starts an in-process `http.server` on `127.0.0.1:0` (no external netw
 required), runs a temporary engagement directory through all nine guard steps, verifies
 the HMAC-SHA256 execution receipt, and emits:
 
-- [`docs/assets/demo.cast`](assets/demo.cast) — asciinema v2 terminal recording
-- [`docs/demo-report.md`](demo-report.md) — sanitized closeout report generated via `generate-closeout`
-- [`docs/demo-manifest.json`](demo-manifest.json) — provenance manifest with SHA-256 checksums
-- [`docs/DEMO.md`](DEMO.md) — this reproduction guide
+- [`docs/assets/demo.cast`](assets/demo.cast): asciinema v2 terminal recording
+- [`docs/demo-report.md`](demo-report.md): sanitized closeout report generated via `generate-closeout`
+- [`docs/demo-manifest.json`](demo-manifest.json): provenance manifest with SHA-256 checksums
+- [`docs/DEMO.md`](DEMO.md): this reproduction guide
 
-Current Violin contract version: `4.2.0`.
+Current Violin contract version: `4.3.0`.
 
 ## Walkthrough Steps
 

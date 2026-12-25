@@ -1,12 +1,12 @@
 ---
 name: misconfig
-description: "Test deployment, configuration, and observability weaknesses."
+description: "Test deployment, configuration, observability weaknesses."
 version: 0.1.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, misconfiguration, deployment, observability, headers]
     related_skills: [pentest, web-app]
 ---

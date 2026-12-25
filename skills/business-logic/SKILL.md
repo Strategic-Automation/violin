@@ -4,9 +4,9 @@ description: "Test workflows, state transitions, pricing, and concurrency."
 version: 0.1.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, business-logic, workflow, race-condition, state]
     related_skills: [pentest, api-testing, identity-auth]
 ---

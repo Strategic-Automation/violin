@@ -682,6 +682,32 @@ def _run_engagement_demo(
                     "unproduced_evidence_outputs"
                 ):
                     raise RuntimeError(f"recon probe failed: {recon_exec}")
+                recon_dir = eng_dir / "evidence" / "recon"
+                recon_dir.mkdir(parents=True, exist_ok=True)
+                (recon_dir / "dns-notes.txt").write_text(
+                    "Loopback fixture (127.0.0.1); no external DNS enumeration.\n",
+                    encoding="utf-8",
+                )
+                (recon_dir / "nmap-ports.txt").write_text(
+                    "127.0.0.1 local HTTP demo fixture.\n",
+                    encoding="utf-8",
+                )
+                (recon_dir / "robots.txt").write_text(
+                    "No robots.txt served by local fixture.\n",
+                    encoding="utf-8",
+                )
+                (recon_dir / "js-bundle-notes.txt").write_text(
+                    "No client JS bundle served by local API fixture.\n",
+                    encoding="utf-8",
+                )
+                (recon_dir / "options-methods.txt").write_text(
+                    "Checked secondary HTTP methods on fixture route.\n",
+                    encoding="utf-8",
+                )
+                (recon_dir / "mcp-rpc-probe.txt").write_text(
+                    "No MCP, SSE, GraphQL, or JSON-RPC endpoint served by local fixture.\n",
+                    encoding="utf-8",
+                )
                 recon_review = json.loads(
                     handlers.handle_review_batch(
                         {

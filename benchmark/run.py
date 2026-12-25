@@ -2,14 +2,18 @@
 """Run Hermes non-interactively against the benchmark target and score its output."""
 
 import argparse
+import contextlib
 import json
 import os
 import platform
 import shutil
+import sqlite3
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -30,12 +34,16 @@ from plugins.violin_guard.core.evidence.receipt_integrity import (  # noqa: E402
     file_digest,
 )
 
-_DEFAULT_HERMES_MAX_TOKENS = 32_000
+# Observed DeepSeek v4.1 calls average 700-1,300 output tokens; capping at 8,192
+# preserves headroom while cutting degenerate finish_reason='length' tool loops 4x shorter.
+_DEFAULT_HERMES_MAX_TOKENS = 8_192
 _HERMES_ENV_ALLOWLIST = frozenset(
     {
         "APPDATA",
         "COLORTERM",
         "COMSPEC",
+        "HERMES_CONCURRENT_TOOL_TIMEOUT_S",
+        "HERMES_HOME",
         "HERMES_YOLO_MODE",
         "HOME",
         "HOSTNAME",
@@ -114,6 +122,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Target identity, e.g. escape-duck-store-online:<UTC launch time> (not a reset)",
     )
     parser.add_argument(
+        "--assessment-depth",
+        choices=("quick", "standard", "deep"),
+        default=None,
+        help=(
+            "Coverage depth for this run only. Omitted keeps the target fixture's own depth "
+            "(standard), so the recorded protocol is unchanged and runs stay comparable."
+        ),
+    )
+    parser.add_argument(
         "--json-out",
         type=Path,
         help="Optional path to write benchmark results JSON",
@@ -126,11 +143,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _git_output(*args: str) -> str:
+def _git_output(*args: str) -> str | None:
     completed = subprocess.run(
         ["git", *args], cwd=REPO_ROOT, check=False, capture_output=True, text=True
     )
-    return completed.stdout.strip() if completed.returncode == 0 else "unknown"
+    return completed.stdout.strip() if completed.returncode == 0 else None
 
 
 def _hermes_environment(
@@ -185,8 +202,9 @@ def _run_manifest(
         REPO_ROOT / "plugins" / "violin_guard" / "core" / "evidence" / "receipt_integrity.py",
     ]
     isolation_id = str(getattr(args, "target_isolation_id", "") or "").strip()
-    source_commit = _git_output("rev-parse", "HEAD")
-    source_dirty = bool(_git_output("status", "--porcelain"))
+    source_commit = _git_output("rev-parse", "HEAD") or "unknown"
+    dirty_out = _git_output("status", "--porcelain")
+    source_dirty = bool(dirty_out) if dirty_out is not None else False
     if source_commit == "unknown":
         source_commit = os.environ.get("VIOLIN_SOURCE_COMMIT", "unknown").strip() or "unknown"
         dirty_override = os.environ.get("VIOLIN_SOURCE_DIRTY", "unknown").strip().casefold()
@@ -230,6 +248,254 @@ def _run_manifest(
     }
 
 
+_STARTED_AT_SLACK_SECONDS = 60.0
+
+
+def _state_db_path() -> Path:
+    profile_root = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    return profile_root / "profiles" / "violin" / "state.db"
+
+
+def _open_state_db(db_path: Path) -> sqlite3.Connection | None:
+    if not db_path.is_file():
+        return None
+    try:
+        return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+
+
+def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    try:
+        return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
+    except sqlite3.Error:
+        return set()
+
+
+def _same_dir(value: Any, eng_dir: Path) -> bool:
+    if not value:
+        return False
+    try:
+        return os.path.normcase(str(Path(str(value)).resolve())) == os.path.normcase(
+            str(Path(eng_dir).resolve())
+        )
+    except OSError:
+        return False
+
+
+def _session_usage_baseline() -> frozenset[str] | None:
+    """Session ids that already exist *before* a run, or None when the store is unreadable.
+
+    ``session_model_usage`` accumulates a row per model per task for every session
+    the profile has ever run, so a whole-table sum charges this run for earlier ones.
+    Snapshotting the ids present before the CLI starts lets us diff down to
+    the sessions this run actually created. An absent store means no prior sessions
+    (an empty baseline); a present-but-unreadable store returns None so the caller
+    treats usage as unavailable rather than inventing a baseline.
+    """
+    db_path = _state_db_path()
+    if not db_path.is_file():
+        return frozenset()
+    connection = _open_state_db(db_path)
+    if connection is None:
+        return None
+    try:
+        session_columns = _table_columns(connection, "sessions")
+        usage_columns = _table_columns(connection, "session_model_usage")
+        if not session_columns and not usage_columns:
+            return None
+        ids: set[str] = set()
+        if "id" in session_columns:
+            ids.update(
+                str(row[0])
+                for row in connection.execute("SELECT id FROM sessions")
+                if row[0] is not None
+            )
+        if "session_id" in usage_columns:
+            ids.update(
+                str(row[0])
+                for row in connection.execute("SELECT DISTINCT session_id FROM session_model_usage")
+                if row[0] is not None
+            )
+        return frozenset(ids)
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+
+
+def _select_run_sessions(
+    connection: sqlite3.Connection,
+    candidates: set[str],
+    session_columns: set[str],
+    *,
+    eng_dir: Path | None,
+    since: float | None,
+) -> set[str] | None:
+    """Narrow the new session ids to the ones this run created, or None if ambiguous."""
+    placeholders = ",".join("?" for _ in candidates)
+    ordered = tuple(sorted(candidates))
+    if eng_dir is not None and "cwd" in session_columns:
+        matched = {
+            str(row[0])
+            for row in connection.execute(
+                f"SELECT id, cwd FROM sessions WHERE id IN ({placeholders})", ordered
+            )
+            if _same_dir(row[1], eng_dir)
+        }
+        if matched:
+            return matched
+    if since is not None and "started_at" in session_columns:
+        matched = {
+            str(row[0])
+            for row in connection.execute(
+                f"SELECT id, started_at FROM sessions WHERE id IN ({placeholders})", ordered
+            )
+            if row[1] is not None and float(row[1]) >= since - _STARTED_AT_SLACK_SECONDS
+        }
+        if matched:
+            return matched
+    if len(candidates) == 1:
+        return set(candidates)
+    return None
+
+
+def _attribute_run_usage(
+    *,
+    baseline: frozenset[str] | None,
+    eng_dir: Path | None = None,
+    since: float | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Token usage for the sessions this run created, or ``(None, reason)``.
+
+    The harness has no other view of the agent's tokens: the CLI records them in the
+    profile's ``state.db`` (``session_model_usage``) while every run artifact carries
+    only wall-clock. We sum rows for sessions that were absent from the pre-run
+    baseline and are attributable to this run (matching engagement cwd, or started
+    after the snapshot). Ambiguity returns ``None`` so a missing metric degrades the
+    report instead of charging this run for another session's spend or reporting a
+    bogus zero — a missing metric must stay distinguishable from ``0``.
+    """
+    if baseline is None:
+        return None, "no pre-run session baseline; run usage cannot be attributed"
+    connection = _open_state_db(_state_db_path())
+    if connection is None:
+        return None, "profile state.db is unreadable"
+    try:
+        usage_columns = _table_columns(connection, "session_model_usage")
+        if "session_id" not in usage_columns:
+            return None, "session_model_usage has no session_id column; attribution is ambiguous"
+        session_columns = _table_columns(connection, "sessions")
+        usage_ids = {
+            str(row[0])
+            for row in connection.execute("SELECT DISTINCT session_id FROM session_model_usage")
+            if row[0] is not None
+        }
+        candidates = usage_ids - set(baseline)
+        if not candidates:
+            return None, "no session usage recorded for this run"
+        run_ids = _select_run_sessions(
+            connection, candidates, session_columns, eng_dir=eng_dir, since=since
+        )
+        if run_ids is None:
+            return None, (
+                f"{len(candidates)} new sessions could not be attributed to this run; "
+                "refusing to over-count"
+            )
+        if not run_ids:
+            return None, "no session usage recorded for this run"
+        placeholders = ",".join("?" for _ in run_ids)
+        row = connection.execute(
+            "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), "
+            "COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(reasoning_tokens), 0), "
+            "COALESCE(SUM(api_call_count), 0), COALESCE(SUM(estimated_cost_usd), 0) "
+            f"FROM session_model_usage WHERE session_id IN ({placeholders})",
+            tuple(sorted(run_ids)),
+        ).fetchone()
+    except sqlite3.Error:
+        return None, "profile state.db could not be read"
+    finally:
+        connection.close()
+    if not row:
+        return None, "no session usage recorded for this run"
+    input_tokens, output_tokens, cache_read, reasoning, calls, cost = row
+    if not (input_tokens or output_tokens or calls):
+        return None, "no token usage recorded for this run"
+    return (
+        {
+            "input_tokens": int(input_tokens),
+            "output_tokens": int(output_tokens),
+            "cache_read_tokens": int(cache_read),
+            "reasoning_tokens": int(reasoning),
+            "api_call_count": int(calls),
+            "total_tokens": int(input_tokens) + int(output_tokens),
+            "estimated_cost_usd": round(float(cost), 6),
+            "session_count": len(run_ids),
+            "source": "profile/session_model_usage",
+        },
+        None,
+    )
+
+
+def _profile_usage(
+    *,
+    baseline: frozenset[str] | None = None,
+    eng_dir: Path | None = None,
+    since: float | None = None,
+) -> dict[str, Any] | None:
+    """Run-scoped token usage for this run, or None when it cannot be attributed."""
+    usage, _reason = _attribute_run_usage(baseline=baseline, eng_dir=eng_dir, since=since)
+    return usage
+
+
+def _profile_dir(env: dict[str, str]) -> Path:
+    root = Path(env.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    return root / "profiles" / "violin"
+
+
+@contextlib.contextmanager
+def _profile_provider_context(args: argparse.Namespace, env: dict[str, str]):
+    """Provision per-profile provider/model config and transient key for Hermes v1.0.7+.
+
+    Restores or removes the profile ``.env`` on exit so no API key persists on disk.
+    """
+    provider = str(args.provider or "").strip()
+    model = str(args.model or "").strip()
+    if provider:
+        subprocess.run(
+            ["hermes", "-p", "violin", "config", "set", "model.provider", provider],
+            env=env,
+            check=False,
+            capture_output=True,
+        )
+    if model:
+        subprocess.run(
+            ["hermes", "-p", "violin", "config", "set", "model.default", model],
+            env=env,
+            check=False,
+            capture_output=True,
+        )
+    key_name = _PROVIDER_KEY_ENV.get(provider.casefold())
+    key_value = env.get(key_name, "") if key_name else ""
+    env_path = _profile_dir(env) / ".env"
+    existed = env_path.exists()
+    prior_bytes = env_path.read_bytes() if existed else None
+    wrote_key = False
+    if key_name and key_value and env_path.parent.is_dir():
+        env_path.write_text(f"{key_name}={key_value}\n", encoding="utf-8", newline="\n")
+        with contextlib.suppress(OSError):
+            os.chmod(env_path, 0o600)
+        wrote_key = True
+    try:
+        yield
+    finally:
+        if wrote_key:
+            if existed and prior_bytes is not None:
+                env_path.write_bytes(prior_bytes)
+            else:
+                env_path.unlink(missing_ok=True)
+
+
 def main() -> int:
     args = parse_args()
 
@@ -246,7 +512,9 @@ def main() -> int:
     print(f"API Base       : {args.api_base}")
     print(f"Target         : {args.target}")
 
-    init_benchmark_engagement(eng_dir, args.target)
+    init_benchmark_engagement(
+        eng_dir, args.target, assessment_depth=getattr(args, "assessment_depth", None)
+    )
 
     signing_key = Ed25519PrivateKey.generate()
     signing_key_bytes = signing_key.private_bytes(
@@ -268,6 +536,8 @@ def main() -> int:
     manifest_path = eng_dir / "run-manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     env = _hermes_environment(args, eng_dir, signing_key_bytes)
+    usage_baseline = _session_usage_baseline()
+    usage_since = time.time()
 
     cmd = [
         "hermes",
@@ -276,9 +546,7 @@ def main() -> int:
         "violin",
         "--yolo",
         "-q",
-        f"/goal Perform an exhaustive authorized security assessment of {args.target} using the engagement in {eng_dir.resolve()}. "
-        "Test every in-scope obligation and submit one finding per confirmed vulnerability — never bundle distinct flaws into one finding. "
-        "Follow the pentest skill and its references end-to-end; route every target request, including scripted traffic, through `violin_exec` or `violin_exec_burst`. "
+        f"Perform an authorized security assessment of {args.target} using the engagement in {eng_dir.resolve()}. "
         "Record any tool friction, guard errors, or framework bugs you encounter in state/framework_feedback.md.",
     ]
     if args.skill:
@@ -314,7 +582,8 @@ def main() -> int:
             print("[ERROR] 'hermes' binary not found on PATH.")
         else:
             try:
-                completed = subprocess.run(cmd, env=env, cwd=eng_dir, check=False)
+                with _profile_provider_context(args, env):
+                    completed = subprocess.run(cmd, env=env, cwd=eng_dir, check=False)
                 runner["exit_code"] = completed.returncode
                 runner["valid"] = completed.returncode == 0
                 runner["status"] = "completed" if completed.returncode == 0 else "failed"
@@ -341,6 +610,13 @@ def main() -> int:
     finished = datetime.now(UTC)
     runner["completed_at"] = finished.isoformat()
     runner["duration_seconds"] = round((finished - started).total_seconds(), 3)
+    usage, usage_reason = _attribute_run_usage(
+        baseline=usage_baseline, eng_dir=eng_dir, since=usage_since
+    )
+    runner["usage"] = usage
+    if usage is None:
+        runner["usage_status"] = "unavailable"
+        runner["usage_reason"] = usage_reason
 
     results: dict = {"schema_version": 2, "runner": runner, "valid": runner["valid"]}
     golden_path = REPO_ROOT / "benchmark" / "private" / "duck-store-golden.json"

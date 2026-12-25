@@ -31,6 +31,8 @@ __all__ = [
     "find_by_id",
     "has_rendered_sink_confirmation",
     "is_stored_xss_candidate",
+    "is_untested_not_implemented_rejection",
+    "not_implemented_rejection_close_warnings",
     "parse_hypotheses",
     "parse_hypotheses_from_text",
     "stored_xss_rejection_errors",
@@ -226,8 +228,7 @@ def stored_xss_rejection_errors(fields: Mapping[str, Any]) -> list[str]:
         not _INPUT_SUBMISSION_RE.search(probe_text)
         or (
             _ABSENT_FEATURE_RE.search(test_response)
-            and "200" not in test_response
-            and "201" not in test_response
+            and not re.search(r"\b(?:200|201)\b", test_response)
         )
     ):
         return []
@@ -236,9 +237,43 @@ def stored_xss_rejection_errors(fields: Mapping[str, Any]) -> list[str]:
             "stored-XSS rejection/closeout requires an explicit rendered-sink confirmation check "
             "(load the rendered HTML/view/DOM as a viewing principal and confirm encoding or "
             "non-execution at the rendered sink); a reflected-only or submission-only probe "
-            "cannot close stored-XSS testing"
+            "cannot close stored-XSS testing. If no browser/renderer is available, keep "
+            "status='Candidate' and defer with violin_manage_deferred(hypothesis_id=...) so "
+            "VULN_RESEARCH can close cleanly."
         ]
     return []
+
+
+def is_untested_not_implemented_rejection(item: Hypothesis) -> bool:
+    """Return True when a not_implemented rejection lacks a real test command or evidence."""
+    if item.canonical_status() != "Rejected":
+        return False
+    if item.verification_status.strip().lower() != "not_implemented":
+        return False
+    command = item.test_command.strip().lower()
+    evidence_cited = bool((item.runtime_evidence or item.evidence or "").strip())
+    return (
+        command in {"", "n/a", "na", "none", "-"} or command.startswith("n/a") or not evidence_cited
+    )
+
+
+def not_implemented_rejection_close_warnings(item: Hypothesis) -> list[str]:
+    """Return actionable close-gate warnings for an incomplete not_implemented rejection."""
+    if not is_untested_not_implemented_rejection(item):
+        return []
+    gaps: list[str] = []
+    command = item.test_command.strip().lower()
+    if command in {"", "n/a", "na", "none", "-"} or command.startswith("n/a"):
+        gaps.append("a concrete test_command (not a placeholder like 'N/A')")
+    if not (item.runtime_evidence or item.evidence or "").strip():
+        gaps.append("runtime_evidence (or evidence)")
+    if not item.cheapest_test.strip():
+        gaps.append("cheapest_test")
+    missing = ", ".join(gaps)
+    return [
+        f"H-{item.id} is Rejected with verification_status='not_implemented' but is missing "
+        f"{missing}; VULN_RESEARCH cannot close until this is updated or the hypothesis is kept active."
+    ]
 
 
 def _validate_rejection_fields(fields: dict[str, Any]) -> list[str]:
@@ -474,21 +509,26 @@ def _apply_hypothesis_updates(
         touched_ids.append(h_id)
         results.append((target, action))
 
-    # Rewrite file once, then verify every touched canonical ID persisted as a single block.
-    _rewrite_hypotheses(path, working_list)
+    # Render and verify in memory before touching disk so invalid output never lands.
+    candidate = _render_hypotheses(original, working_list)
     persisted_by_id: dict[str, list[Hypothesis]] = {}
-    for hypothesis in parse_hypotheses(path):
+    for hypothesis in parse_hypotheses_from_text(candidate):
         persisted_by_id.setdefault(hypothesis.id, []).append(hypothesis)
     for h_id in touched_ids:
         expected_record = by_id[h_id]
         persisted = persisted_by_id.get(h_id, [])
-        if len(persisted) != 1 or persisted[0].title != expected_record.title:
-            atomic_text(path, original)
+        if (
+            len(persisted) != 1
+            or persisted[0].title != expected_record.title
+            or persisted[0].status != expected_record.status
+        ):
             raise ValueError(
-                f"hypothesis update integrity check failed for H-{h_id}; original board was "
-                "restored. The record did not persist as a single block — inspect the board's "
+                f"hypothesis update integrity check failed for H-{h_id}; board was not modified. "
+                "The record would not persist as a single block — inspect the board's "
                 "hypothesis headings and HTML comments, then retry once they are consistent."
             )
+    ensure_dir(path.parent)
+    atomic_text(path, candidate)
     return results
 
 
@@ -648,10 +688,9 @@ def describe_hypotheses_board(path: Path) -> str:
     return "no hypothesis records under '## Active Theories'; " + expected_shape
 
 
-def _rewrite_hypotheses(path: Path, hypotheses_list: list[Hypothesis]) -> None:
-    """Splice canonical record blocks while preserving all surrounding source text."""
-    ensure_dir(path.parent)
-    source = read_markdown(path) if path.exists() else "# Hypothesis Board\n\n"
+def _render_hypotheses(original: str, hypotheses_list: list[Hypothesis]) -> str:
+    """Splice canonical record blocks into ``original`` while preserving surrounding text."""
+    source = original if original else "# Hypothesis Board\n\n"
     newline = "\r\n" if "\r\n" in source else "\n"
     section, existing = _hypothesis_record_spans(source)
     requested: dict[str, Hypothesis] = {}
@@ -663,8 +702,7 @@ def _rewrite_hypotheses(path: Path, hypotheses_list: list[Hypothesis]) -> None:
     lines = source.splitlines(keepends=True)
     if section is None:
         if not hypotheses_list:
-            atomic_text(path, source)
-            return
+            return source
         suffix = "" if not source else ("" if source.endswith(("\n", "\r")) else newline)
         if source and not source.endswith((newline + newline,)):
             suffix += newline
@@ -672,8 +710,7 @@ def _rewrite_hypotheses(path: Path, hypotheses_list: list[Hypothesis]) -> None:
             hypothesis.to_markdown().replace("\n", newline) + newline
             for hypothesis in hypotheses_list
         )
-        atomic_text(path, source + suffix + "## Active Theories" + newline + newline + rendered)
-        return
+        return source + suffix + "## Active Theories" + newline + newline + rendered
 
     _section_start, section_end = section
     trailing_keep_ranges = [
@@ -741,4 +778,11 @@ def _rewrite_hypotheses(path: Path, hypotheses_list: list[Hypothesis]) -> None:
         output.append(replacement)
         cursor = end
     output.extend(lines[cursor:])
-    atomic_text(path, "".join(output))
+    return "".join(output)
+
+
+def _rewrite_hypotheses(path: Path, hypotheses_list: list[Hypothesis]) -> None:
+    """Splice canonical record blocks while preserving all surrounding source text."""
+    ensure_dir(path.parent)
+    source = read_markdown(path) if path.exists() else "# Hypothesis Board\n\n"
+    atomic_text(path, _render_hypotheses(source, hypotheses_list))

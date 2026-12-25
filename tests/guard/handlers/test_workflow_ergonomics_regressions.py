@@ -96,7 +96,7 @@ def test_targeted_hypothesis_requires_a_parseable_scope(tmp_path: Path) -> None:
         )
     )
 
-    assert result["status"] == "error"
+    assert result["status"] == "refused"
     assert "scope.yaml parse error" in result["error"]
     assert board.read_bytes() == before
 
@@ -114,7 +114,7 @@ def test_missing_scope_blocks_targeted_but_not_untargeted_hypotheses(tmp_path: P
         service.handle_record_hypothesis({"eng_dir": str(eng), "id": "002", "title": "Untargeted"})
     )
 
-    assert blocked["status"] == "error"
+    assert blocked["status"] == "refused"
     assert allowed["status"] == "ok"
 
 
@@ -289,7 +289,7 @@ def test_burst_requires_authorization_before_any_execution(
     executed: list[str] = []
     reservations: list[int] = []
 
-    def reserve_credit(eng_dir, phase, count):
+    def reserve_credit(eng_dir, phase, count, *, lane_id="default"):
         reservations.append(count)
         return None
 

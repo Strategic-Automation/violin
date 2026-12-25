@@ -24,6 +24,7 @@ SENSITIVE_FIELD_KEYS = frozenset(
         "secret",
         "set_cookie",
         "token",
+        "x_api_key",
     }
 )
 
@@ -34,7 +35,7 @@ PRIVATE_KEY_RE = re.compile(
 )
 
 AUTHORIZATION_RE = re.compile(
-    r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*)(?!\s*bearer\b)"
+    r"(?i)([\"']?\bauthorization\b[\"']?[ \t]*[:=][ \t]*)(?![ \t]*[\"']?(?:bearer|token)\b)"
     r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,;}]+)"
 )
 
@@ -44,13 +45,31 @@ COOKIE_RE = re.compile(
 )
 
 SECRET_ASSIGNMENT_RE = re.compile(
-    r"(?i)([\"']?\b(?:password|passwd|secret|token|access[_-]?token|refresh[_-]?token|"
-    r"api[_-]?key|apikey|private[_-]?key)\b[\"']?\s*[:=]\s*)"
+    r"(?i)([\"']?\b(?:[A-Za-z0-9_-]*[_-])?(?:password|passwd|secret|token|"
+    r"access[_-]?token|refresh[_-]?token|access[_-]?key|api[_-]?key|apikey|"
+    r"x[-_]api[-_]key|private[_-]?key)\b[\"']?\s*[:=]\s*)"
     r"(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
     r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)"
 )
 
-BEARER_TOKEN_RE = re.compile(r"(?i)\bbearer[ \t]+[A-Za-z0-9._~+/=-]{8,}")
+AUTH_BEARER_RE = re.compile(
+    r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*[\"']?bearer[ \t]+)"
+    r"(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]\"']+)"
+)
+BEARER_TOKEN_RE = re.compile(
+    r"(?i)\b(bearer)[ \t]+(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|"
+    r"(?=[A-Za-z0-9._~+/:=-]*[^A-Za-z\s,;}\]\"'])[A-Za-z0-9._~+/:=-]{8,}|"
+    r"[A-Za-z0-9._~+/:=-]{20,})"
+)
+AUTH_TOKEN_RE = re.compile(
+    r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*[\"']?token[ \t]+)"
+    r"(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]\"']+)"
+)
+
+URL_CREDENTIALS_RE = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@")
 
 JWT_RE = re.compile(
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\."
@@ -58,14 +77,18 @@ JWT_RE = re.compile(
 )
 
 PROVIDER_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:sk-or-v1-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|"
-    r"gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])"
+    r"(?<![A-Za-z0-9_-])(?:sk-or-v1-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|"
+    r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|"
+    r"(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])"
 )
 
 
 def _redact(value: str, provider_replacement: str) -> str:
     redacted = PRIVATE_KEY_RE.sub(REDACTED_PRIVATE_KEY, value)
-    redacted = BEARER_TOKEN_RE.sub(f"Bearer {REDACTED_TOKEN}", redacted)
+    redacted = URL_CREDENTIALS_RE.sub(rf"\1{REDACTED}:{REDACTED}@", redacted)
+    redacted = AUTH_BEARER_RE.sub(lambda match: f"{match.group(1)}{REDACTED_TOKEN}", redacted)
+    redacted = BEARER_TOKEN_RE.sub(lambda match: f"{match.group(1)} {REDACTED_TOKEN}", redacted)
+    redacted = AUTH_TOKEN_RE.sub(lambda match: f"{match.group(1)}{REDACTED_TOKEN}", redacted)
     redacted = COOKIE_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", redacted)
     redacted = AUTHORIZATION_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", redacted)
     redacted = SECRET_ASSIGNMENT_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", redacted)

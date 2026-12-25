@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Supervised agentic pentesting — Violin</title>
+    <title>Violin: supervised pentest profile for Hermes</title>
     <meta
       name="description"
-      content="Violin is an open-source pentest profile for Hermes Agent. Scope-checked execution, signed receipts, and evidence you can inspect."
+      content="Open-source pentest profile for Hermes Agent with scope-checked execution, signed receipts, and 48 routed security playbooks."
     />
     <link
       rel="canonical"
@@ -15,11 +15,11 @@
     <meta property="og:type" content="website" />
     <meta
       property="og:title"
-      content="Supervised agentic pentesting — Violin"
+      content="Violin: supervised pentest profile for Hermes"
     />
     <meta
       property="og:description"
-      content="Violin is an open-source pentest profile for Hermes Agent. Scope-checked execution, signed receipts, and evidence you can inspect."
+      content="Open-source pentest profile for Hermes Agent with scope-checked execution, signed receipts, and 48 routed security playbooks."
     />
     <meta
       property="og:url"
@@ -35,12 +35,12 @@
         "@context": "https://schema.org",
         "@type": "SoftwareSourceCode",
         "name": "Violin",
-        "description": "Open-source supervised agentic penetration testing profile for Hermes Agent with scope-checked execution, signed evidence receipts, and routed security playbooks.",
+        "description": "Open-source supervised penetration testing profile for Hermes Agent with scope-checked execution, signed evidence receipts, and routed security playbooks.",
         "url": "https://strategic-automation.github.io/violin/",
         "codeRepository": "https://github.com/Strategic-Automation/violin",
         "programmingLanguage": "Python",
         "license": "https://opensource.org/license/mit",
-        "runtimePlatform": "Hermes Agent 0.21.5+",
+        "runtimePlatform": "Hermes Agent 0.21.5+ (tested on v1.0.7)",
         "operatingSystem": ["Kali Linux", "Parrot OS"],
         "author": {
           "@type": "Organization",
@@ -102,26 +102,26 @@
       <section class="home-hero">
         <div class="shell hero-layout">
           <div class="hero-copy">
-            <p class="eyebrow">The supervised pentest profile for Hermes</p>
-            <h1>Agentic pentesting.<br /><span>You stay in command.</span></h1>
+            <h1>Agentic pentesting under your scope and sign-off.</h1>
             <p class="hero-intro">
-              Scope-checked execution. Signed evidence. Your tools, with a human
-              making the final call.
+              Violin runs inside Hermes Agent. It checks every target command
+              against your approved scope before execution and seals each
+              response with an Ed25519 receipt.
             </p>
             <div class="actions">
               <a class="button primary" href="guide.html">Get started</a
               ><a class="button secondary" href="guard.html"
-                >See how the guard works ↗</a
+                >How the guard works</a
               ><a
                 class="button secondary"
                 href="https://github.com/Strategic-Automation/violin"
                 target="_blank"
                 rel="noopener"
-                >★ Star on GitHub ↗</a
+                >GitHub ↗</a
               >
             </div>
             <div class="hero-install">
-              <p class="nav-label">Already using Hermes?</p>
+              <p class="nav-label">Install profile</p>
               <div class="command-box">
                 <!-- prettier-ignore -->
                 <code id="install-code">hermes profile install https://github.com/Strategic-Automation/violin</code
@@ -136,7 +136,7 @@
               <p class="copy-status" role="status" aria-live="polite"></p>
             </div>
             <p class="hero-meta">
-              MIT licensed · Kali / Parrot · Hermes 0.21.5+
+              MIT · Kali or Parrot · Hermes 0.21.5+ (tested on v1.0.7)
             </p>
           </div>
           <img
@@ -151,49 +151,42 @@
       <section class="home-overview" id="overview">
         <div class="shell">
           <div class="section-heading">
-            <p class="eyebrow">From scope to evidence</p>
-            <h2>A clear chain of accountability.</h2>
+            <h2>What Violin enforces</h2>
           </div>
           <div class="benefits">
-            <a href="guard.html"
-              ><span class="benefit-number">01 / Scope</span>
-              <h3>Check before execution.</h3>
+            <a href="guard.html">
+              <h3>Scope before execution</h3>
               <p>
-                Target commands pass through the guard against your approved
-                scope.
+                Target commands pass through the execution guard against your
+                approved scope, phase, and concurrency limits.
               </p>
-              <span class="text-link">Explore the guard ↗</span></a
-            ><a href="coverage.html"
-              ><span class="benefit-number">02 / Coverage</span>
-              <h3>Keep the work organized.</h3>
+              <span class="text-link">Read guard docs →</span></a
+            ><a href="coverage.html">
+              <h3>Structured coverage</h3>
               <p>
-                48 playbooks guide testing. Tasks and hypotheses persist across
-                sessions.
+                48 playbooks guide testing across web, API, identity, and
+                infrastructure. Tasks and hypotheses persist across sessions.
               </p>
-              <span class="text-link">Browse playbooks ↗</span></a
-            ><a href="guard.html#limits"
-              ><span class="benefit-number">03 / Evidence</span>
-              <h3>Inspect every finding.</h3>
+              <span class="text-link">Browse playbooks →</span></a
+            ><a href="guard.html#limits">
+              <h3>Inspectable evidence</h3>
               <p>
-                Signed receipts support findings. You assess the impact and
-                write the final verdict.
+                Signed receipts record the raw bytes each command returned. You
+                assess the impact and approve the final report.
               </p>
-              <span class="text-link">Evidence and limits ↗</span></a
+              <span class="text-link">Evidence and limits →</span></a
             >
           </div>
           <section class="home-support" aria-labelledby="support-heading">
-            <h2 id="support-heading">Help sustain Violin</h2>
+            <h2 id="support-heading">Sponsorship</h2>
             <p>
-              Sponsorship supports testing, documentation, compatibility work,
-              and maintenance. Violin stays MIT licensed; recognition is opt-in.
+              Sponsorship funds testing, documentation, and Hermes compatibility
+              work. Violin stays MIT licensed and recognition is opt-in.
             </p>
-            <a class="text-link" href="support.html">Explore sponsorship →</a>
+            <a class="text-link" href="support.html">Sponsorship details →</a>
           </section>
           <div class="home-bottom">
-            <p>
-              For authorized assessments, with written scope and human
-              supervision.
-            </p>
+            <p>For authorized assessments with written scope.</p>
             <a href="guide.html">Start your first engagement →</a>
           </div>
         </div>
@@ -201,9 +194,10 @@
     </main>
     <footer class="site-footer">
       <div class="shell footer-inner">
-        <span>Violin · Open source · MIT</span>
+        <span>Violin · MIT License</span>
         <nav aria-label="Footer">
-          <a href="support.html">Sponsor</a><a
+          <a href="support.html">Sponsor</a
+          ><a
             href="https://github.com/Strategic-Automation/violin/blob/master/SECURITY.md"
             >Security</a
           ><a

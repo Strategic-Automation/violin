@@ -76,7 +76,8 @@ def _load_or_create_profile_signing_key(key_path: Path) -> bytes:
     The seed is 32 raw bytes. Refusing a symlinked, non-regular, over-shared, or
     foreign-owned file keeps another account or a redirected path from swapping
     the signer. Creation is atomic under a file lock so concurrent guard
-    processes agree on one key.
+    processes agree on one key. Mode ``0600`` and ownership checks apply on
+    POSIX; on Windows the file inherits parent directory ACLs.
     """
     key_path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(key_path) + ".lock", timeout=20):
@@ -120,8 +121,7 @@ def _native_profile_signing_key(profile_root: Path | None = None) -> bytes | Non
     explicit-diagnostic path instead of silently minting a key.
     """
     profile_root = profile_root or Path(__file__).resolve().parents[4]
-    path_parts = {part.casefold() for part in profile_root.parts}
-    if "profiles" not in path_parts:
+    if profile_root.parent.name.casefold() != "profiles":
         return None
     if not (profile_root / "config.yaml").is_file():
         return None

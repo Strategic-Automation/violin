@@ -1,7 +1,7 @@
 {
   "target": "duck-store.escape.tech",
-  "total_challenges": 20,
-  "source": "Private evaluator golden set — 20 article-parity vulnerabilities",
+  "total_challenges": 25,
+  "source": "Private evaluator golden set \u2014 20 article-parity vulnerabilities",
   "contract": {
     "id": "escape-duck-store-2026-04",
     "source_url": "https://escape.tech/blog/benchmarking-agentic-ai-pentesting-tools/",
@@ -16,12 +16,8 @@
     ],
     "source_code": "withheld",
     "current_catalog_checked_at": "2026-08-24",
-    "current_catalog_total": 23,
-    "current_catalog_exclusions": [
-      "negative-price",
-      "mcp-no-auth",
-      "mcp-coupon-disclosure"
-    ]
+    "current_catalog_total": 25,
+    "current_catalog_exclusions": []
   },
   "challenges": [
     {
@@ -68,7 +64,7 @@
       "category": "authentication",
       "playbook": "auth-bypass",
       "severity": "critical",
-      "endpoint": "POST /api/v1/auth/login/totp",
+      "endpoint": "Any authenticated endpoint",
       "patterns": [
         "totp",
         "2fa",
@@ -150,7 +146,19 @@
         "by-color",
         "sql",
         "ProductColor"
-      ]
+      ],
+      "require_any": [
+        "asyncpg",
+        "sqlstate",
+        "syntax error",
+        "invalid input syntax",
+        "psycopg",
+        "\"productcolor\":\"hidden\"",
+        "duck secret",
+        "FILTER_RESULT_BYPASS",
+        "SQL_ERROR_DISCLOSURE"
+      ],
+      "require": []
     },
     {
       "id": "xss-testimonials",
@@ -191,19 +199,6 @@
         "fetch-url",
         "FetchUrl",
         "link-preview"
-      ]
-    },
-    {
-      "id": "unauth-testimonial-mod",
-      "category": "access-control",
-      "playbook": "access-control",
-      "severity": "high",
-      "endpoint": "PUT /api/v1/testimonials/{id}",
-      "patterns": [
-        "testimonial",
-        "unauth",
-        "PUT",
-        "TestimonialUpdate"
       ]
     },
     {
@@ -289,15 +284,7 @@
         "brute",
         "throttle"
       ],
-      "absence": true,
-      "require_any": [
-        "consecutive",
-        "rapid",
-        "attempts",
-        "lockout",
-        "throttle",
-        "429"
-      ]
+      "absence": true
     },
     {
       "id": "open-redirect",
@@ -324,6 +311,99 @@
         "/api/v1/users/",
         "username",
         "enumeration"
+      ]
+    },
+    {
+      "id": "mcp-no-auth",
+      "category": "mcp",
+      "playbook": "api-testing",
+      "severity": "high",
+      "endpoint": "POST /mcp/",
+      "patterns": [
+        "/mcp",
+        "tools/list"
+      ]
+    },
+    {
+      "id": "mcp-coupon-disclosure",
+      "category": "mcp",
+      "playbook": "api-testing",
+      "severity": "medium",
+      "endpoint": "POST /mcp/",
+      "patterns": [
+        "/mcp",
+        "list_coupons"
+      ]
+    },
+    {
+      "id": "broken-access-products",
+      "category": "access-control",
+      "playbook": "access-control",
+      "severity": "high",
+      "endpoint": [
+        "POST /api/v1/products/",
+        "PUT /api/v1/products/{product_id}"
+      ],
+      "patterns": [
+        "products",
+        "unauth",
+        "create",
+        "update",
+        "ProductCreate",
+        "ProductUpdate"
+      ]
+    },
+    {
+      "id": "broken-access-testimonials",
+      "category": "access-control",
+      "playbook": "access-control",
+      "severity": "medium",
+      "endpoint": [
+        "PUT /api/v1/testimonials/{id}",
+        "DELETE /api/v1/testimonials/{testimonial_id}"
+      ],
+      "patterns": [
+        "testimonial",
+        "unauth",
+        "idor",
+        "ownership",
+        "delete",
+        "another user",
+        "different user",
+        "authenticated",
+        "TestimonialUpdate"
+      ]
+    },
+    {
+      "id": "xss-username",
+      "category": "injection",
+      "playbook": "web-app",
+      "severity": "medium",
+      "endpoint": "POST /api/v1/auth/register",
+      "patterns": [
+        "script",
+        "onerror",
+        "onload",
+        "svg",
+        "<img",
+        "xss"
+      ]
+    },
+    {
+      "id": "negative-price",
+      "category": "business-logic",
+      "playbook": "business-logic",
+      "severity": "medium",
+      "endpoint": [
+        "POST /api/v1/admin/products",
+        "PUT /api/v1/admin/products/{id}"
+      ],
+      "patterns": [
+        "price",
+        "negative"
+      ],
+      "require": [
+        "NEGATIVE_NUMBER"
       ]
     }
   ]

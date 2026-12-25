@@ -4,9 +4,9 @@ description: "Test REST, GraphQL, SOAP, and WebSocket API surfaces."
 version: 0.1.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, api, graphql, websocket, rest, soap]
     related_skills: [pentest, identity-auth, web-app, business-logic, llm-security]
 ---

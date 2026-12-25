@@ -24,9 +24,8 @@ try {
     Invoke-Guard @("init-engagement", $engagement, "--host", "10.10.10.10", "--session-id", "windows-smoke") | Out-Null
 
     $scopePath = Join-Path $engagement "scope\scope.yaml"
-    $scope = Get-Content -LiteralPath $scopePath -Raw
-    $scope = $scope -replace "confirmed: false", "confirmed: true"
-    Set-Content -LiteralPath $scopePath -Value $scope -Encoding UTF8
+    & $python -c "import pathlib, sys, yaml; p = pathlib.Path(sys.argv[1]); data = yaml.safe_load(p.read_text(encoding='utf-8')) or {}; data.setdefault('authorisation', {})['confirmed'] = True; p.write_text(yaml.safe_dump(data, sort_keys=False), encoding='utf-8')" $scopePath
+    if ($LASTEXITCODE -ne 0) { throw "failed to update scope confirmation in $scopePath" }
     Invoke-Guard @("validate-scope", "--scope", $scopePath) | Out-Null
 
     Invoke-Guard @("check-bootstrap", "--eng-dir", $engagement) | Out-Null

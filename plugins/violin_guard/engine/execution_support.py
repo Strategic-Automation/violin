@@ -399,10 +399,19 @@ def _attach_unproduced_diagnostics(record: dict[str, Any]) -> dict[str, Any]:
     if record.get("status") not in REVIEWABLE_RECEIPT_STATUSES:
         return record
     unproduced = _unproduced_evidence_outputs(record)
-    if not unproduced:
+    empty = [str(item) for item in (record.get("empty_evidence_outputs") or [])]
+    if not unproduced and not empty:
         return record
-    return {
-        **record,
-        "unproduced_evidence_outputs": unproduced,
-        "evidence_warning": _unproduced_evidence_warning(unproduced),
-    }
+    warnings: list[str] = []
+    out: dict[str, Any] = dict(record)
+    if unproduced:
+        out["unproduced_evidence_outputs"] = unproduced
+        warnings.append(_unproduced_evidence_warning(unproduced))
+    if empty:
+        out["empty_evidence_outputs"] = empty
+        warnings.append(
+            f"declared evidence_outputs were written as zero-byte files: {', '.join(empty)}. "
+            "Re-capture non-empty response bytes before citing them in a finding."
+        )
+    out["evidence_warning"] = " ".join(warnings)
+    return out

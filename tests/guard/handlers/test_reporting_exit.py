@@ -22,21 +22,16 @@ def test_reporting_exit_accepts_uppercase_phase_token_in_audit_mode(tmp_path: Pa
         scope.read_text(encoding="utf-8") + "\nengagement:\n  audit_mode: true\n",
         encoding="utf-8",
     )
-    history = engagement / "state" / "history.md"
-    history.write_text(
-        "# Command History\n"
-        "- 2026-08-11T12:00:00Z | phase=RECON | exit_code=0 | command=curl x\n"
-        "- 2026-08-11T12:05:00Z | phase=EXPLOITATION | exit_code=0 | command=curl y\n",
-        encoding="utf-8",
-    )
+    history.append_history(engagement, "curl x", "RECON", 0)
+    history.append_history(engagement, "curl y", "EXPLOITATION", 0)
     # Uppercase EXPLOITATION must be recognised by the phase-history gate.
     # With no Validated hypothesis on the board, the exit may pass entirely or
     # raise a *different* (downstream) error — the point is it must NOT raise
-    # the "no commands were executed in EXPLOITATION" phase-history error.
+    # the "no receipt-backed proof command was executed in" phase-history error.
     try:
         _validate_phase_exit(engagement, "PT-050", "[x]")
     except ValueError as exc:
-        assert "no commands were executed in EXPLOITATION" not in str(exc.value)
+        assert "no receipt-backed proof command was executed in" not in str(exc)
 
 
 def test_reporting_exit_blocks_recon_only_run_in_audit_mode(tmp_path: Path) -> None:
@@ -47,13 +42,9 @@ def test_reporting_exit_blocks_recon_only_run_in_audit_mode(tmp_path: Path) -> N
         scope.read_text(encoding="utf-8") + "\nengagement:\n  audit_mode: true\n",
         encoding="utf-8",
     )
-    history = engagement / "state" / "history.md"
-    history.write_text(
-        "# Command History\n- 2026-08-11T12:00:00Z | phase=recon | exit_code=0 | command=curl x\n"
-        "- 2026-08-11T12:01:00Z | phase=recon | exit_code=0 | command=curl y\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="no commands were executed in EXPLOITATION"):
+    history.append_history(engagement, "curl x", "recon", 0)
+    history.append_history(engagement, "curl y", "recon", 0)
+    with pytest.raises(ValueError, match="no receipt-backed proof command was executed in"):
         _validate_phase_exit(engagement, "PT-050", "[x]")
 
 
@@ -69,12 +60,8 @@ def test_reporting_exit_allows_exploitation_history_in_audit_mode(
         scope.read_text(encoding="utf-8") + "\nengagement:\n  audit_mode: true\n",
         encoding="utf-8",
     )
-    history = engagement / "state" / "history.md"
-    history.write_text(
-        "# Command History\n- 2026-08-11T12:00:00Z | phase=recon | exit_code=0 | command=curl x\n"
-        "- 2026-08-11T12:05:00Z | phase=exploitation | exit_code=0 | command=curl y\n",
-        encoding="utf-8",
-    )
+    history.append_history(engagement, "curl x", "recon", 0)
+    history.append_history(engagement, "curl y", "exploitation", 0)
     evidence = engagement / "evidence" / "exploitation" / "proof.txt"
     evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence.write_text("decisive runtime proof\n", encoding="utf-8")
@@ -128,12 +115,7 @@ def test_reporting_exit_accepts_hypothesis_with_superset_runtime_evidence(
         scope.read_text(encoding="utf-8") + "\nengagement:\n  audit_mode: true\n",
         encoding="utf-8",
     )
-    history_md = engagement / "state" / "history.md"
-    history_md.write_text(
-        "# Command History\n"
-        "- 2026-08-11T12:05:00Z | phase=exploitation | exit_code=0 | command=curl y\n",
-        encoding="utf-8",
-    )
+    history.append_history(engagement, "curl y", "exploitation", 0)
     for name in ("proof.txt", "extra.txt"):
         path = engagement / "evidence" / "exploitation" / name
         path.parent.mkdir(parents=True, exist_ok=True)

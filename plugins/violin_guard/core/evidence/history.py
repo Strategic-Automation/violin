@@ -1,22 +1,60 @@
-"""History file I/O — append, search, staleness, and repeat detection.
+"""Authoritative JSONL execution history with a rendered Markdown view.
 
-All history operations are centralised here to avoid duplication between the
-state machine (which previously owned append/contains/repeat) and the guard
-checks (which owned the staleness check).
+All execution records are stored as typed JSON objects in ``state/history.jsonl``
+so command strings containing delimiters, quotes, or metadata tokens never corrupt
+parsing. ``state/history.md`` is appended as a human-readable view.
 """
 
 from __future__ import annotations
 
-import re
+import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from ...core.engagement.state import ensure_dir, lock_file, resolve_eng_dir
 
-_COMMAND_MARKER = " | command="
-_COMMAND_LENGTH_MARKER = " | command_length="
-_RECEIPT_MARKER = " | receipt="
-_EXECUTION_MARKER = " | execution_id="
+_FAILED_EXECUTION_STATUSES = frozenset(
+    {"failed", "error", "timeout", "timed_out", "cancelled", "blocked"}
+)
+
+
+@dataclass(frozen=True)
+class HistoryEntry:
+    """One structured execution record persisted in ``state/history.jsonl``."""
+
+    timestamp: str
+    phase: str
+    exit_code: int
+    command: str
+    status: str = ""
+    receipt: str = ""
+    execution_id: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "timestamp": self.timestamp,
+            "phase": self.phase,
+            "exit_code": self.exit_code,
+            "status": self.status,
+            "command": self.command,
+            "receipt": self.receipt,
+            "execution_id": self.execution_id,
+        }
+
+    def format_markdown_line(self) -> str:
+        clean_command = normalize_command(self.command) if "\n" in self.command else self.command
+        status_field = f" | status={self.status}" if self.status else ""
+        line = (
+            f"- {self.timestamp} | phase={self.phase} | exit_code={self.exit_code}"
+            f"{status_field} | command={clean_command}"
+        )
+        if self.receipt:
+            line += f" | receipt={self.receipt}"
+        if self.execution_id:
+            line += f" | execution_id={self.execution_id}"
+        return line
 
 
 def normalize_command(command: str) -> str:
@@ -28,8 +66,45 @@ def normalize_command(command: str) -> str:
     return " ".join(cleaned_parts)
 
 
-def _history_path(eng_dir: str | Path) -> Path:
+def _history_jsonl_path(eng_dir: str | Path) -> Path:
+    return resolve_eng_dir(eng_dir) / "state" / "history.jsonl"
+
+
+def _history_md_path(eng_dir: str | Path) -> Path:
     return resolve_eng_dir(eng_dir) / "state" / "history.md"
+
+
+def load_history(eng_dir: str | Path) -> list[HistoryEntry]:
+    """Load structured execution history records from ``state/history.jsonl``."""
+    path = _history_jsonl_path(eng_dir)
+    if not path.exists():
+        return []
+    entries: list[HistoryEntry] = []
+    for line_no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        try:
+            payload = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"corrupt history.jsonl line {line_no}: {exc.msg}") from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("command"), str):
+            raise ValueError(f"corrupt history.jsonl line {line_no}: expected record object")
+        exit_raw = payload.get("exit_code", 0)
+        if isinstance(exit_raw, bool) or not isinstance(exit_raw, int):
+            raise ValueError(f"corrupt history.jsonl line {line_no}: invalid exit_code")
+        entries.append(
+            HistoryEntry(
+                timestamp=str(payload.get("timestamp") or ""),
+                phase=str(payload.get("phase") or ""),
+                exit_code=exit_raw,
+                command=payload["command"],
+                status=str(payload.get("status") or ""),
+                receipt=str(payload.get("receipt") or ""),
+                execution_id=str(payload.get("execution_id") or ""),
+            )
+        )
+    return entries
 
 
 def append_history(
@@ -42,90 +117,44 @@ def append_history(
     execution_id: str = "",
 ) -> None:
     """Append one execution record, idempotently when an execution ID is supplied."""
-    path = _history_path(eng_dir)
-    ensure_dir(path.parent)
+    jsonl_path = _history_jsonl_path(eng_dir)
+    md_path = _history_md_path(eng_dir)
+    ensure_dir(jsonl_path.parent)
     stamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    clean_command = normalize_command(command) if "\n" in command else command
-    status_field = f" | status={status}" if status else ""
-    line = (
-        f"- {stamp} | phase={phase} | exit_code={exit_code}{status_field} | command={clean_command}"
-        f"{_COMMAND_LENGTH_MARKER}{len(clean_command)}"
+    entry = HistoryEntry(
+        timestamp=stamp,
+        phase=phase,
+        exit_code=int(exit_code),
+        command=command,
+        status=status,
+        receipt=receipt_path,
+        execution_id=execution_id,
     )
-    if receipt_path:
-        line += f"{_RECEIPT_MARKER}{receipt_path}"
-    if execution_id:
-        line += f"{_EXECUTION_MARKER}{execution_id}"
-    with lock_file(path), path.open("a", encoding="utf-8") as handle:
-        if execution_id and _has_execution_id(path, execution_id):
+    with lock_file(jsonl_path):
+        if execution_id and any(
+            item.execution_id == execution_id for item in load_history(eng_dir)
+        ):
             return
-        handle.write(line + "\n")
-
-
-def _has_execution_id(path: Path, execution_id: str) -> bool:
-    """Check a history file for a completed entry with this execution identity."""
-    if not path.exists():
-        return False
-    suffix = f"{_EXECUTION_MARKER}{execution_id}"
-    return any(
-        line.rstrip("\r\n").endswith(suffix)
-        for line in path.read_text(encoding="utf-8").splitlines()
-    )
+        with jsonl_path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
+        with md_path.open("a", encoding="utf-8", newline="\n") as md_handle:
+            md_handle.write(entry.format_markdown_line() + "\n")
 
 
 def history_contains(eng_dir: str | Path, command: str) -> bool:
-    """Return True if ``command`` appears anywhere in history.md.
-
-    Used by the self-certify guard to prove a batch finished before review.
-    """
-    hist = _history_path(eng_dir)
-    if not hist.exists():
-        return False
+    """Return True if ``command`` appears anywhere in ``state/history.jsonl``."""
     norm_target = normalize_command(command)
-    for line in hist.read_text(encoding="utf-8").splitlines():
-        rec = _recorded_command(line)
-        if rec == command or (rec is not None and normalize_command(rec) == norm_target):
+    for entry in load_history(eng_dir):
+        if entry.command == command or normalize_command(entry.command) == norm_target:
             return True
     return False
 
 
-def _recorded_command(line: str) -> str | None:
-    """Read one command field, including legacy records without a length."""
-
-    if _COMMAND_MARKER not in line:
-        return None
-    payload = line.split(_COMMAND_MARKER, 1)[1]
-    command, marker, metadata = payload.rpartition(_COMMAND_LENGTH_MARKER)
-    if marker:
-        length_text = metadata.split(_RECEIPT_MARKER, 1)[0]
-        try:
-            expected_length = int(length_text)
-        except ValueError:
-            expected_length = -1
-        if expected_length >= 0 and len(command) == expected_length:
-            return command
-
-    command, marker, _receipt = payload.rpartition(_RECEIPT_MARKER)
-    return command if marker else payload
-
-
-_FAILED_EXECUTION_STATUSES = frozenset(
-    {"failed", "error", "timeout", "timed_out", "cancelled", "blocked"}
-)
-
-
-def _previous_run_failed(line: str) -> bool:
-    """True when the recorded execution did not complete successfully.
-
-    A repeat of a command whose previous run failed is a legitimate retry after
-    fixing preconditions, not drift: rejecting it pushes the operator into
-    cosmetically editing the command, which spends a round trip and salts the
-    receipts with probes that were only ever varied to satisfy the dedup check.
-    """
-    exit_match = re.search(r"(?:^|\|)\s*exit_code=(-?\d+)", line)
-    if exit_match and exit_match.group(1) != "0":
+def _previous_run_failed(entry: HistoryEntry) -> bool:
+    """Return True when the recorded execution failed, timed out, or was blocked."""
+    if entry.exit_code != 0:
         return True
-    status_match = re.search(r"(?:^|\|)\s*status=([A-Za-z_]+)", line)
-    return bool(status_match and status_match.group(1).lower() in _FAILED_EXECUTION_STATUSES)
+    return entry.status.lower() in _FAILED_EXECUTION_STATUSES
 
 
 def check_history_staleness(
@@ -138,45 +167,41 @@ def check_history_staleness(
     errors: list[str] = []
     warnings: list[str] = []
     infos: list[str] = []
-    hist_path = _history_path(eng_dir)
+    jsonl_path = _history_jsonl_path(eng_dir)
 
-    if not hist_path.exists():
-        infos.append("history.md does not exist — will be recorded after command runs")
+    if not jsonl_path.exists():
+        infos.append("history.jsonl does not exist — will be recorded after command runs")
         return errors, warnings, infos
 
-    content = hist_path.read_text(encoding="utf-8")
-    lines = [line.strip() for line in content.splitlines() if line.strip()]
-
-    if not lines:
-        infos.append("history.md is empty — first command will be recorded")
+    entries = load_history(eng_dir)
+    if not entries:
+        infos.append("history.jsonl is empty — first command will be recorded")
         return errors, warnings, infos
 
-    # History entries are written as ``... | command=<command>``. Compare
-    # that field exactly instead of using substring matching, which can reject
-    # a command merely because it contains the previous command text.
-    last_line = lines[-1]
-    recorded_command = _recorded_command(last_line)
-    is_repeat = (recorded_command == command) or (
-        recorded_command is not None
-        and normalize_command(recorded_command) == normalize_command(command)
+    last_entry = entries[-1]
+    is_repeat = last_entry.command == command or (
+        normalize_command(last_entry.command) == normalize_command(command)
     )
     if is_repeat and allow_pending_repeat:
         infos.append("exact repeat belongs to the pending batch; allowing reconciliation/retry")
-    elif is_repeat and _previous_run_failed(last_line):
+    elif is_repeat and _previous_run_failed(last_entry):
         infos.append(
             "exact repeat allowed: the previous identical command did not complete "
             "successfully, so re-running after fixing its preconditions is expected"
         )
     elif is_repeat:
         errors.append(
-            f"command appears to be an exact repeat of the last recorded command: {last_line}"
+            "command appears to be an exact repeat of the last recorded command: "
+            + last_entry.format_markdown_line()
         )
 
     return errors, warnings, infos
 
 
 __all__ = [
+    "HistoryEntry",
     "normalize_command",
+    "load_history",
     "append_history",
     "history_contains",
     "check_history_staleness",

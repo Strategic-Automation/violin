@@ -60,7 +60,7 @@ from typing import Any
 
 from yarl import URL
 
-from ..core.commands.targets import _host_in_scope_data, scope_hosts
+from ..core.commands.targets import _host_in_scope_data, is_excluded_url_or_path, scope_hosts
 from ..core.engagement import state
 from .scope_gate import validate_scope
 
@@ -73,6 +73,7 @@ __all__ = [
     "check_browser_post_result",
     "check_browser_pre_call",
     "check_browser_transition",
+    "is_browser_scoped_tool",
     "validate_browser_url",
 ]
 
@@ -240,10 +241,7 @@ def _extract_js_targets(source: str) -> list[str]:
 def _scope_path_for(eng_dir: Path) -> Path:
     if eng_dir.is_file():
         return eng_dir
-    canonical = eng_dir / "scope" / "scope.yaml"
-    if canonical.exists():
-        return canonical
-    return canonical
+    return eng_dir / "scope" / "scope.yaml"
 
 
 def _load_scope_data(eng_dir: str | Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -280,8 +278,13 @@ def _load_scope_data(eng_dir: str | Path) -> tuple[dict[str, Any] | None, str | 
 def _parse_url(candidate: str) -> URL | None:
     try:
         return URL(candidate)
-    except Exception:
+    except (ValueError, TypeError):
         return None
+
+
+def _url_scheme(candidate: str) -> str:
+    parsed = _parse_url(candidate)
+    return (parsed.scheme or "").lower() if parsed is not None else ""
 
 
 def _out_of_scope_message(host: str, *, context: str, reason: str) -> str:
@@ -331,6 +334,12 @@ def validate_browser_url(
     host = (parsed.host or "").lower().strip()
     if not host:
         return f"browser scope violation ({context}): URL {url!r} has no host"
+    if "%" in host or any(ord(ch) < 33 or ord(ch) == 127 for ch in host):
+        return _out_of_scope_message(
+            host,
+            context=context,
+            reason="encoded or control characters in host are rejected",
+        )
 
     port = parsed.port
     if port is not None and not (0 < int(port) < 65536):
@@ -346,6 +355,12 @@ def validate_browser_url(
             context=context,
             reason="destination is out of scope or explicitly excluded",
         )
+    if is_excluded_url_or_path(scope_data, url.strip()):
+        return _out_of_scope_message(
+            host,
+            context=context,
+            reason="destination URL or path is explicitly excluded in scope.yaml",
+        )
     return None
 
 
@@ -359,14 +374,18 @@ def _resolve_destination(destination_url: str, origin_url: str | None) -> str | 
     if not isinstance(destination_url, str) or not destination_url.strip():
         return None
     candidate = destination_url.strip()
-    if URL(candidate).scheme:
+    parsed = _parse_url(candidate)
+    if parsed is None:
+        return None
+    if parsed.scheme:
         return candidate
     if origin_url:
         with_origin = _parse_url(origin_url)
-        if with_origin is not None and with_origin.scheme:
+        relative = _parse_url(candidate)
+        if with_origin is not None and with_origin.scheme and relative is not None:
             try:
-                return str(with_origin.join(URL(candidate)))
-            except Exception:
+                return str(with_origin.join(parsed))
+            except (ValueError, TypeError):
                 return None
     return None
 
@@ -487,72 +506,173 @@ _VAULT_HOST_KEYS = frozenset({"host", "domain", "site"})
 _VAULT_URL_KEYS = frozenset({"url", "origin"})
 
 
+_HERMES_EXTRA_BROWSER_TOOLS: frozenset[str] = frozenset(
+    {
+        "computer_use",
+        "desktop_preview",
+        "drive_preview",
+    }
+)
+
+
+def _normalize_browser_tool_name(tool_name: object) -> str:
+    """Return the normalized leaf tool name (stripping any MCP ``server__`` prefix)."""
+    normalized = str(tool_name or "").strip().lower()
+    if not normalized:
+        return ""
+    return normalized.rpartition("__")[2]
+
+
+def is_browser_scoped_tool(tool_name: object) -> bool:
+    """Return True for any built-in, MCP-namespaced, or preview browser tool."""
+    normalized = str(tool_name or "").strip().lower()
+    if not normalized:
+        return False
+    leaf = normalized.rpartition("__")[2]
+    return (
+        normalized in BROWSER_SCOPED_TOOLS
+        or leaf in BROWSER_SCOPED_TOOLS
+        or leaf.startswith("browser_")
+        or leaf in _HERMES_EXTRA_BROWSER_TOOLS
+    )
+
+
+def _scheme_of(raw: str) -> str:
+    parsed = _parse_url(raw)
+    return parsed.scheme.lower() if parsed is not None else ""
+
+
 def _validate_host_or_url_candidate(
     eng_dir: str | Path, raw_value: str, *, context: str
 ) -> str | None:
-    if URL(raw_value).scheme:
-        kind = "websocket" if URL(raw_value).scheme in {"ws", "wss"} else "navigation"
+    parsed = _parse_url(raw_value)
+    if parsed is None:
+        return f"browser scope violation ({context}): malformed URL or host {raw_value!r}"
+    if parsed.scheme:
+        kind = "websocket" if parsed.scheme.lower() in {"ws", "wss"} else "navigation"
         return check_browser_transition(eng_dir, destination_url=raw_value, kind=kind)
     return validate_browser_url(eng_dir, f"https://{raw_value}", context=context)
 
 
+_ENUM_ACTION_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_dialog",
+        "browser_tab",
+        "browser_click",
+        "desktop_preview",
+        "drive_preview",
+        "computer_use",
+    }
+)
+
+_XML_NAMESPACE_URLS: frozenset[str] = frozenset(
+    {
+        "http://www.w3.org/2000/svg",
+        "http://www.w3.org/1999/xhtml",
+        "http://www.w3.org/1999/xlink",
+        "http://www.w3.org/xml/1998/namespace",
+        "http://www.w3.org/2000/xmlns/",
+    }
+)
+
+
+def _extract_result_text_urls(text: str) -> list[str]:
+    """Return scheme-qualified or protocol-relative URLs from execution/status text."""
+    found: list[str] = []
+
+    def _add(candidate: str) -> None:
+        token = _strip_quotes(candidate)
+        if not token or token.lower() in _XML_NAMESPACE_URLS:
+            return
+        if token not in found:
+            found.append(token)
+
+    for match in _URL_RE.finditer(text):
+        _add(match.group(0))
+    for pattern in _JS_TARGET_PATTERNS:
+        for match in pattern.finditer(text):
+            token = _strip_quotes(match.group("url"))
+            if token and (_scheme_of(token) or token.startswith("//")):
+                _add(token)
+    return found
+
+
+def _result_origin_url(mapping: Any) -> str | None:
+    """Return the first HTTP(S) page URL from a top-level result mapping."""
+    if not isinstance(mapping, dict):
+        return None
+    for key in ("final_url", "current_url", "url", "page_url"):
+        value = mapping.get(key)
+        if isinstance(value, str) and value.strip():
+            candidate = value.strip()
+            if _scheme_of(candidate) in {"http", "https"}:
+                return candidate
+    return None
+
+
 def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str, str]]:
     """Return ``(kind, url)`` candidates from a tool call's arguments."""
+    leaf = _normalize_browser_tool_name(tool_name)
     candidates: list[tuple[str, str]] = []
 
-    if tool_name == "browser_navigate" and isinstance(args.get("url"), str):
+    if leaf == "browser_navigate" and isinstance(args.get("url"), str):
         candidates.append(("navigation", args["url"]))
 
-    if tool_name in {
-        "browser_exec",
-        "browser_evaluate",
-        "browser_evaluate_js",
-        "browser_console",
-    }:
-        source = (
-            args.get("expression")
-            if tool_name == "browser_console"
-            else (args.get("code") or args.get("script") or args.get("js"))
-        ) or ""
-        if isinstance(source, str) and source.strip():
-            for target in _extract_js_targets(source):
-                kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
-                candidates.append((kind, target))
+    if leaf.startswith("browser_") or leaf in _HERMES_EXTRA_BROWSER_TOOLS:
+        for script_key in ("code", "script", "js", "expression", "function"):
+            source = args.get(script_key)
+            if isinstance(source, str) and source.strip():
+                for target in _extract_js_targets(source):
+                    kind = "websocket" if _scheme_of(target) in {"ws", "wss"} else "js_navigation"
+                    candidates.append((kind, target))
 
-    if tool_name in _VAULT_TOOLS:
+    if leaf in _VAULT_TOOLS:
         # Vault tools take non-URL enum parameters like action ("list", "fill",
         # ...) and target ("browser", "preview"); only inspect explicit URL/origin
         # fields here (host/domain/site are checked via _VAULT_HOST_KEYS).
         for key, text in _iter_nested_strings(args):
             if key in _VAULT_URL_KEYS:
-                kind = "websocket" if URL(text).scheme in {"ws", "wss"} else "navigation"
+                kind = "websocket" if _scheme_of(text) in {"ws", "wss"} else "navigation"
                 candidates.append((kind, text))
     else:
-        if tool_name in {"browser_cdp", "browser_dialog"}:
+        if leaf in {"browser_cdp", "browser_dialog"}:
             for key, text in _iter_nested_strings(args):
-                if tool_name == "browser_dialog" and key == "action":
+                if leaf == "browser_dialog" and key == "action":
                     continue
                 if key in _CDP_JS_KEYS or key in {"prompt_text", "message", "text"}:
                     for target in _extract_js_targets(text):
                         kind = (
-                            "websocket" if URL(target).scheme in {"ws", "wss"} else "js_navigation"
+                            "websocket" if _scheme_of(target) in {"ws", "wss"} else "js_navigation"
                         )
                         candidates.append((kind, target))
                 elif key in _CDP_URL_KEYS:
-                    kind = "websocket" if URL(text).scheme in {"ws", "wss"} else "navigation"
+                    kind = "websocket" if _scheme_of(text) in {"ws", "wss"} else "navigation"
                     candidates.append((kind, text))
                 else:
                     for target in _extract_js_targets(text):
-                        kind = "websocket" if URL(target).scheme in {"ws", "wss"} else "navigation"
+                        kind = "websocket" if _scheme_of(target) in {"ws", "wss"} else "navigation"
                         candidates.append((kind, target))
 
         for key in ("url", "href", "target", "destination", "action", "form_action"):
-            if tool_name == "browser_dialog" and key == "action":
+            if leaf in _ENUM_ACTION_TOOLS and key == "action":
+                value = args.get(key)
+                if isinstance(value, str) and value.strip():
+                    for target in _extract_result_text_urls(value):
+                        kind = "websocket" if _scheme_of(target) in {"ws", "wss"} else "form"
+                        candidates.append((kind, target))
                 continue
             value = args.get(key)
             if isinstance(value, str) and value.strip():
                 kind = "form" if key in {"action", "form_action"} else "navigation"
                 candidates.append((kind, value))
+        for key, text in _iter_nested_strings(args):
+            if leaf in {"browser_dialog", "desktop_preview", "drive_preview"} and key == "action":
+                continue
+            if key in {"url", "href", "target", "destination", "action", "form_action"}:
+                continue
+            if _scheme_of(text) in {"http", "https", "ws", "wss"}:
+                kind = "websocket" if _scheme_of(text) in {"ws", "wss"} else "navigation"
+                candidates.append((kind, text))
 
     websocket = args.get("websocket_url") or args.get("ws_url")
     if isinstance(websocket, str) and websocket.strip():
@@ -567,11 +687,12 @@ def check_browser_pre_call(
     """Validate a browser tool call before any network access, fail-closed.
 
     Returns ``None`` when the call is permitted, otherwise an operator-facing
-    block message. Unknown browser tools return ``None``; tools in
-    :data:`BROWSER_SCOPED_TOOLS` always require a loaded engagement scope.
+    block message. Non-browser tools return ``None``; all browser-scoped tools
+    (including MCP-namespaced ``browser_*`` tools) require a loaded scope.
     """
-    if tool_name not in BROWSER_SCOPED_TOOLS:
+    if not is_browser_scoped_tool(tool_name):
         return None
+    leaf = _normalize_browser_tool_name(tool_name)
     call_args = args if isinstance(args, dict) else {}
 
     # Fail closed: a browser-scoped tool with no resolvable scope is blocked even
@@ -581,7 +702,7 @@ def check_browser_pre_call(
     if scope_data is None:
         return reason
 
-    if tool_name == "browser_cdp":
+    if leaf == "browser_cdp":
         method = str(call_args.get("method") or call_args.get("cdp_method") or "").strip().lower()
         params = call_args.get("params")
         if isinstance(params, str):
@@ -591,21 +712,19 @@ def check_browser_pre_call(
                 return "browser scope violation (cdp): malformed JSON params cannot be validated"
         if params is not None and not isinstance(params, dict):
             return "browser scope violation (cdp): params must be an object or JSON object"
-        if (
-            method in _CDP_URL_METHODS
-            and method in {"page.navigate", "target.createtarget"}
-            and not any(key in _CDP_URL_KEYS for key, _ in _iter_nested_strings(call_args))
+        if method in {"page.navigate", "target.createtarget"} and not any(
+            key in _CDP_URL_KEYS for key, _ in _iter_nested_strings(call_args)
         ):
             return f"browser scope violation (cdp): {method} requires an explicit in-scope URL"
 
-    if tool_name in _VAULT_TOOLS:
+    if leaf in _VAULT_TOOLS:
         for key, text in _iter_nested_strings(call_args):
             if key in _VAULT_HOST_KEYS:
                 err = _validate_host_or_url_candidate(eng_dir or "", text, context="vault")
                 if err:
                     return err
 
-    for kind, url in _candidate_args_urls(tool_name, call_args):
+    for kind, url in _candidate_args_urls(leaf, call_args):
         origin = call_args.get("origin_url") or call_args.get("base_url")
         error = check_browser_transition(
             eng_dir or "",
@@ -640,18 +759,69 @@ _TRANSITION_BY_RESULT_KEY: dict[str, str] = {
 }
 
 
-def _coerce_result_mapping(result: Any) -> dict[str, Any] | None:
-    if isinstance(result, dict):
+def _coerce_result_mapping(result: Any) -> dict[str, Any] | list[Any] | None:
+    if isinstance(result, (dict, list)):
         return result
     if isinstance(result, str):
         text = result.strip()
-        if text.startswith("{"):
+        if text.startswith(("{", "[")):
             try:
                 parsed = json.loads(text)
             except json.JSONDecodeError:
                 return None
-            return parsed if isinstance(parsed, dict) else None
+            return parsed if isinstance(parsed, (dict, list)) else None
     return None
+
+
+_RESULT_TEXT_KEYS: frozenset[str] = frozenset(
+    {
+        "message",
+        "output",
+        "result",
+        "stderr",
+        "stdout",
+        "text",
+    }
+)
+
+
+def _walk_result_mapping(
+    obj: Any, *, depth: int = 0, inherited_kind: str | None = None
+) -> Iterable[tuple[str, str]]:
+    if depth > 8:
+        raise ValueError("browser result nesting exceeded maximum inspection depth")
+    if isinstance(obj, dict):
+        for raw_key, value in obj.items():
+            key = str(raw_key).lower()
+            if key in _TRANSITION_BY_RESULT_KEY:
+                kind = _TRANSITION_BY_RESULT_KEY[key]
+                values = value if isinstance(value, list) else [value]
+                for item in values:
+                    if isinstance(item, str) and item.strip():
+                        yield kind, item
+                    elif isinstance(item, dict):
+                        nested = item.get("url") or item.get("href") or item.get("location")
+                        if isinstance(nested, str) and nested.strip():
+                            yield kind, nested
+                        yield from _walk_result_mapping(item, depth=depth + 1, inherited_kind=kind)
+                    elif isinstance(item, list):
+                        yield from _walk_result_mapping(item, depth=depth + 1, inherited_kind=kind)
+            elif key in _RESULT_TEXT_KEYS and isinstance(value, str) and value.strip():
+                for target in _extract_result_text_urls(value):
+                    yield inherited_kind or "navigation", target
+            elif isinstance(value, (dict, list)):
+                yield from _walk_result_mapping(
+                    value, depth=depth + 1, inherited_kind=inherited_kind
+                )
+    elif isinstance(obj, list):
+        for item in obj:
+            if isinstance(item, (dict, list)):
+                yield from _walk_result_mapping(
+                    item, depth=depth + 1, inherited_kind=inherited_kind
+                )
+            elif isinstance(item, str) and item.strip():
+                for target in _extract_result_text_urls(item):
+                    yield inherited_kind or "navigation", target
 
 
 def _iter_result_urls(result: Any) -> Iterable[tuple[str, str]]:
@@ -659,21 +829,10 @@ def _iter_result_urls(result: Any) -> Iterable[tuple[str, str]]:
     if mapping is None:
         # A bare string result may still be a URL (e.g. current_location).
         if isinstance(result, str):
-            for target in _extract_js_targets(result):
+            for target in _extract_result_text_urls(result):
                 yield "navigation", target
         return
-    for key, kind in _TRANSITION_BY_RESULT_KEY.items():
-        if key not in mapping:
-            continue
-        value = mapping[key]
-        values = value if isinstance(value, list) else [value]
-        for item in values:
-            if isinstance(item, str) and item.strip():
-                yield kind, item
-            elif isinstance(item, dict):
-                nested = item.get("url") or item.get("href") or item.get("location")
-                if isinstance(nested, str) and nested.strip():
-                    yield kind, nested
+    yield from _walk_result_mapping(mapping)
 
 
 def check_browser_post_result(
@@ -684,17 +843,26 @@ def check_browser_post_result(
     Returns ``None`` when every observed URL stays in scope, otherwise a
     fail-closed quarantine message naming the offending transition.
     """
-    if tool_name not in BROWSER_SCOPED_TOOLS:
+    if not is_browser_scoped_tool(tool_name):
         return None
 
     scope_data, reason = _load_scope_data(eng_dir or "")
     if scope_data is None:
         return reason
 
-    for kind, url in _iter_result_urls(result):
-        error = check_browser_transition(eng_dir or "", destination_url=url, kind=kind)
-        if error:
-            return f"browser result quarantined: {error}"
+    origin_url = _result_origin_url(_coerce_result_mapping(result))
+    try:
+        for kind, url in _iter_result_urls(result):
+            error = check_browser_transition(
+                eng_dir or "",
+                destination_url=url,
+                kind=kind,
+                origin_url=origin_url,
+            )
+            if error:
+                return f"browser result quarantined: {error}"
+    except ValueError as exc:
+        return f"browser result quarantined: {exc}"
     return None
 
 

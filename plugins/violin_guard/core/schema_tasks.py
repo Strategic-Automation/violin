@@ -35,7 +35,13 @@ class RecordPttArgsModel(BaseModel):
     note: str = Field(
         ..., description="Non-empty lifecycle note describing this start, review, or close"
     )
-    skill: str = Field(..., description="Selected Violin skill required on every PTT update")
+    skill: str = Field(
+        "",
+        description=(
+            "Selected Violin skill on every PTT update. Optional in VULN_RESEARCH/EXPLOITATION "
+            "when hypothesis_id is supplied (auto-routed from the hypothesis vuln_class)."
+        ),
+    )
     technique: str = Field(..., description="Concrete technique required on every PTT update")
     hypothesis_id: str = Field(
         "", description="Required for every VULN_RESEARCH PTT start, update, or close"
@@ -214,8 +220,8 @@ class HypothesisBatchItemModel(BaseModel):
     @field_validator("confidence", "port", mode="before")
     @classmethod
     def _coerce_numeric_to_token(cls, value: Any) -> Any:
-        """Accept a numeric confidence or port and coerce it to its string form."""
-        if isinstance(value, (int, float)):
+        """Accept a numeric confidence or port (never bool) and coerce it to string."""
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
             return str(value)
         return value
 
@@ -305,7 +311,7 @@ class RecordHypothesisArgsModel(HypothesisBatchItemModel):
 
 
 class ReviewBatchArgsModel(BaseModel):
-    """Review a completed batch and release its sync lock. Submit findings separately."""
+    """Review a completed batch and release its sync lock. Use `next_technique` (there is no `technique` field). Submit findings separately."""
 
     model_config = ConfigDict(extra="forbid")
 

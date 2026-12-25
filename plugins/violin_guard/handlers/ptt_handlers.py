@@ -7,21 +7,28 @@ from pathlib import Path
 from typing import Any
 
 from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
-from ..core.engagement.disposition_policy import _extract_evidence_tokens
+from ..core.engagement.depth_profiles import load_assessment_depth
+from ..core.engagement.disposition_policy import (
+    _extract_evidence_tokens,
+    evaluate_negative_confidence,
+)
 from ..core.engagement.phases import requires_hypothesis
-from ..core.skills.skill_policy import compute_routing_advisory, routable_context
+from ..core.skills.skill_policy import routable_context
 from ..core.skills.skill_receipts import bind_task
 from ..core.skills.skill_view import HermesSkillViewAdapter
 from .base import (
     _eng_path,
     _json,
     _prepare_skill_reservation_payload,
+    _resolve_and_record_routing_advisory,
     _serialize_errors,
 )
 from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
+    pending_close_errors,
+    recon_exit_missing,
 )
 from .ptt_rebind import (
     handle_rebind_pending_batch,
@@ -31,7 +38,7 @@ from .ptt_review import (
 )
 
 
-def _start_ptt_task(
+def _start_ptt_task_payload(
     ptt_path: Path,
     tasks: list[ptt.PttTask],
     task_id: str,
@@ -39,8 +46,10 @@ def _start_ptt_task(
     note: str,
     eng_dir: str | Path | None = None,
     routing_advisory: dict[str, Any] | None = None,
-) -> str:
-    """Arm one untouched, phase-bound task before the first target command."""
+    *,
+    phase_exit_validated: bool = False,
+) -> dict[str, Any]:
+    """Arm one untouched, phase-bound task and return its structured response payload."""
     if status != "[~]":
         raise ValueError(f"invalid status {status!r}; starting a task requires status='[~]'")
 
@@ -65,12 +74,46 @@ def _start_ptt_task(
     if active and active.id != task_id:
         if state.has_pending_sync(resolved_dir):
             raise ValueError("an active PTT task already exists; review its pending batch first")
-        _validate_phase_exit(resolved_dir, active.id, "[x]")
+        if not phase_exit_validated:
+            _validate_phase_exit(resolved_dir, active.id, "[x]")
         superseded_note = f"{active.note} [superseded-by:{task_id}]".strip()
         updates[active.id] = ("[x]", superseded_note)
     ptt.update_tasks(ptt_path, updates)
-    extra = {"routing_advisory": routing_advisory} if routing_advisory is not None else {}
-    return _json("ok", task_id=task_id, phase=phase.value, task_started=True, **extra)
+    payload: dict[str, Any] = {
+        "task_id": task_id,
+        "phase": phase.value,
+        "task_started": True,
+    }
+    if routing_advisory is not None:
+        payload["routing_advisory"] = routing_advisory
+    return payload
+
+
+def _start_ptt_task(
+    ptt_path: Path,
+    tasks: list[ptt.PttTask],
+    task_id: str,
+    status: str,
+    note: str,
+    eng_dir: str | Path | None = None,
+    routing_advisory: dict[str, Any] | None = None,
+    *,
+    phase_exit_validated: bool = False,
+) -> str:
+    """Arm one untouched, phase-bound task and return its serialized JSON response."""
+    return _json(
+        "ok",
+        **_start_ptt_task_payload(
+            ptt_path,
+            tasks,
+            task_id,
+            status,
+            note,
+            eng_dir=eng_dir,
+            routing_advisory=routing_advisory,
+            phase_exit_validated=phase_exit_validated,
+        ),
+    )
 
 
 def _handoff_fields(args: dict[str, Any]) -> tuple[str, str, str]:
@@ -85,15 +128,32 @@ def _validate_hypothesis_context(
     eng_dir: str | Path, phase: ptt.Phase, hypothesis_id: str, requested_status: str
 ) -> tuple[str, str]:
     if requires_hypothesis(phase) and not hypothesis_id:
+        # One obvious canonical hypothesis is not a decision point: bind it instead
+        # of bouncing the call. Ambiguity still refuses, now naming what to pass.
+        records = hypotheses.parse_hypotheses(_eng_path(str(eng_dir)) / "hypotheses.md")
+        open_records = [
+            item
+            for item in records
+            if item.canonical_status() not in {"Validated", "Rejected", "Duplicate"}
+        ]
+        if len(open_records) == 1:
+            hypothesis_id = f"H-{open_records[0].id}"
+            record = open_records[0]
+            return routable_context(record.vuln_class, record.candidate_source)
         transition = {
             "[~]": "start/update",
             "[x]": "close",
             "[-]": "cancel/close",
             "[!]": "block/review",
         }.get(requested_status, "update")
+        existing_ids = [
+            f"H-{item.id}"
+            for item in hypotheses.parse_hypotheses(_eng_path(str(eng_dir)) / "hypotheses.md")[:8]
+        ]
+        avail = f" (existing: {', '.join(existing_ids)})" if existing_ids else ""
         raise ValueError(
             f"hypothesis_id is required to start, update, or close {phase.value} PTT work "
-            f"(attempted transition: {transition} with status {requested_status!r}); "
+            f"(attempted transition: {transition} with status {requested_status!r}){avail}; "
             "create or select a canonical H-XXX hypothesis first and pass hypothesis_id='H-XXX'"
         )
     if not hypothesis_id:
@@ -121,12 +181,13 @@ def _validate_record_ptt_inputs(
 
     if not task or not note:
         raise ValueError("task id and non-empty lifecycle note required")
-    if not skill or not technique:
-        raise ValueError("skill and technique are required before a PTT update")
+    if not technique:
+        raise ValueError("technique is required before a PTT update")
     if pending:
         raise ValueError(
-            f"target batch {pending.get('batch_id')} is pending; "
-            "use violin_review_batch instead of violin_record_ptt"
+            f"target batch {pending.get('batch_id')} is pending; call "
+            f"violin_review_batch(eng_dir=..., id={pending.get('ptt_task_id')!r}, ...) "
+            "instead of violin_record_ptt"
         )
 
     hypothesis_id = str(args.get("hypothesis_id") or "").strip()
@@ -176,7 +237,16 @@ def _validate_record_ptt_inputs(
     if requested_status == "[~]" and active and active.id != task:
         _validate_phase_exit(_eng_path(args["eng_dir"]), active.id, "[x]")
     selected = next((item for item in doc if item.id == task), None)
-    selected_phase = selected.phase if selected else str(args.get("phase") or "")
+    requested_phase = str(args.get("phase") or "").strip()
+    if selected and requested_phase:
+        stored_norm = ptt.normalize_phase(selected.phase)
+        req_norm = ptt.normalize_phase(requested_phase)
+        if stored_norm != req_norm:
+            raise ValueError(
+                f"PTT task {task!r} already exists under phase {stored_norm.value}; "
+                f"use a fresh task id to create a {req_norm.value} task"
+            )
+    selected_phase = selected.phase if selected else requested_phase
     if not selected_phase:
         raise ValueError(f"phase is required when creating PTT task {task!r}")
     try:
@@ -191,6 +261,15 @@ def _validate_record_ptt_inputs(
         vulnerability_class, candidate_source = handoffs.handoff_route_context(
             args["eng_dir"], str(task)
         )
+    if not skill:
+        from ..core.skills.skill_policy import resolve_skill_route
+
+        decision = resolve_skill_route(
+            phase.value, vulnerability_class or None, candidate_source or None
+        )
+        skill = decision.selected or ""
+    if not skill:
+        raise ValueError("skill and technique are required before a PTT update")
 
     return task, note, skill, technique, phase, hypothesis_id, vulnerability_class, candidate_source
 
@@ -227,6 +306,84 @@ def _extract_handoff_evidence_paths(eng_dir: str | Path, handoff_evidence: str) 
     return []
 
 
+def _attach_closeout_checkpoint_hint(payload: dict[str, Any], eng_dir: str, task_id: str) -> None:
+    """Flag a checkpoint that still claims the closed reporting task is active."""
+    path = _eng_path(eng_dir) / "state" / "checkpoint.json"
+    if not path.is_file():
+        return
+    try:
+        checkpoint = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(checkpoint, dict):
+        return
+    stale = (
+        str(checkpoint.get("engagement_state") or "") == "active"
+        or str(checkpoint.get("active_task_id") or "") == task_id
+    )
+    if stale:
+        payload["checkpoint_stale"] = True
+        payload["next_action"] = (
+            "Call violin_record_checkpoint now so state/checkpoint.json reflects the closed "
+            "REPORTING task before the engagement is sealed."
+        )
+
+
+def _attach_recommended_lanes(
+    payload: dict[str, Any], eng_dir: str, phase_value: str, task_id: str = ""
+) -> None:
+    """Attach phase hints on task activation: exit needs and API family lanes."""
+    if task_id:
+        # Same gate the close uses, asked ahead of time for any phase.
+        pending = pending_close_errors(Path(eng_dir), task_id)
+        if pending:
+            payload["exit_requirements"] = pending
+    elif phase_value == "RECON":
+        # Name the missing recon categories at activation, not at a failed close.
+        try:
+            missing = recon_exit_missing(Path(eng_dir))
+        except Exception:
+            return
+        if missing:
+            payload["exit_requirements"] = missing
+            payload["exit_requirement_hint"] = (
+                "Save evidence under evidence/recon/ (or state/service-inventory.jsonl) for "
+                "these before closing the RECON task; a short note file covers a category that "
+                "is genuinely absent or excluded by RoE."
+            )
+        return
+    if phase_value != "VULN_RESEARCH":
+        return
+    try:
+        from ..orchestrator import discover_schema_families
+
+        lanes = [
+            {
+                "lane_id": f"api-{fam['family']}",
+                "skill": fam["skill"],
+                "op_count": len(fam["untested_ops"]),
+            }
+            for fam in discover_schema_families(Path(eng_dir))
+            if fam["untested_ops"]
+        ]
+    except Exception:
+        return
+    if lanes:
+        payload["recommended_lanes"] = lanes
+        payload["parallel_hint"] = (
+            "Dispatch independent families above in parallel batches of up to 4 via native "
+            "delegate_task under violin_guard (already supported — no canary test needed; "
+            "each child gets an isolated lane automatically)."
+        )
+    payload["depth_reminder"] = (
+        "Happy-path requests do not satisfy attack-class testing: verify weak/default creds "
+        "(submit any login success as a standalone finding), JWT/token and MFA bypass, repeated "
+        "failed-login rate-limit check, negative/fee/discount/referral business "
+        "logic, SQLi/SSRF/stored-XSS, unauth/low-priv/cross-user authz on every HTTP method, "
+        "and non-REST/agent surfaces (e.g. MCP/JSON-RPC /mcp/, /sse, tools/list)."
+    )
+
+
 def _attach_deferred_surfacing(
     payload: dict[str, Any],
     eng_dir: str | Path,
@@ -254,8 +411,12 @@ def _apply_ptt_task_transition(
     title: str | None = None,
     raw_phase: str | None = None,
     routing_advisory: dict[str, Any] | None = None,
-) -> str:
-    """Apply PTT state mutations and return final JSON response."""
+    *,
+    phase_exit_validated: bool = False,
+    result_disposition: str | None = None,
+    negative_confidence: Any = None,
+) -> dict[str, Any]:
+    """Apply PTT state mutations and return structured response payload."""
     note = _redact_sensitive_note(note)
     ptt_file = _eng_path(eng_dir) / "state" / "ptt.md"
 
@@ -269,26 +430,53 @@ def _apply_ptt_task_transition(
             note,
         )
         if status == "[ ]":
-            return _json("ok", task_id=created.id, task_created=True)
+            return {"task_id": created.id, "task_created": True}
         doc = ptt.parse_ptt(ptt_file)
         existing = next((item for item in doc if item.id == task), None)
 
     # Refreshing the active task
     if existing.status == "[~]" and status == "[~]":
         ptt.update_task(ptt_file, task, "[~]", note)
-        extra = {"routing_advisory": routing_advisory} if routing_advisory is not None else {}
-        return _json("ok", task_id=task, task_refreshed=True, binding=binding, **extra)
+        payload: dict[str, Any] = {
+            "task_id": task,
+            "task_refreshed": True,
+            "binding": binding,
+        }
+        if routing_advisory is not None:
+            payload["routing_advisory"] = routing_advisory
+        return payload
 
-    # Closing an active task outside of a batch
+    # Closing an active task (or folding a queued same-phase [ ] sub-task) outside a batch
     if status in {"[x]", "[-]"}:
-        if existing.status != "[~]":
+        active_task = ptt.find_active_task(doc)
+        same_phase_queued = (
+            existing.status == "[ ]"
+            and active_task is not None
+            and ptt.normalize_phase(existing.phase) == ptt.normalize_phase(active_task.phase)
+        )
+        if existing.status != "[~]" and not same_phase_queued:
             raise ValueError("only the active [~] task may be closed outside a batch")
+        if same_phase_queued:
+            ptt.update_task(ptt_file, task, status, note)
+            return {"task_id": task, "task_closed": True}
+        if status == "[x]" and (result_disposition is not None or negative_confidence is not None):
+            depth = load_assessment_depth(_eng_path(eng_dir))
+            conf_errors = evaluate_negative_confidence(
+                task,
+                result_disposition=result_disposition,
+                negative_confidence=negative_confidence,
+                require_corroboration=(depth == "deep"),
+            )
+            if conf_errors:
+                raise ValueError(
+                    "negative-confidence gate blocked closing task: " + "; ".join(conf_errors)
+                )
         _validate_phase_exit(_eng_path(eng_dir), task, status)
         ptt.update_task(ptt_file, task, status, note)
-        return _json("ok", task_id=task, task_closed=True)
+        return {"task_id": task, "task_closed": True}
 
     # Starting a task
-    return _start_ptt_task(
+    return _start_ptt_task_payload(
         ptt_file,
         doc,
         task,
@@ -296,6 +484,7 @@ def _apply_ptt_task_transition(
         note,
         eng_dir=eng_dir,
         routing_advisory=routing_advisory,
+        phase_exit_validated=phase_exit_validated,
     )
 
 
@@ -326,7 +515,16 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
     with state.workflow_lock(eng_dir):
         doc = ptt.parse_ptt(_eng_path(eng_dir) / "state" / "ptt.md")
         pending = state.get_pending_sync(eng_dir)
-        _validate_record_ptt_inputs(args, doc, pending)
+        (
+            task,
+            note,
+            skill,
+            technique,
+            phase,
+            hypothesis_id,
+            vuln_class,
+            cand_source,
+        ) = _validate_record_ptt_inputs(args, doc, pending)
         binding = bind_task(
             eng_dir,
             task_id=task,
@@ -336,30 +534,16 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
         )
         routing_advisory = None
         if status == "[~]":
-            advisory_source = cand_source
-            if hypothesis_id and not advisory_source:
-                hyp_record = hypotheses.find_by_id(
-                    _eng_path(eng_dir) / "hypotheses.md", hypothesis_id
-                )
-                if hyp_record is not None:
-                    advisory_source = hyp_record.candidate_source
-            advisory_candidate = compute_routing_advisory(
+            _, routing_advisory = _resolve_and_record_routing_advisory(
+                eng_dir,
+                task_id=task,
                 phase=phase.value,
                 active_skill=skill,
                 vuln_class=vuln_class,
-                candidate_source=advisory_source,
+                candidate_source=cand_source,
                 technique=technique,
+                hypothesis_id=hypothesis_id,
             )
-            if advisory_candidate is not None:
-                routing_advisory = state.record_routing_advisory_once(
-                    eng_dir,
-                    task_id=task,
-                    current_binding=advisory_candidate["current_binding"],
-                    recommended_skill=advisory_candidate["recommended_skill"],
-                    routing_basis=advisory_candidate["routing_basis"],
-                    advisory=advisory_candidate["advisory"],
-                    rebind_required=advisory_candidate["rebind_required"],
-                )
         note = _with_skill_token(note, skill, digest)
         parent_task_id, handoff_trigger, handoff_evidence = _handoff_fields(args)
         if parent_task_id:
@@ -388,8 +572,6 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
                         evidence=ev_paths,
                     )
             resp_payload: dict[str, Any] = {
-                "schema_version": 2,
-                "status": "ok",
                 "task_id": str(task),
                 "phase": phase.value,
                 "task_started": handoff_result["status"] == "active",
@@ -399,9 +581,11 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
                 "handoff": handoff_result,
             }
             _attach_deferred_surfacing(resp_payload, eng_dir, deferred_eval)
-            return json.dumps(resp_payload)
+            if resp_payload["task_status"] == "[~]":
+                _attach_recommended_lanes(resp_payload, eng_dir, phase.value, str(task))
+            return _json("ok", **resp_payload)
 
-        response = _apply_ptt_task_transition(
+        payload = _apply_ptt_task_transition(
             eng_dir,
             doc,
             task,
@@ -411,20 +595,23 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             title=args.get("title"),
             raw_phase=args.get("phase"),
             routing_advisory=routing_advisory,
+            phase_exit_validated=True,
+            result_disposition=args.get("result_disposition"),
+            negative_confidence=args.get("negative_confidence"),
         )
         if status == "[~]":
             handoffs.activate_queued_handoff_locked(eng_dir, str(task))
+            _attach_recommended_lanes(payload, eng_dir, phase.value, str(task))
         elif status in {"[x]", "[-]"}:
             completion = handoffs.complete_task_handoff_locked(
                 eng_dir, str(task), task_status=status
             )
-            payload = json.loads(response)
             if completion is not None:
                 payload["handoff"] = completion
             _attach_deferred_surfacing(payload, eng_dir)
-            if completion is not None or "deferred_reactivations" in payload:
-                return json.dumps(payload)
-        return response
+            if status == "[x]" and phase.value == "REPORTING":
+                _attach_closeout_checkpoint_hint(payload, eng_dir, str(task))
+        return _json("ok", **payload)
 
 
 __all__ = [

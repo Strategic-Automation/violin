@@ -6,7 +6,6 @@ No subprocess calls — pure functions returning dataclasses.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +19,7 @@ from ..core.engagement import bootstrap, ptt, state
 from ..core.engagement.phases import Phase, normalize_phase, suppresses_heartbeat
 from ..core.evidence import history as history_mod
 from ..core.results import GuardResult
+from ..core.skills.skill_receipts import get_binding
 from .hypothesis_gate import (
     _RECORD_AS_YOU_GO_GRACE,
     HypothesisResult,
@@ -143,9 +143,9 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
     session_id = state.resolve_session_id(eng_dir)
     if not session_id:
         result.add_error(
-            "session_id is required for the skill receipt gate — pass a session_id "
-            "(or start one via violin_status) so the active PTT task's skill binding "
-            "can be validated."
+            "session_id is required for the skill receipt gate — no runtime session "
+            "identity is recorded; invoke through the Hermes lifecycle so the hook "
+            "records the authoritative session_id."
         )
 
     # 4. PTT active task (target-touching execution only)
@@ -166,10 +166,11 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
                 f"requested phase is '{phase.value}'. Next action: use violin_record_ptt to start a different task already under that phase, "
                 "or create one with a new id, title, and phase before executing this command."
             )
-        if active_task and active_task.note:
-            hyp_match = re.search(r"\bH-\d+\b", active_task.note, re.IGNORECASE)
-            if hyp_match:
-                active_task_hyp_id = hyp_match.group(0).upper()
+        if active_task:
+            bound = get_binding(eng_dir, active_task.id) or {}
+            bound_hyp = str(bound.get("hypothesis_id") or "").strip().upper()
+            if bound_hyp:
+                active_task_hyp_id = bound_hyp if bound_hyp.startswith("H-") else f"H-{bound_hyp}"
         if active_task and session_id:
             binding_result = check_skill_binding(eng_dir, active_task.id, session_id, phase)
             result.errors.extend(binding_result.errors)
@@ -181,21 +182,25 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
     if semantic_lock:
         result.add_hint(
             "semantic anti-stuck lock active: five evidence-poor reviews suggest the "
-            "current technique is not yielding fresh evidence. Next action: record a "
+            "current technique is not yielding fresh evidence. To clear it: record a "
             "research attempt (violin_record_hypothesis ... research_attempted='true') "
-            "with a next_technique that differs from the current one, or attach fresh "
-            "evidence. This is a hint — execution still allowed."
+            "whose next_technique differs from the current one, or pass non-empty new "
+            "evidence_paths on your next violin_review_batch call. "
+            "This is a hint — execution is still allowed."
         )
 
     # 5. History staleness (duplicate detection)
     pending = state.get_pending_sync(str(eng_dir)) or {}
     pending_commands = {str(item.get("command") or "") for item in pending.get("commands") or []}
-    h_errors, h_warnings, h_infos = history_mod.check_history_staleness(
-        eng_dir, args.command, allow_pending_repeat=args.command in pending_commands
-    )
-    result.errors.extend(h_errors)
-    result.warnings.extend(h_warnings)
-    result.infos.extend(h_infos)
+    try:
+        h_errors, h_warnings, h_infos = history_mod.check_history_staleness(
+            eng_dir, args.command, allow_pending_repeat=args.command in pending_commands
+        )
+        result.errors.extend(h_errors)
+        result.warnings.extend(h_warnings)
+        result.infos.extend(h_infos)
+    except ValueError as exc:
+        result.add_error(f"corrupt execution history: {exc}")
 
     # 6. Hypothesis freshness
     hyp_result = check_hypothesis_freshness(
@@ -229,7 +234,8 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
                 result.add_error(
                     f"prior command's artifacts not synced: {last_command} "
                     f"(phase: {sync_pending.get('phase')}). Next: review the batch evidence and call "
-                    "violin_review_batch with the active PTT task and a truthful note"
+                    "violin_review_batch with the active PTT task and a truthful note",
+                    code="sync_required",
                 )
             else:
                 result.add_info(
@@ -245,7 +251,8 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         if credit == 0:
             result.add_error(
                 "sync-credit window exhausted; review the saved batch evidence, then call "
-                "violin_review_batch (refreshes sync credit)"
+                "violin_review_batch (refreshes sync credit)",
+                code="sync_required",
             )
     else:
         result.add_info("local analysis is recorded without target sync-credit accounting")

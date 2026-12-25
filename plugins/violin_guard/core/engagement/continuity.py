@@ -14,7 +14,8 @@ import yaml
 from ...core.evidence.redaction import redact_single_line, redact_text
 from ..schema_base import MAX_RECORD_BATCH_SIZE
 from . import deferred, ptt
-from .phases import normalize_phase
+from .bootstrap import derive_host_from_name
+from .phases import canonical_phase_key
 from .state import atomic_text, lock_file, require_existing_eng_dir, resolve_eng_dir, workflow_lock
 
 __all__ = [
@@ -36,7 +37,6 @@ _CANONICAL_PATHS = {
     "phase_summary_file": "state/phase-summary.md",
 }
 
-_HOST_RE = re.compile(r"([0-9]{1,3}(?:\.[0-9]{1,3}){3}|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})")
 _MARKER_RE = re.compile(r"<!--\s*violin-checkpoint:\s*revision=(\d+)\s+sha256=([0-9a-f]{64})\s*-->")
 
 
@@ -55,10 +55,7 @@ def _dedupe_redacted_lines(items: list[str]) -> list[str]:
 
 def _normalize_phase_token(raw_phase: str) -> str:
     """Normalize a phase string to its canonical uppercase identifier."""
-    try:
-        return normalize_phase(raw_phase).value
-    except ValueError:
-        return raw_phase.strip().upper().replace("-", "_").replace(" ", "_")
+    return canonical_phase_key(raw_phase)
 
 
 def _derive_ptt_state(
@@ -128,8 +125,7 @@ def _derive_engagement_id(eng_dir: Path, existing: dict[str, Any] | None) -> str
                 eng_date = str(engagement["date"]).strip()
 
     if not host or host.startswith("<") or host == "target":
-        match = _HOST_RE.search(eng_dir.name)
-        host = match.group(1) if match else eng_dir.name
+        host = derive_host_from_name(eng_dir.name) or eng_dir.name
 
     if not eng_date or eng_date.startswith("<"):
         eng_date = date.today().isoformat()

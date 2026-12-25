@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "violin_version": "4.2.0",
-  "git_commit": "333efdf859da72c591af3d15cc751f00f4b2c8ad",
-  "git_tree_note": "dirty working tree at generation time",
-  "python_contract": ">=3.11,<3.12",
+  "violin_version": "4.3.0",
+  "git_commit": "984f3148a056935fd8bd1f5cd0b37c6a1db0e3f1",
+  "git_tree_note": "clean working tree",
+  "python_contract": ">=3.11,<3.15",
   "python_runtime": "3.11.15",
   "hermes_contract": "hermes-agent >=0.21.5",
   "fixture": {
@@ -12,7 +12,7 @@
     "transport": "http://127.0.0.1:18080 (ephemeral loopback 127.0.0.1:0 during run)",
     "external_network_required": false
   },
-  "generated_at_utc": "2026-12-08T20:03:40.616608+00:00",
+  "generated_at_utc": "2026-12-19T14:26:13.499292+00:00",
   "reproduction_command": "uv run python scripts/run_demo.py",
   "commands": [
     {
@@ -62,15 +62,15 @@
     }
   ],
   "environment_assumptions": [
-    "Python >=3.11,<3.12 with Violin dependencies installed (`uv sync`)",
+    "Python >=3.11,<3.15 with Violin dependencies installed (`uv sync`)",
     "`curl` executable available on PATH for HTTP evidence capture",
     "Local loopback `127.0.0.1` TCP binding permitted (ephemeral port `0`)",
     "Ephemeral per-run HMAC-SHA256 receipt key supplied via `VIOLIN_RECEIPT_KEY`",
     "No external network access or model API key required"
   ],
   "checksums_sha256": {
-    "assets/demo.cast": "320f7f46eaa5560692be6a09bb2988b8d9f082072aa6c7c10f30abaff84aba1f",
-    "demo-report.md": "a3a085567692ac033d055b26ae9b9fa4489692f912ac146ee2f4adc4e5138159"
+    "assets/demo.cast": "21de675ab23b219bbafe8f1f53cdc0d68074446d9286f71cf98ec745b7503814",
+    "demo-report.md": "08c527642c4fd3b1ca6c00d181b2a326eda36610a746d0725d3a3f626c67b884"
   },
   "disclaimer": "Deterministic single-fixture guard and evidence pipeline demonstration. This artifact is NOT a statistical benchmark score; see docs/BENCHMARKS.md for multi-run benchmark evaluation."
 }

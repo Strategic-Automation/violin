@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
+import shutil
+import subprocess
+import threading
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ..core.engagement import ptt, state
 from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES
 from ..core.evidence.reducers import infer_command_tool, infer_reducer_spec, reduce_evidence
-from ..engine import execution
+from ..engine import execution, execution_concurrency
 from ..engine.execution_support import _unproduced_evidence_warning, _validate_evidence_outputs
 from .base import (
     _check_command_internal,
@@ -22,6 +29,62 @@ from .base import (
 )
 
 _MAX_COMMAND_FILE_BYTES = 64 * 1024
+_OPAQUE_SCRIPT_RE = None
+
+
+def _opaque_script_warning(command: str) -> str | None:
+    """Warn when a target command wraps HTTP probes inside an opaque script file."""
+    import re
+
+    global _OPAQUE_SCRIPT_RE
+    if _OPAQUE_SCRIPT_RE is None:
+        _OPAQUE_SCRIPT_RE = re.compile(
+            r"(?:^|[;&|]\s*)(?:sh|bash|zsh|dash|python3?|node)\s+['\"]?[^\s'\"]+\.(?:sh|py|js|mjs|cjs)\b",
+            re.IGNORECASE,
+        )
+    if _OPAQUE_SCRIPT_RE.search(command):
+        return (
+            "Opaque script wrapper detected: the signed receipt records only the script filename, "
+            "not the exact target URL, HTTP method, or payload. Prefer direct curl -isS commands "
+            "via violin_exec / violin_exec_burst so receipts stay self-contained and reproducible."
+        )
+    return None
+
+
+def _shell_syntax_error(command: str) -> str | None:
+    """Return a concise shell syntax error via ``bash -n`` before consuming sync credit."""
+    bash_exe = shutil.which("bash")
+    if not bash_exe:
+        return None
+    try:
+        proc = subprocess.run(
+            [bash_exe, "-n"],
+            input=command,
+            text=True,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode == 0:
+        return None
+    return (proc.stderr or proc.stdout or f"shell syntax error (exit {proc.returncode})").strip()
+
+
+def _stdout_only_output_warnings(command: str, evidence_outputs: list[str] | None) -> list[str]:
+    """Warn when a declared evidence_outputs path is never named in the command text."""
+    warnings: list[str] = []
+    for raw in evidence_outputs or []:
+        rel = str(raw).strip()
+        if not rel:
+            continue
+        if rel not in command and Path(rel).name not in command:
+            warnings.append(
+                f"evidence_outputs path {rel!r} does not appear in command text; "
+                "ensure the command writes that file (e.g. redirect stdout with '> path')."
+            )
+    return warnings
 
 
 def _foreground_deadline() -> float | None:
@@ -100,14 +163,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
     result = _check_command_internal(args)
     exit_code = result.exit_code()
     if not _execution_allowed(exit_code):
-        sync_status = (
-            "sync_required"
-            if any(
-                "sync-credit" in str(error_item) or "not synced" in str(error_item)
-                for error_item in result.errors
-            )
-            else "denied"
-        )
+        sync_status = "sync_required" if "sync_required" in result.error_codes else "denied"
         return _json(sync_status, executed=False, **_result(result))
     try:
         active_task = ptt.find_active_task(
@@ -129,6 +185,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             ready_port=args.get("ready_port"),
             ready_host=args.get("ready_host", "127.0.0.1"),
             ready_timeout_seconds=args.get("ready_timeout_seconds", 5.0),
+            target=args.get("target", "") or args["command"],
         )
         execution_status = res.pop("status", None)
         if (
@@ -150,12 +207,21 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
         hint = (
             "record this result on the hypothesis board now (violin_record_hypothesis: "
             "status, Test Response, Runtime Evidence path) before the next command"
-            if active_task
+            if active_task and str(active_task.phase or "").upper() == "VULN_RESEARCH"
             else ""
         )
         extra: dict[str, Any] = {}
         if res.get("evidence_warning"):
             extra["warnings"] = [str(res["evidence_warning"])]
+        else:
+            preflight_warnings = _stdout_only_output_warnings(
+                args["command"], args.get("evidence_outputs")
+            )
+            wrapper_warning = _opaque_script_warning(args["command"])
+            if wrapper_warning:
+                preflight_warnings.append(wrapper_warning)
+            if preflight_warnings:
+                extra["warnings"] = preflight_warnings
         if (
             args.get("reduce_output")
             and execution_status in REVIEWABLE_RECEIPT_STATUSES
@@ -184,6 +250,10 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
                 reduced["evidence_path"] = rel_str
                 reduced_outputs.append(reduced)
             extra["reduced_outputs"] = reduced_outputs
+        pending_sync = state.get_pending_sync(args["eng_dir"])
+        if pending_sync:
+            extra.setdefault("pending_batch_id", pending_sync.get("batch_id"))
+            extra.setdefault("pending_command_count", len(pending_sync.get("commands") or ()))
         return _json(
             "ok",
             execution_status=execution_status,
@@ -191,6 +261,17 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             hints=result.hints,
             **extra,
             **res,
+        )
+    except execution_concurrency.SlotLimitError as exc:
+        # No subprocess was spawned and no sync credit consumed: report the
+        # engagement target concurrency limit cleanly instead of a generic
+        # execution failure.
+        return _json(
+            "concurrency_limit_reached",
+            executed=False,
+            error=str(exc),
+            active_slots=exc.active_count,
+            limit=exc.limit,
         )
     except Exception as exc:
         return _json("execution_failed", error=str(exc), executed=False)
@@ -272,6 +353,341 @@ def handle_exec_cancel(args: dict, **kwargs):
     return _json("ok", execution_status=execution_status, **res)
 
 
+def _burst_sync_fields(eng_dir: str, phase: str, pending: dict[str, Any] | None) -> dict[str, Any]:
+    """Summarize pending batch state and remaining sync credit for burst responses."""
+    return {
+        "pending_batch_id": (pending or {}).get("batch_id"),
+        "pending_batch_command_count": len((pending or {}).get("commands") or []),
+        "sync_credit_remaining": state.sync_credit_remaining(eng_dir, phase),
+    }
+
+
+def _burst_now() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _run_burst_serial(
+    *,
+    preflight: list[dict[str, Any]],
+    eng_dir: str,
+    phase: str,
+    backend: str,
+    timeout_seconds: int,
+    cwd: str,
+    label: str,
+    continue_on_error: bool,
+    burst_evidence_outputs: list[str],
+    active_task_id: str,
+    reservation_id: str | None,
+    deadline: float | None,
+    required_slots: int,
+) -> tuple[str, dict[str, Any]]:
+    """Original serial burst semantics, unchanged for the default path."""
+    results: list[dict[str, Any]] = []
+    executed = 0
+    stopped_after_index = None
+    unstarted_count = required_slots
+    try:
+        for item in preflight:
+            idx = item["index"]
+            cmd = item["command"]
+            review_warnings = item["review_warnings"]
+            remaining = (
+                timeout_seconds if deadline is None else int(deadline - time.monotonic()) - 10
+            )
+            if remaining <= 0:
+                pending = state.get_pending_sync(eng_dir)
+                evidence_diag = _reconcile_burst_evidence_diagnostics(
+                    eng_dir, burst_evidence_outputs, results
+                )
+                return (
+                    "batch_stopped",
+                    {
+                        "executed": executed,
+                        "results": results,
+                        "review_required": bool(pending)
+                        or any(entry.get("review_required") for entry in results),
+                        "pending_batch_id": (pending or {}).get("batch_id"),
+                        "stopped_after_index": idx - 1,
+                        "skipped": len(preflight) - len(results),
+                        "reason": (
+                            "Hermes foreground budget exhausted; use tracked background "
+                            "execution for long commands"
+                        ),
+                        **evidence_diag,
+                    },
+                )
+            if not item["local"]:
+                unstarted_count -= 1
+            try:
+                res = execution.execute(
+                    command=cmd,
+                    eng_dir=eng_dir,
+                    phase=phase,
+                    backend=backend,
+                    timeout_seconds=min(timeout_seconds, remaining),
+                    cwd=cwd,
+                    label=label,
+                    evidence_outputs=burst_evidence_outputs,
+                    ptt_task_id=active_task_id,
+                    sync_reservation=None if item["local"] else reservation_id,
+                    target=item["target"],
+                )
+                if not item["local"] and not res.get("executed"):
+                    unstarted_count += 1
+                if res.get("accounting_pending") or res.get("finalization_error"):
+                    res["review_required"] = True
+                execution_status = res.pop("status", None)
+                entry = {
+                    "index": idx,
+                    "command": cmd,
+                    "execution_status": execution_status,
+                    **res,
+                }
+                if review_warnings:
+                    entry["review_required"] = True
+                    entry["warnings"] = review_warnings
+                results.append(entry)
+                if res.get("executed"):
+                    executed += 1
+                if (
+                    res.get("accounting_pending")
+                    or res.get("finalization_error")
+                    or (res.get("exit_code", 0) != 0 and not continue_on_error)
+                ):
+                    stopped_after_index = idx
+                    break
+            except execution_concurrency.SlotLimitError as exc:
+                if not item["local"]:
+                    unstarted_count += 1
+                results.append(
+                    {
+                        "index": idx,
+                        "command": cmd,
+                        "execution_status": "concurrency_limit_reached",
+                        "error": str(exc),
+                        "active_slots": exc.active_count,
+                        "limit": exc.limit,
+                        "review_required": True,
+                    }
+                )
+                stopped_after_index = idx
+                break
+            except Exception as exc:  # noqa: BLE001
+                if not continue_on_error or not item["local"]:
+                    pending = state.get_pending_sync(eng_dir)
+                    evidence_diag = _reconcile_burst_evidence_diagnostics(
+                        eng_dir, burst_evidence_outputs, results
+                    )
+                    return (
+                        "execution_failed",
+                        {
+                            "executed": executed,
+                            "results": results
+                            + [{"index": idx, "command": cmd, "error": str(exc)}],
+                            "error": str(exc),
+                            "review_required": not item["local"]
+                            or bool(pending)
+                            or any(entry.get("review_required") for entry in results),
+                            "pending_batch_id": (pending or {}).get("batch_id"),
+                            "pending_batch_command_count": len(
+                                (pending or {}).get("commands") or []
+                            ),
+                            "sync_credit_remaining": state.sync_credit_remaining(eng_dir, phase),
+                            "stopped_after_index": idx,
+                            "skipped": len(preflight) - idx,
+                            **evidence_diag,
+                        },
+                    )
+                results.append({"index": idx, "command": cmd, "error": str(exc)})
+    finally:
+        if reservation_id:
+            state.release_reserved_sync_credit(
+                eng_dir, reservation_id, unstarted_count=unstarted_count
+            )
+
+    pending = state.get_pending_sync(eng_dir)
+    evidence_diag = _reconcile_burst_evidence_diagnostics(eng_dir, burst_evidence_outputs, results)
+    payload: dict[str, Any] = {
+        "executed": executed,
+        "results": results,
+        "review_required": bool(pending) or any(entry.get("review_required") for entry in results),
+        **_burst_sync_fields(eng_dir, phase, pending),
+        **evidence_diag,
+    }
+    if stopped_after_index is not None:
+        payload["stopped_after_index"] = stopped_after_index
+        payload["skipped"] = len(preflight) - len(results)
+    return ("batch_stopped" if stopped_after_index is not None else "batch_complete", payload)
+
+
+def _run_burst_parallel(
+    *,
+    preflight: list[dict[str, Any]],
+    eng_dir: str,
+    phase: str,
+    backend: str,
+    timeout_seconds: int,
+    cwd: str,
+    label: str,
+    continue_on_error: bool,
+    burst_evidence_outputs: list[str],
+    active_task_id: str,
+    reservation_id: str | None,
+    deadline: float | None,
+    required_slots: int,
+    workers: int,
+) -> tuple[str, dict[str, Any]]:
+    """Run burst commands concurrently, each producing its own signed receipt.
+
+    A shared ``stop_event`` halts tasks that have not yet started so unstarted
+    sync reservations are refunded cleanly and no slot or process is leaked.
+    """
+    results_by_index: dict[int, dict[str, Any]] = {}
+    executed = 0
+    unstarted_count = required_slots
+    lock = threading.Lock()
+    stop_event = threading.Event()
+
+    def run_item(item: dict[str, Any]) -> dict[str, Any]:
+        nonlocal executed, unstarted_count
+        idx = item["index"]
+        cmd = item["command"]
+        if stop_event.is_set():
+            return {"index": idx, "command": cmd, "execution_status": "skipped"}
+        remaining = timeout_seconds if deadline is None else int(deadline - time.monotonic()) - 10
+        if remaining <= 0:
+            return {
+                "index": idx,
+                "command": cmd,
+                "execution_status": "skipped",
+                "reason": "foreground budget exhausted",
+            }
+        if not item["local"]:
+            with lock:
+                unstarted_count -= 1
+        try:
+            res = execution.execute(
+                command=cmd,
+                eng_dir=eng_dir,
+                phase=phase,
+                backend=backend,
+                timeout_seconds=min(timeout_seconds, remaining),
+                cwd=cwd,
+                label=label,
+                evidence_outputs=burst_evidence_outputs,
+                ptt_task_id=active_task_id,
+                sync_reservation=None if item["local"] else reservation_id,
+                target=item["target"],
+            )
+        except execution_concurrency.SlotLimitError as exc:
+            with lock:
+                if not item["local"]:
+                    unstarted_count += 1
+            stop_event.set()
+            return {
+                "index": idx,
+                "command": cmd,
+                "execution_status": "concurrency_limit_reached",
+                "error": str(exc),
+                "active_slots": exc.active_count,
+                "limit": exc.limit,
+                "review_required": True,
+            }
+        except Exception as exc:  # noqa: BLE001
+            with lock:
+                if not item["local"]:
+                    unstarted_count += 1
+            stop_event.set()
+            return {
+                "index": idx,
+                "command": cmd,
+                "error": str(exc),
+                "review_required": not item["local"],
+            }
+        failed = False
+        if not res.get("executed"):
+            with lock:
+                if not item["local"]:
+                    unstarted_count += 1
+            failed = True
+        if res.get("accounting_pending") or res.get("finalization_error"):
+            res["review_required"] = True
+            failed = True
+        if res.get("exit_code", 0) != 0 and not continue_on_error:
+            failed = True
+        execution_status = res.pop("status", None)
+        entry = {"index": idx, "command": cmd, "execution_status": execution_status, **res}
+        review_warnings = item["review_warnings"]
+        if review_warnings:
+            entry["review_required"] = True
+            entry["warnings"] = review_warnings
+        with lock:
+            if res.get("executed"):
+                executed += 1
+        if failed:
+            stop_event.set()
+        return entry
+
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            futures = [pool.submit(run_item, item) for item in preflight]
+            for future in futures:
+                entry = future.result()
+                results_by_index[entry["index"]] = entry
+    finally:
+        if reservation_id:
+            state.release_reserved_sync_credit(
+                eng_dir, reservation_id, unstarted_count=unstarted_count
+            )
+
+    results = [results_by_index[idx] for idx in sorted(results_by_index)]
+    pending = state.get_pending_sync(eng_dir)
+    evidence_diag = _reconcile_burst_evidence_diagnostics(eng_dir, burst_evidence_outputs, results)
+    failing = [
+        entry
+        for entry in results
+        if entry.get("error")
+        or entry.get("accounting_pending")
+        or entry.get("finalization_error")
+        or entry.get("exit_code", 0) != 0
+    ]
+    stopped_after_index = min((entry["index"] for entry in failing), default=None)
+    payload: dict[str, Any] = {
+        "executed": executed,
+        "results": results,
+        "review_required": bool(pending) or any(entry.get("review_required") for entry in results),
+        **_burst_sync_fields(eng_dir, phase, pending),
+        **evidence_diag,
+    }
+    if stopped_after_index is not None:
+        payload["stopped_after_index"] = stopped_after_index
+        payload["skipped"] = sum(
+            1 for entry in results if entry.get("execution_status") == "skipped"
+        )
+    return ("batch_stopped" if stopped_after_index is not None else "batch_complete", payload)
+
+
+def _background_burst_job(
+    *,
+    engagement_path: Path,
+    burst_id: str,
+    status_base: dict[str, Any],
+    runner: Any,
+    runner_kwargs: dict[str, Any],
+) -> None:
+    """Run a burst off the foreground path and record its terminal status."""
+    status_path = engagement_path / "state" / "bursts" / f"{burst_id}.json"
+    try:
+        status_name, payload = runner(**runner_kwargs)
+    except Exception as exc:  # noqa: BLE001
+        record = {**status_base, "status": "failed", "error": str(exc), "finished_at": _burst_now()}
+    else:
+        record = {**status_base, "status": status_name, "finished_at": _burst_now(), **payload}
+    with contextlib.suppress(Exception):
+        state.atomic_json(status_path, record)
+
+
 @_serialize_errors
 def handle_exec_burst(args: dict, **kwargs):
     """Authorize the complete bounded batch before executing any command."""
@@ -286,6 +702,13 @@ def handle_exec_burst(args: dict, **kwargs):
     cwd = args.get("cwd", "")
     continue_on_error = bool(args.get("continue_on_error", False))
     burst_evidence_outputs = list(args.get("evidence_outputs") or [])
+    background = bool(args.get("background", False))
+    try:
+        max_parallel = int(args.get("max_parallel", 1))
+    except (TypeError, ValueError):
+        max_parallel = 1
+    max_parallel = max(1, min(max_parallel, 16))
+    burst_target = args.get("target", "") or ""
 
     raw_commands = args.get("commands")
     if isinstance(raw_commands, str):
@@ -335,6 +758,21 @@ def handle_exec_burst(args: dict, **kwargs):
             "target": args.get("target"),
             "is_burst": True,
         }
+        syntax_err = _shell_syntax_error(cmd)
+        if syntax_err:
+            return _json(
+                "denied",
+                executed=0,
+                results=[
+                    {
+                        "index": idx + 1,
+                        "command": cmd,
+                        "status": "syntax_error",
+                        "errors": [syntax_err],
+                    }
+                ],
+                reason=f"command [{idx + 1}] shell syntax error (no sync credit consumed): {syntax_err}",
+            )
         cmd_result = _check_command_internal(cmd_args)
         exit_code = cmd_result.exit_code()
         status_name = "ok" if exit_code == 0 else "review" if exit_code == 2 else "block"
@@ -364,135 +802,118 @@ def handle_exec_burst(args: dict, **kwargs):
                 "command": cmd,
                 "review_warnings": review_warnings,
                 "local": local,
+                "target": burst_target or cmd,
             }
         )
 
     reservation_id = None
+    if max_parallel > 1 and burst_evidence_outputs:
+        return _json(
+            "error",
+            error=(
+                "shared evidence_outputs are not allowed when max_parallel > 1: "
+                + ", ".join(burst_evidence_outputs)
+                + ". Run sequentially (max_parallel=1) or omit shared evidence_outputs."
+            ),
+            overlapping=list(burst_evidence_outputs),
+        )
     if required_slots:
+        from ..core.engagement import sessions as _sessions
+
+        caller_lane = _sessions.lane_for_session(eng_dir, str(kwargs.get("session_id") or ""))
         try:
-            reservation_id = state.reserve_sync_credit(eng_dir, phase, required_slots)
+            reservation_id = state.reserve_sync_credit(
+                eng_dir, phase, required_slots, lane_id=caller_lane
+            )
         except ValueError as exc:
+            available = state.sync_credit_remaining(eng_dir, phase)
+            guidance = (
+                f"Split it into a smaller burst of at most {available} target command(s), "
+                "or run violin_review_batch to refresh the sync window."
+                if available > 0
+                else "Run violin_review_batch to refresh the sync window."
+            )
             return _json(
                 "denied",
                 executed=0,
                 results=[],
+                sync_credit_remaining=available,
                 reason=(
                     f"{exc}. A burst costs one sync slot per target command: "
                     f"{required_slots} slot(s) for {len(preflight)} command(s) in phase "
-                    f"{phase}. Split it into a smaller burst, or run violin_review_batch to "
-                    "refresh the sync window."
+                    f"{phase}. {guidance}"
                 ),
             )
 
-    results = []
-    executed = 0
-    stopped_after_index = None
-    unstarted_count = required_slots
-    try:
-        for item in preflight:
-            idx = item["index"]
-            cmd = item["command"]
-            review_warnings = item["review_warnings"]
-            remaining = (
-                timeout_seconds if deadline is None else int(deadline - time.monotonic()) - 10
-            )
-            if remaining <= 0:
-                pending = state.get_pending_sync(eng_dir)
-                evidence_diag = _reconcile_burst_evidence_diagnostics(
-                    eng_dir, burst_evidence_outputs, results
+    effective_parallel = 1
+    if max_parallel > 1:
+        try:
+            cap = execution_concurrency.read_max_concurrent_target_execs(_eng_path(eng_dir))
+        except ValueError as exc:
+            if reservation_id:
+                state.release_reserved_sync_credit(
+                    eng_dir, reservation_id, unstarted_count=required_slots
                 )
-                return _json(
-                    "batch_stopped",
-                    executed=executed,
-                    results=results,
-                    review_required=bool(pending)
-                    or any(item.get("review_required") for item in results),
-                    pending_batch_id=(pending or {}).get("batch_id"),
-                    stopped_after_index=idx - 1,
-                    skipped=len(preflight) - len(results),
-                    reason="Hermes foreground budget exhausted; use tracked background execution for long commands",
-                    **evidence_diag,
-                )
-            if not item["local"]:
-                unstarted_count -= 1
-            try:
-                res = execution.execute(
-                    command=cmd,
-                    eng_dir=eng_dir,
-                    phase=phase,
-                    backend=backend,
-                    timeout_seconds=min(timeout_seconds, remaining),
-                    cwd=cwd,
-                    label=label,
-                    evidence_outputs=burst_evidence_outputs,
-                    ptt_task_id=active_task_id,
-                    sync_reservation=None if item["local"] else reservation_id,
-                )
-                if not item["local"] and not res.get("executed"):
-                    unstarted_count += 1
-                if res.get("accounting_pending") or res.get("finalization_error"):
-                    res["review_required"] = True
-                execution_status = res.pop("status", None)
-                entry = {
-                    "index": idx,
-                    "command": cmd,
-                    "execution_status": execution_status,
-                    **res,
-                }
-                if review_warnings:
-                    entry["review_required"] = True
-                    entry["warnings"] = review_warnings
-                results.append(entry)
-                if res.get("executed"):
-                    executed += 1
-                if (
-                    res.get("accounting_pending")
-                    or res.get("finalization_error")
-                    or (res.get("exit_code", 0) != 0 and not continue_on_error)
-                ):
-                    stopped_after_index = idx
-                    break
-            except Exception as exc:  # noqa: BLE001
-                if not continue_on_error or not item["local"]:
-                    pending = state.get_pending_sync(eng_dir)
-                    evidence_diag = _reconcile_burst_evidence_diagnostics(
-                        eng_dir, burst_evidence_outputs, results
-                    )
-                    return _json(
-                        "execution_failed",
-                        executed=executed,
-                        results=results + [{"index": idx, "command": cmd, "error": str(exc)}],
-                        error=str(exc),
-                        review_required=not item["local"]
-                        or bool(pending)
-                        or any(item.get("review_required") for item in results),
-                        pending_batch_id=(pending or {}).get("batch_id"),
-                        stopped_after_index=idx,
-                        skipped=len(preflight) - idx,
-                        **evidence_diag,
-                    )
-                results.append({"index": idx, "command": cmd, "error": str(exc)})
-    finally:
-        if reservation_id:
-            state.release_reserved_sync_credit(
-                eng_dir, reservation_id, unstarted_count=unstarted_count
-            )
+            return _json("error", error=str(exc))
+        effective_parallel = min(max_parallel, cap)
 
-    pending = state.get_pending_sync(eng_dir)
-    evidence_diag = _reconcile_burst_evidence_diagnostics(eng_dir, burst_evidence_outputs, results)
-    return _json(
-        "batch_stopped" if stopped_after_index is not None else "batch_complete",
-        executed=executed,
-        results=results,
-        review_required=bool(pending) or any(item.get("review_required") for item in results),
-        pending_batch_id=(pending or {}).get("batch_id"),
-        **evidence_diag,
-        **(
-            {
-                "stopped_after_index": stopped_after_index,
-                "skipped": len(preflight) - len(results),
-            }
-            if stopped_after_index is not None
-            else {}
-        ),
-    )
+    common_kwargs: dict[str, Any] = {
+        "preflight": preflight,
+        "eng_dir": eng_dir,
+        "phase": phase,
+        "backend": backend,
+        "timeout_seconds": timeout_seconds,
+        "cwd": cwd,
+        "label": label,
+        "continue_on_error": continue_on_error,
+        "burst_evidence_outputs": burst_evidence_outputs,
+        "active_task_id": active_task_id,
+        "reservation_id": reservation_id,
+        "deadline": None if background else deadline,
+        "required_slots": required_slots,
+    }
+    if effective_parallel > 1:
+        runner: Any = _run_burst_parallel
+        runner_kwargs: dict[str, Any] = {**common_kwargs, "workers": effective_parallel}
+    else:
+        runner = _run_burst_serial
+        runner_kwargs = common_kwargs
+
+    if background:
+        burst_id = str(uuid.uuid4())
+        engagement_path = _eng_path(eng_dir)
+        state.ensure_dir(engagement_path / "state" / "bursts")
+        status_base: dict[str, Any] = {
+            "schema_version": 1,
+            "burst_id": burst_id,
+            "phase": phase,
+            "commands": list(cmds),
+            "max_parallel": effective_parallel,
+            "started_at": _burst_now(),
+        }
+        state.atomic_json(
+            engagement_path / "state" / "bursts" / f"{burst_id}.json",
+            {**status_base, "status": "running"},
+        )
+        thread = threading.Thread(
+            target=_background_burst_job,
+            kwargs={
+                "engagement_path": engagement_path,
+                "burst_id": burst_id,
+                "status_base": status_base,
+                "runner": runner,
+                "runner_kwargs": runner_kwargs,
+            },
+            daemon=True,
+            name=f"violin-burst-{burst_id[:8]}",
+        )
+        thread.start()
+        return _json(
+            "running",
+            burst_id=burst_id,
+            commands=list(cmds),
+            max_parallel=effective_parallel,
+        )
+
+    status_name, payload = runner(**runner_kwargs)
+    return _json(status_name, **payload)

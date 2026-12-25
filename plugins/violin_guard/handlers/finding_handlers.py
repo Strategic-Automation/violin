@@ -8,6 +8,12 @@ from .base import _json, _serialize_errors
 
 @_serialize_errors
 def handle_submit_finding(args: dict, **kwargs) -> str:
+    title = str(args["title"])
+    if "***" in title:
+        raise ValueError(
+            "finding title contains '***' redaction marker — resubmit with the literal "
+            "endpoint/title without display-redaction artifacts"
+        )
     result = findings.submit_finding(
         args["eng_dir"],
         title=args["title"],
@@ -15,6 +21,7 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         summary=args["summary"],
         receipt_paths=args["receipt_paths"],
         evidence_paths=args.get("evidence_paths") or [],
+        supersedes=args.get("supersedes"),
     )
     warnings = list(result.get("warnings") or [])
     # Sealed files a cited receipt no longer authenticates. Per-file semantics
@@ -27,6 +34,9 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         status=result["status"],
         claim_validation="not_assessed",
         duplicate=result["duplicate"],
+        updated_existing=bool(result["duplicate"]),
+        match_basis=result.get("match_basis") or "",
+        previous_title=result.get("previous_title") or "",
         receipt_validation=result["receipt_validation"],
         stale_evidence=stale_evidence,
         stale_evidence_count=len(stale_evidence),

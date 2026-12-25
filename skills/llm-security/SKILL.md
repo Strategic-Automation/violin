@@ -4,9 +4,9 @@ description: "Test LLM prompt injection and MCP tool/agent surfaces."
 version: 0.1.0
 author: Violin
 license: MIT
-platforms: [linux]
 metadata:
   hermes:
+    requires_toolsets: [violin_guard]
     tags: [pentest, llm, ai, prompt-injection, mcp, json-rpc]
     related_skills: [pentest, api-testing]
 ---

@@ -15,7 +15,9 @@ def test_burst_reports_unattempted_commands(tmp_path, monkeypatch, continue_on_e
     released = []
     monkeypatch.setattr(exec_handlers, "_check_command_internal", lambda args: CheckResult())
     monkeypatch.setattr(exec_handlers.state, "is_local_bookkeeping_command", lambda command: False)
-    monkeypatch.setattr(exec_handlers.state, "reserve_sync_credit", lambda *args: "reservation")
+    monkeypatch.setattr(
+        exec_handlers.state, "reserve_sync_credit", lambda *args, **_kwargs: "reservation"
+    )
     monkeypatch.setattr(
         exec_handlers.state,
         "release_reserved_sync_credit",

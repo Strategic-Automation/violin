@@ -18,15 +18,16 @@ from ..core.engagement.disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
 )
+from ..core.engagement.phases import canonical_phase_key
 from ..core.engagement.service_inventory import credential_obligations
 from ..core.evidence import findings, history
 from ..core.evidence.redaction import redact_single_line
+from ..gates import scope_gate
 
 # A REPORTING close is satisfied by a command that produced authenticated proof of
 # impact: one executed in an exploitation/later phase, or one executed under VULN_RESEARCH
 # with a trusting receipt (validation proof-of-concepts legitimately live there).
-_LATER_PROOF_PHASES = frozenset({"exploitation", "post_exploitation", "privesc", "flags"})
-_VULN_RESEARCH_PHASES = frozenset({"vuln_research", "vuln-research"})
+_LATER_PROOF_PHASES = frozenset({"EXPLOITATION", "POST_EXPLOITATION", "PRIVESC", "FLAGS"})
 
 
 def _redact_sensitive_note(note: str) -> str:
@@ -39,6 +40,145 @@ def _with_skill_token(note: str, skill: str, digest: str) -> str:
     token = f"[skill:{skill}@{digest}]"
     stripped = re.sub(r"\s*\[skill:[^\]]+\]", "", note).strip()
     return f"{stripped} {token}".strip()
+
+
+def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
+    """Return missing scope-aware RECON evidence categories (empty when satisfied)."""
+    scope_path = engagement / "scope" / "scope.yaml"
+    scope_data = (
+        yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
+    )
+    raw_depth = ""
+    has_http_target = False
+    has_domain_or_host = False
+    has_network_target = False
+    passive_only = False
+    if isinstance(scope_data, dict):
+        eng_cfg = scope_data.get("engagement")
+        if isinstance(eng_cfg, dict):
+            raw_depth = str(eng_cfg.get("assessment_depth") or "").strip().lower()
+            passive_only = raw_depth == "passive"
+        targets_cfg = scope_data.get("targets")
+        raw_urls: list[str] = []
+        raw_domains: list[str] = []
+        raw_ips: list[str] = []
+        if isinstance(targets_cfg, dict):
+            for key in ("urls", "in_scope_urls", "include"):
+                vals = targets_cfg.get(key)
+                if isinstance(vals, list):
+                    raw_urls.extend(str(v) for v in vals)
+            for key in ("domains", "hosts"):
+                vals = targets_cfg.get(key)
+                if isinstance(vals, list):
+                    raw_domains.extend(str(v) for v in vals)
+            for key in ("ips", "ip_addresses", "cidrs", "networks"):
+                vals = targets_cfg.get(key)
+                if isinstance(vals, list):
+                    raw_ips.extend(str(v) for v in vals)
+        has_http_target = any(
+            u.strip().lower().startswith(("http://", "https://")) for u in raw_urls
+        )
+        has_domain_or_host = bool(raw_domains) or has_http_target
+        has_network_target = bool(raw_ips) or has_domain_or_host
+    recon_dir = engagement / "evidence" / "recon"
+    exec_dir = engagement / "evidence" / "executions"
+    has_recon_activity = (
+        force
+        or raw_depth in {"exhaustive", "deep"}
+        or (recon_dir.is_dir() and any(p.is_file() for p in recon_dir.rglob("*")))
+        or (exec_dir.is_dir() and any(p.is_file() for p in exec_dir.rglob("*.json")))
+    )
+    if not (has_network_target and raw_depth != "quick" and has_recon_activity):
+        return []
+    files = (
+        [p for p in recon_dir.rglob("*") if p.is_file() and p.stat().st_size > 0]
+        if recon_dir.is_dir()
+        else []
+    )
+    names_lower = [p.name.lower() for p in files]
+    recon_ptt_tasks = [
+        t
+        for t in ptt.parse_ptt(engagement / "state" / "ptt.md")
+        if ptt.normalize_phase(t.phase).value == "RECON"
+    ]
+    missing: list[str] = []
+    if len(recon_ptt_tasks) < 2:
+        missing.append(
+            f"recon plan in PTT (RECON needs >= 2 tasks in state/ptt.md, found {len(recon_ptt_tasks)}; "
+            "add a queued sweep task with status='[ ]', e.g. "
+            "violin_record_ptt(id='PT-104', phase='RECON', status='[ ]', skill='pentest', "
+            "technique='recon', title='...', note='...'))"
+        )
+    if has_domain_or_host and not any(
+        re.search(
+            r"dns|domain|subdomain|subfinder|dig|amass|crt|vhost|whois|rdap|asn|hosts",
+            n,
+        )
+        for n in names_lower
+    ):
+        missing.append(
+            "domain/DNS/host attribution (A/AAAA/CNAME/MX/TXT/NS, WHOIS/RDAP/CT, vhost or subdomain check)"
+        )
+    inv = engagement / "state" / "service-inventory.jsonl"
+    has_service_inv = (inv.is_file() and inv.stat().st_size > 0) or any(
+        re.search(
+            r"nmap|masscan|naabu|rustscan|tls|ssl|cert|port|service|banner|testssl|openssl|waf",
+            n,
+        )
+        for n in names_lower
+    )
+    if not passive_only and not has_service_inv:
+        missing.append(
+            "port/service/TLS/protection discovery (state/service-inventory.jsonl or nmap/tls capture under evidence/recon/)"
+        )
+    if has_http_target:
+        if not any(
+            re.search(
+                r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive",
+                n,
+            )
+            for n in names_lower
+        ):
+            missing.append(
+                "crawler/metadata/API-schema check (robots.txt, sitemap.xml, /.well-known/, openapi/graphql/docs, or archive leads)"
+            )
+        if not passive_only and not any(
+            re.search(r"mcp|jsonrpc|graphql|grpc|sse|websocket|ws[-_]?probe|agent[-_]?surface", n)
+            for n in names_lower
+        ):
+            missing.append(
+                "non-REST/RPC/agent surface probe (check /mcp/, /sse, /graphql, or JSON-RPC "
+                "endpoints — on any 406 mentioning text/event-stream, retry with "
+                "Accept: application/json, text/event-stream and POST initialize/tools/list — "
+                "save raw response or note absent under evidence/recon/)"
+            )
+        if not any(
+            re.search(r"\.js$|bundle|script|asset|spa|frontend|source[-_]?map", n)
+            for n in names_lower
+        ):
+            missing.append(
+                "client-side JS bundle / source-map discovery (save bundle or note none present)"
+            )
+        if not any(
+            re.search(
+                r"options|verb|method|routes|ffuf|gobuster|ferox|dirsearch|kiterunner|arjun|wordlist|paths|param",
+                n,
+            )
+            for n in names_lower
+        ):
+            missing.append(
+                "secondary HTTP methods / hidden params / non-obvious route check (OPTIONS/HEAD/PUT/PATCH/DELETE or route probe)"
+            )
+    return missing
+
+
+def pending_close_errors(engagement: Path, task_id: str) -> list[str]:
+    """Return what a close of ``task_id`` would refuse on, without raising."""
+    try:
+        _validate_phase_exit(engagement, task_id, "[x]")
+    except ValueError as exc:
+        return [str(exc)]
+    return []
 
 
 def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
@@ -54,11 +194,19 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
     phase = ptt.normalize_phase(task.phase)
     board = hypotheses.parse_hypotheses(engagement / "hypotheses.md")
 
+    if phase.value == "RECON":
+        missing = recon_exit_missing(engagement)
+        if missing:
+            raise ValueError(
+                "RECON cannot close yet for this scope — "
+                "save evidence under evidence/recon/ (or state/service-inventory.jsonl) for: "
+                + "; ".join(missing)
+                + ". Consult references/recon-matrix.md and save a short note file if a category is genuinely absent, passive-only, or excluded by RoE."
+            )
+
     if phase.value == "VULN_RESEARCH":
         scope_path = engagement / "scope" / "scope.yaml"
-        scope_data = (
-            yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
-        )
+        scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
         close_errors: list[str] = []
         expansion: DepthExpansionResult | None = None
         if isinstance(scope_data, dict):
@@ -148,31 +296,67 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                             )
                         close_errors.append(message + ". " + " ".join(hints))
 
+        deferred_hyps = {
+            str(entry.get("hypothesis_id") or "").strip().upper().removeprefix("H-")
+            for entry in deferred.list_deferred(engagement)
+            if entry.get("hypothesis_id")
+            and str(entry.get("status") or "waiting").strip().lower() != "resolved"
+        }
         unresolved = [
             f"H-{item.id}"
             for item in board
-            if item.canonical_status() == "Candidate"
-            or (
-                item.canonical_status() == "Likely"
-                and not (item.cve_research.strip() and item.exploit_research.strip())
+            if item.id.upper().removeprefix("H-") not in deferred_hyps
+            and (
+                item.canonical_status() == "Candidate"
+                or (
+                    item.canonical_status() == "Likely"
+                    and not (item.cve_research.strip() and item.exploit_research.strip())
+                )
             )
         ]
         if unresolved:
             close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
         else:
+            untested_note = engagement / "evidence" / "vuln-research" / "untested-routes.md"
+            note_text = (
+                untested_note.read_text(encoding="utf-8", errors="replace").lower()
+                if untested_note.is_file()
+                else ""
+            )
+            from ..orchestrator import discover_schema_families
+
+            untested_families = [
+                fam
+                for fam in discover_schema_families(engagement)
+                if fam["untested_ops"] and fam["family"].lower() not in note_text
+            ]
+            if untested_families:
+                summary = ", ".join(
+                    f"{fam['family']}({len(fam['untested_ops'])})" for fam in untested_families
+                )
+                total_untested = sum(len(fam["untested_ops"]) for fam in untested_families)
+                unmatched_ops = [op for fam in untested_families for op in fam["untested_ops"]]
+                listed = ", ".join(unmatched_ops[:25])
+                if len(unmatched_ops) > 25:
+                    listed += f", +{len(unmatched_ops) - 25} more"
+                close_errors.append(
+                    f"OWASP API9 inventory gap: {total_untested} discovered OpenAPI/Swagger "
+                    f"operation(s) have no matching method+path receipt across families: {summary} "
+                    f"unmatched: {listed}. Matching contract: per-segment curl/wget HTTP "
+                    "method + URL path in evidence/executions/*.json receipts. "
+                    "Dispatch untested families in parallel batches of "
+                    "up to 4 via native delegate_task under violin_guard (no canary needed), "
+                    "or justify each deferred family by name in evidence/vuln-research/untested-routes.md "
+                    "(note: low-privilege probes against admin PUT/DELETE routes test authorization safely "
+                    "without mutating state when enforced — test those rather than deferring as destructive)."
+                )
             untested_disposals: list[str] = []
             for item in board:
                 if item.canonical_status() != "Rejected":
                     continue
-                if item.verification_status.strip().lower() != "not_implemented":
+                if item.id.upper().removeprefix("H-") in deferred_hyps:
                     continue
-                command = item.test_command.strip().lower()
-                evidence_cited = bool((item.runtime_evidence or item.evidence or "").strip())
-                if (
-                    command in {"", "n/a", "na", "none", "-"}
-                    or command.startswith("n/a")
-                    or not evidence_cited
-                ):
+                if hypotheses.is_untested_not_implemented_rejection(item):
                     untested_disposals.append(
                         f"H-{item.id} (cheapest test: {(item.cheapest_test or '?').strip()!r})"
                     )
@@ -213,7 +397,7 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 proof_paths: set[Path] = set()
                 for receipt_path in record["receipt_paths"]:
                     try:
-                        _, evidence = findings._verified_receipt(engagement, receipt_path)
+                        _, evidence = findings.verified_receipt(engagement, receipt_path)
                     except ValueError as exc:
                         raise ValueError(
                             f"finding {record['finding_id']} cites a receipt that does not "
@@ -253,29 +437,28 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                     + ". Submit findings whose receipts authenticate at least one "
                     "runtime-evidence path."
                 )
+            if len(reported_proofs) < len(validated):
+                raise ValueError(
+                    f"REPORTING cannot close: {len(validated)} Validated hypotheses but only "
+                    f"{len(reported_proofs)} finding(s) submitted in evidence/findings.jsonl. "
+                    "Submit one standalone finding per distinct validated flaw instead of "
+                    "sharing one finding's receipt across multiple hypotheses."
+                )
         scope_path = engagement / "scope" / "scope.yaml"
-        scope_data = (
-            yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
-        )
+        scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
         if isinstance(scope_data, dict) and (
             (scope_data.get("engagement") or {}).get("audit_mode") is True
         ):
-            history_path = engagement / "state" / "history.md"
             proof_commands: list[str] = []
             unreceipted: list[str] = []
-            if history_path.is_file():
-                for line in history_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                    match = re.search(r"phase=([a-zA-Z_-]+)", line)
-                    if match is None:
-                        continue
-                    phase = match.group(1).strip().lower()
-                    receipt_backed = " | receipt=" in line
-                    if phase in _LATER_PROOF_PHASES or (
-                        phase in _VULN_RESEARCH_PHASES and receipt_backed
-                    ):
-                        proof_commands.append(history._recorded_command(line) or "")
-                    elif phase in _VULN_RESEARCH_PHASES:
-                        unreceipted.append(history._recorded_command(line) or "")
+            for entry in history.load_history(engagement):
+                entry_phase = canonical_phase_key(entry.phase)
+                if entry_phase in _LATER_PROOF_PHASES or (
+                    entry_phase == "VULN_RESEARCH" and bool(entry.receipt)
+                ):
+                    proof_commands.append(entry.command)
+                elif entry_phase == "VULN_RESEARCH":
+                    unreceipted.append(entry.command)
             if not proof_commands:
                 if unreceipted:
                     command = unreceipted[-1]
@@ -290,8 +473,8 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                         "phase), or under VULN_RESEARCH with a trusting receipt."
                     )
                 raise ValueError(
-                    "REPORTING cannot close: no commands were executed in EXPLOITATION or a "
-                    f"later phase with a receipt-backed proof. {remedy}"
+                    "REPORTING cannot close: no receipt-backed proof command was executed in "
+                    f"VULN_RESEARCH, EXPLOITATION, or a later phase. {remedy}"
                 )
         reactivated_deferred = [
             str(item["id"])

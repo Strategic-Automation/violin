@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +20,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import state
 from .disposition_policy import EXPECTED_METHODOLOGY_GATES
+from .phases import Phase
+from .scope_policy import PHASE_ACTIONS
+from .scope_policy import action_key as _normalize_action
 from .service_inventory import (
     AUTHENTICATION,
     IDENTIFICATION,
@@ -92,29 +94,34 @@ _DEEP_DEPTH_OBLIGATIONS: tuple[tuple[str, str], ...] = (
         "depth:auth:session-and-privilege-matrix",
         "Multi-role authentication, session lifecycle, and privilege boundary verification.",
     ),
+    (
+        "depth:input:parameter-injection-matrix",
+        "Per-parameter injection and encoding coverage across every discovered query, form, "
+        "path, and JSON parameter on in-scope routes, including type-confusion and "
+        "filter/ordering parameters.",
+    ),
+    (
+        "depth:logic:business-rule-abuse",
+        "Business-rule and parameter-tampering abuse of every discovered state-changing flow: "
+        "pricing, discounts, credits and referral codes, shipping, and quantity or inventory.",
+    ),
+    (
+        "depth:client:stored-sink-verification",
+        "Stored and client-side sink verification: every persisted user-controlled field is "
+        "re-fetched and rendered as a second principal before the class is dispositioned.",
+    ),
 )
 
-_RECON_ACTION_KEYS = frozenset(
-    {
-        "recon",
-        "discovery",
-        "host port discovery",
-        "banner grabbing",
-        "version detection",
-        "scanning",
-        "enumeration",
-    }
-)
+_RECON_ACTION_KEYS = frozenset(_normalize_action(a) for a in PHASE_ACTIONS[Phase.RECON])
 _ACTIVE_ASSESSMENT_ACTION_KEYS = frozenset(
     {
         "vulnerability scanning",
-        "vulnerability research",
-        "vuln research",
-        "research",
-        "exploitation",
-        "exploit validation",
-        "poc",
-        "poc validation",
+        *(
+            _normalize_action(a)
+            for phase in (Phase.VULN_RESEARCH, Phase.EXPLOITATION)
+            for a in PHASE_ACTIONS[phase]
+            if a not in {"cve-research", "exploitdb"}
+        ),
     }
 )
 
@@ -153,6 +160,24 @@ _FORBIDDEN_KEYWORDS_BY_OBLIGATION: dict[str, tuple[str, ...]] = {
         "auth testing",
         "session testing",
         "credential testing",
+        "vulnerability research",
+    ),
+    "depth:input:parameter-injection-matrix": (
+        "injection testing",
+        "input fuzzing",
+        "fuzzing",
+        "vulnerability research",
+    ),
+    "depth:logic:business-rule-abuse": (
+        "business logic abuse",
+        "abuse of business logic",
+        "workflow abuse",
+        "vulnerability research",
+    ),
+    "depth:client:stored-sink-verification": (
+        "stored cross-site scripting testing",
+        "stored xss testing",
+        "cross-site scripting testing",
         "vulnerability research",
     ),
 }
@@ -310,13 +335,6 @@ def required_methodology_gates(depth: AssessmentDepth) -> frozenset[str]:
     if validated == "quick":
         return QUICK_METHODOLOGY_GATES
     return EXPECTED_METHODOLOGY_GATES
-
-
-def _normalize_action(value: object) -> str:
-    raw = str(value or "").strip()
-    while re.search(r"\s*\([^()]*\)\s*$", raw):
-        raw = re.sub(r"\s*\([^()]*\)\s*$", "", raw).strip()
-    return " ".join(raw.lower().replace("_", " ").replace("/", " ").replace("-", " ").split())
 
 
 def _is_ipv6_host(host: str) -> bool:

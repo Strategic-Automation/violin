@@ -16,6 +16,7 @@ from ...core.engagement import state
 from ...core.evidence import receipt_integrity
 from ..results import GuardResult
 from . import finding_reports
+from .finding_fingerprint import compute_finding_fingerprint
 
 FINDINGS_PATH = Path("evidence/findings.jsonl")
 
@@ -32,12 +33,76 @@ def _store_path(engagement: Path) -> Path:
 
 
 def _identity(title: str) -> str:
-    """One finding per vulnerability: a claim's title is its identity.
+    """Fallback finding identity when a deterministic fingerprint is unavailable.
 
     The evidence set is deliberately not part of the identity, so attaching a
     stronger proof to a claim updates that claim instead of filing a second one.
     """
     return title.strip().casefold()
+
+
+def _record_fingerprint(title: str, summary: str, stored_fp: str = "") -> str:
+    if stored_fp:
+        return stored_fp
+    return compute_finding_fingerprint(title=title, summary=summary)
+
+
+_SLASH_METHODS_RE = re.compile(
+    r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*/\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b",
+    re.IGNORECASE,
+)
+_TITLE_PATH_RE = re.compile(r"(?<![A-Za-z0-9._-])/(?:[A-Za-z0-9._~{}-]+/)+[A-Za-z0-9._~{}-]*")
+_PLURAL_SURFACE_RE = re.compile(r"\b(?:parameters|params|endpoints|routes)\b", re.IGNORECASE)
+_COMMA_AND_LIST_RE = re.compile(
+    r"\b[A-Za-z0-9_-]+,\s+[A-Za-z0-9_-]+(?:,\s*[A-Za-z0-9_-]+)*,?\s+and\s+[A-Za-z0-9_-]+\b"
+)
+_SLASH_PAREN_RE = re.compile(r"\([a-z0-9_-]+/[a-z0-9_-]+(?:/[a-z0-9_-]+)*(?:\s+[^)]*)?\)")
+_CONJOINED_AFTER_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9._-])/(?:[A-Za-z0-9._~{}-]+/)+[A-Za-z0-9._~{}-]+\s+(?:and|&)\s+"
+    r"(?!via\b|in\b|on\b|to\b|the\b|a\b|an\b|when\b|with\b|is\b|are\b|allows?\b|"
+    r"exposes?\b|returns?\b|grants?\b|leads?\b|enables?\b|results?\b|discloses?\b|"
+    r"bypasses?\b|accepted?\b|accessible\b|unauthenticated\b|missing\b)[A-Za-z0-9._~{}-]+",
+    re.IGNORECASE,
+)
+
+
+def _is_credential_pair(match_text: str) -> bool:
+    """A bare ``(user/pass)`` pair names one credential, not multiple surfaces."""
+    inner = match_text[1:-1].strip()
+    if not inner or any(ch.isspace() for ch in inner):
+        return False
+    parts = inner.split("/")
+    return len(parts) == 2 and bool(parts[0]) and parts[0].casefold() == parts[1].casefold()
+
+
+def bundling_warnings(title: str) -> list[str]:
+    """Flag generic signs that a finding title bundles multiple distinct flaws."""
+    text = (title or "").strip()
+    if not text:
+        return []
+    found: list[str] = []
+    if _SLASH_METHODS_RE.search(text):
+        found.append("title combines multiple HTTP methods")
+    paths = list(dict.fromkeys(m.rstrip("/").lower() for m in _TITLE_PATH_RE.findall(text)))
+    if len(paths) >= 2:
+        found.append(f"title names {len(paths)} distinct paths ({', '.join(paths[:4])})")
+    elif _CONJOINED_AFTER_PATH_RE.search(text):
+        found.append("title conjoins a path with a second endpoint or sibling surface")
+    slash_paren = [
+        match.group(0)
+        for match in _SLASH_PAREN_RE.finditer(text)
+        if not _is_credential_pair(match.group(0))
+    ]
+    if slash_paren:
+        found.append(
+            "title groups multiple slash-separated items in parentheses "
+            f"({', '.join(slash_paren[:3])})"
+        )
+    if _PLURAL_SURFACE_RE.search(text):
+        found.append("title uses plural target surface nouns (parameters/params/endpoints/routes)")
+    if _COMMA_AND_LIST_RE.search(text):
+        found.append("title lists three or more items together")
+    return found
 
 
 def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
@@ -60,9 +125,16 @@ def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
         except ValueError as exc:
             raise ValueError(f"{FINDINGS_PATH}:{line_number}: invalid finding record") from exc
         identity = _identity(str(record.get("title") or ""))
-        if identity in seen:
+        fp = _record_fingerprint(
+            str(record.get("title") or ""),
+            str(record.get("summary") or ""),
+            str(record.get("fingerprint") or ""),
+        )
+        if identity in seen or (fp and fp in seen):
             continue  # a duplicate written before the store became one record per vulnerability
         seen.add(identity)
+        if fp:
+            seen.add(fp)
         records.append(record)
     return records
 
@@ -87,18 +159,26 @@ def _stale_evidence_error(paths: Collection[str]) -> ValueError:
     )
 
 
+def verified_receipt(
+    engagement: Path, receipt_path: str
+) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
+    """Verify and return a receipt payload and its authenticated evidence paths."""
+    return _verified_receipt(engagement, receipt_path)
+
+
 def _verified_receipt(
     engagement: Path, receipt_path: str
 ) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
     relative = Path(receipt_path)
     expected_root = (engagement / "evidence" / "executions").resolve()
-    candidate = (engagement / relative).resolve()
+    raw = engagement / relative
+    candidate = raw.resolve()
     if (
         relative.is_absolute()
+        or raw.is_symlink()
         or not candidate.is_relative_to(expected_root)
         or candidate.suffix.lower() != ".json"
         or not candidate.is_file()
-        or candidate.is_symlink()
     ):
         raise ValueError("receipt_paths must name execution JSON files beneath evidence/executions")
     receipt = state.read_json(candidate)
@@ -144,16 +224,18 @@ def _verified_evidence_files(
 ) -> list[str]:
     """Resolve decisive-evidence files authenticated by the cited receipts."""
     valid: list[str] = []
+    unbound: list[str] = []
     evidence_root = (engagement / "evidence").resolve()
     receipt_root = (evidence_root / "executions").resolve()
     for value in dict.fromkeys(evidence_paths):
         relative = Path(str(value).strip())
-        candidate = (engagement / relative).resolve()
+        raw = engagement / relative
+        candidate = raw.resolve()
         if (
             not str(value).strip()
             or relative.is_absolute()
+            or raw.is_symlink()
             or not candidate.is_relative_to(evidence_root)
-            or candidate.is_symlink()
             or not candidate.is_file()
             or candidate.stat().st_size == 0
         ):
@@ -170,13 +252,16 @@ def _verified_evidence_files(
             hint = (
                 f" (sealed by: {', '.join(sealers)})"
                 if sealers
-                else "; include the receipt that sealed this file"
+                else " (include the receipt that sealed this file)"
             )
-            raise ValueError(
-                "evidence_paths must be authenticated by an execution receipt cited in "
-                f"receipt_paths; unbound evidence: {normalized!r}{hint}"
-            )
+            unbound.append(f"{normalized!r}{hint}")
+            continue
         valid.append(normalized)
+    if unbound:
+        raise ValueError(
+            "evidence_paths must be authenticated by an execution receipt cited in "
+            f"receipt_paths; unbound evidence: {'; '.join(unbound)}"
+        )
     return valid
 
 
@@ -236,7 +321,7 @@ def _proof_byte_warnings(
     )
     return [
         f"{lead} This warning does not block submission. Attach an authenticated "
-        "saved response file via evidence_paths, or make one decisive curl -i "
+        "saved response file via evidence_paths, or make one decisive curl -isS "
         "request through violin_exec and cite its receipt. Automatic -i capture "
         "applies only to supported shell HTTP clients, not arbitrary Python or "
         "other scripts."
@@ -251,8 +336,15 @@ def submit_finding(
     summary: str,
     receipt_paths: list[str],
     evidence_paths: list[str] | None = None,
+    supersedes: str | None = None,
 ) -> dict[str, Any]:
     """Persist one engagement finding with authenticated execution evidence."""
+    bundling = bundling_warnings(title)
+    if bundling:
+        raise ValueError(
+            "Bundled finding rejected — submit one standalone violin_submit_finding call "
+            "per distinct endpoint, HTTP method, parameter, or root cause: " + "; ".join(bundling)
+        )
     engagement = state.resolve_eng_dir(eng_dir)
     normalized_receipts = list(
         dict.fromkeys(value.strip() for value in receipt_paths if value.strip())
@@ -268,7 +360,10 @@ def submit_finding(
         )
         stale_paths.update(evidence.stale)
 
-    evidence_paths = evidence_paths or []
+    evidence_paths = list(evidence_paths or [])
+    if not evidence_paths and verified_paths:
+        # Derive authenticated evidence directly from receipts so callers cannot drift.
+        evidence_paths = list(dict.fromkeys(verified_paths))
     saved_evidence = _verified_evidence_files(
         engagement,
         evidence_paths,
@@ -279,15 +374,34 @@ def submit_finding(
     store = _store_path(engagement)
     with state.workflow_lock(engagement), state.lock_file(store):
         records = load_findings(engagement)
-        index = next(
-            (
-                position
-                for position, stored in enumerate(records)
-                if _identity(str(stored.get("title") or "")) == _identity(title)
-            ),
-            None,
-        )
+        fingerprint = compute_finding_fingerprint(title=title, summary=summary)
+        match_basis = ""
+        index = None
+        if supersedes:
+            for position, stored in enumerate(records):
+                if str(stored.get("finding_id") or "") == supersedes:
+                    index, match_basis = position, "supersedes"
+                    break
+            if index is None:
+                raise ValueError(
+                    f"supersedes target {supersedes!r} was not found "
+                    "(check evidence/findings.jsonl; identical or matching-fingerprint entries are merged on load)"
+                )
+        if index is None:
+            for position, stored in enumerate(records):
+                if _identity(str(stored.get("title") or "")) == _identity(title):
+                    index, match_basis = position, "title"
+                    break
+                stored_fp = _record_fingerprint(
+                    str(stored.get("title") or ""),
+                    str(stored.get("summary") or ""),
+                    str(stored.get("fingerprint") or ""),
+                )
+                if fingerprint and stored_fp == fingerprint:
+                    index, match_basis = position, "fingerprint"
+                    break
         previous = records[index] if index is not None else {}
+        replacing = match_basis == "supersedes"
         record = {
             "schema_version": 1,
             "finding_id": previous.get("finding_id") or _next_finding_id(records),
@@ -295,17 +409,26 @@ def submit_finding(
             "severity": severity,
             "summary": summary.strip(),
             "status": "validated",
-            "receipt_paths": list(
-                dict.fromkeys([*previous.get("receipt_paths", ()), *normalized_receipts])
+            "receipt_paths": (
+                normalized_receipts
+                if replacing
+                else list(dict.fromkeys([*previous.get("receipt_paths", ()), *normalized_receipts]))
             ),
-            "evidence_paths": list(
-                dict.fromkeys([*previous.get("evidence_paths", ()), *saved_evidence])
+            "evidence_paths": (
+                saved_evidence
+                if replacing
+                else list(dict.fromkeys([*previous.get("evidence_paths", ()), *saved_evidence]))
             ),
-            "execution_ids": list(
-                dict.fromkeys([*previous.get("execution_ids", ()), *execution_ids])
+            "execution_ids": (
+                execution_ids
+                if replacing
+                else list(dict.fromkeys([*previous.get("execution_ids", ()), *execution_ids]))
             ),
             "created_at": previous.get("created_at") or datetime.now(UTC).isoformat(),
             "engagement_id": engagement.name,
+            "fingerprint": fingerprint
+            if replacing
+            else (previous.get("fingerprint") or fingerprint),
         }
         record = schemas.FindingRecordModel.model_validate(record).model_dump()
         if index is None:
@@ -322,6 +445,8 @@ def submit_finding(
         return {
             **record,
             "duplicate": index is not None,
+            "match_basis": match_basis,
+            "previous_title": str(previous.get("title") or "") if index is not None else "",
             "receipt_validation": "verified",
             # Sealed files a cited receipt can no longer vouch for (bytes changed,
             # removed, or replaced). Authentication is per file, so these never
@@ -362,11 +487,12 @@ def _collect_stale_evidence(engagement: Path, records: list[dict[str, Any]]) -> 
             relative = Path(normalized)
             if relative.is_absolute():
                 continue
-            candidate = (engagement / relative).resolve()
+            raw = engagement / relative
+            candidate = raw.resolve()
             if (
-                not candidate.is_relative_to(expected_root)
+                raw.is_symlink()
+                or not candidate.is_relative_to(expected_root)
                 or candidate.suffix.lower() != ".json"
-                or candidate.is_symlink()
                 or not candidate.is_file()
             ):
                 continue

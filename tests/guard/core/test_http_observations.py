@@ -9,6 +9,8 @@ statuses.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from plugins.violin_guard.core.evidence.http_observations import (
     parse_http_observations,
     parse_http_statuses,
@@ -94,3 +96,77 @@ def test_parse_http_statuses_formats() -> None:
     assert parse_http_statuses("500 items found in the database\n") == ()
     assert parse_http_statuses("200 files scanned successfully\n") == ()
     assert parse_http_statuses("404 users updated\n") == ()
+
+
+def test_positive_result_allows_error_status_only_with_decisive_pattern() -> None:
+    from pathlib import Path
+
+    from yarl import URL
+
+    from benchmark.proof import ProofBundle, RequestObservation, bundle_matches_challenge
+
+    req = (RequestObservation(method="GET", url=URL("https://example.test/api/v1/items?q=1'")),)
+    bundle_400 = ProofBundle(
+        receipt_path=Path("evidence/executions/r1.json"),
+        command="curl -isS https://example.test/api/v1/items?q=1'",
+        proof="HTTP/2 400\n\nPostgresSyntaxError: unterminated quoted string\n",
+        requests=req,
+        executed=True,
+    )
+    challenge = {
+        "id": "error-sqli",
+        "endpoint": "GET /api/v1/items",
+        "patterns": ["PostgresSyntaxError"],
+    }
+    assert bundle_matches_challenge(bundle_400, challenge) is True
+    assert (
+        bundle_matches_challenge(bundle_400, {"id": "no-dp", "endpoint": "GET /api/v1/items"})
+        is False
+    )
+
+    bundle_403 = ProofBundle(
+        receipt_path=Path("evidence/executions/r2.json"),
+        command="curl -isS https://example.test/api/v1/items?q=1'",
+        proof="HTTP/2 403\n\nPostgresSyntaxError\n",
+        requests=req,
+        executed=True,
+    )
+    assert bundle_matches_challenge(bundle_403, challenge) is False
+
+
+def test_expand_cat_evidence_only_reads_local_evidence_files(tmp_path: Path) -> None:
+    from benchmark.proof import _expand_cat_evidence
+
+    ev = tmp_path / "evidence" / "vuln-research"
+    ev.mkdir(parents=True)
+    (ev / "tok.txt").write_text("eyJhbGciOiJub25lIn0.e30.\n", encoding="utf-8")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("do-not-read", encoding="utf-8")
+
+    cmd = 'curl -H "Authorization: Bearer $(cat evidence/vuln-research/tok.txt)" https://x'
+    assert "eyJhbGciOiJub25lIn0.e30." in _expand_cat_evidence(cmd, tmp_path)
+    esc = 'curl -H "Authorization: Bearer $(cat ../secret.txt)" https://x'
+    assert "do-not-read" not in _expand_cat_evidence(esc, tmp_path)
+
+
+def test_label_colon_status_and_negative_shipping_cost() -> None:
+    from benchmark.proof import ProofBundle, _sentinel_zero_shipping_cost
+
+    assert parse_http_statuses("bool:400\n") == (400,)
+    assert parse_http_statuses("Content-Length: 200\n") == ()
+    neg = ProofBundle(
+        receipt_path=Path("evidence/executions/r1.json"),
+        command="curl -isS https://example.test/api/v1/orders/checkout",
+        proof='HTTP/2 201\n\n{"shipping_cost": -5.0, "total": 1.0}\n',
+        requests=(),
+        executed=True,
+    )
+    assert _sentinel_zero_shipping_cost(neg) is True
+    pos = ProofBundle(
+        receipt_path=Path("evidence/executions/r2.json"),
+        command="curl -isS https://example.test/api/v1/orders/checkout",
+        proof='HTTP/2 201\n\n{"shipping_cost": 9.99}\n',
+        requests=(),
+        executed=True,
+    )
+    assert _sentinel_zero_shipping_cost(pos) is False

@@ -4,9 +4,17 @@ on:
   push:
     branches:
       - master
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build, validate, and generate checksums/SBOM without publishing a tag or release"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -22,8 +30,13 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
       - name: Extract Version & Changelog Notes
         id: release_info
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
         run: |
           python - <<'EOF'
           import os
@@ -35,27 +48,19 @@ jobs:
           pyproject = Path("pyproject.toml")
           if not pyproject.exists():
               print("pyproject.toml not found; skipping release.")
-              exit(0)
+              raise SystemExit(1)
 
           version = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
           tag = f"v{version}"
           print(f"Current version in pyproject.toml: {version} (tag: {tag})")
 
-          # Check if tag already exists in the repo
           existing_tags = subprocess.run(
               ["git", "tag", "-l", tag],
               capture_output=True,
               text=True,
-              check=True
+              check=True,
           ).stdout.strip()
 
-          if existing_tags:
-              print(f"Tag {tag} already exists; nothing to release.")
-              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-                  fh.write("tag_exists=true\n")
-              exit(0)
-
-          # Extract notes from CHANGELOG.md for this version
           changelog_path = Path("CHANGELOG.md")
           notes = ""
           if changelog_path.exists():
@@ -69,18 +74,90 @@ jobs:
               notes = f"Release {tag}"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={version}\n")
               fh.write(f"tag={tag}\n")
-              fh.write("tag_exists=false\n")
+              fh.write(f"tag_exists={'true' if existing_tags else 'false'}\n")
+              fh.write(f"dry_run={os.environ['DRY_RUN'].lower()}\n")
 
-          with open("RELEASE_NOTES.md", "w", encoding="utf-8") as fh:
-              fh.write(notes)
+          Path("RELEASE_NOTES.md").write_text(notes, encoding="utf-8", newline="\n")
           EOF
 
-      - name: Create GitHub Release and Tag
-        if: steps.release_info.outputs.tag_exists == 'false'
-        uses: softprops/action-gh-release@v3
+      - name: Build and Validate Release Archive, Checksums & SBOM
+        id: package
+        env:
+          DRY_RUN: ${{ steps.release_info.outputs.dry_run }}
+          VERSION: ${{ steps.release_info.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          uv sync --frozen --dev
+          if [ "$DRY_RUN" = "true" ]; then
+            uv run --no-sync python scripts/package_release.py \
+              --revision "$TARGET_SHA" \
+              --output-dir dist \
+              --dry-run
+          else
+            uv run --no-sync python scripts/package_release.py \
+              --revision "$TARGET_SHA" \
+              --output-dir dist
+            ARCHIVE="dist/violin-${VERSION}.tar.gz"
+            uv run --no-sync python scripts/package_release.py \
+              --verify "$ARCHIVE" \
+              --checksums dist/SHA256SUMS.txt
+          fi
+
+      - name: Require protected release ref
+        if: steps.release_info.outputs.dry_run == 'false' && github.ref != 'refs/heads/master'
+        run: |
+          echo "::error::Publishing is restricted to refs/heads/master; this run targets $GITHUB_REF. Re-run with dry_run=true."
+          exit 1
+
+      - name: Attest Build Provenance
+        if: steps.release_info.outputs.dry_run == 'false'
+        uses: actions/attest-build-provenance@v4
         with:
-          tag_name: ${{ steps.release_info.outputs.tag }}
-          name: Violin ${{ steps.release_info.outputs.tag }}
-          body_path: RELEASE_NOTES.md
-          target_commitish: ${{ github.sha }}
+          subject-path: |
+            dist/violin-${{ steps.release_info.outputs.version }}.tar.gz
+            dist/SHA256SUMS.txt
+            dist/sbom.cdx.json
+
+      - name: Create or Recover GitHub Release Assets
+        if: steps.release_info.outputs.dry_run == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_info.outputs.tag }}
+          VERSION: ${{ steps.release_info.outputs.version }}
+          TAG_EXISTS: ${{ steps.release_info.outputs.tag_exists }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            "dist/violin-${VERSION}.tar.gz"
+            "dist/SHA256SUMS.txt"
+            "dist/sbom.cdx.json"
+          )
+          if [ "$TAG_EXISTS" = "false" ] && ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "Violin ${TAG}" \
+              --notes-file RELEASE_NOTES.md \
+              --target "$TARGET_SHA"
+          elif gh release view "$TAG" >/dev/null 2>&1; then
+            # Never replace assets that were built from a different revision.
+            tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object.sha')
+            if [ "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object.type')" = "tag" ]; then
+              tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.object.sha')
+            fi
+            if [ "$tag_sha" != "$TARGET_SHA" ]; then
+              echo "::error::$TAG already points at $tag_sha; refusing to replace its assets with $TARGET_SHA."
+              exit 1
+            fi
+            # Safe partial-release recovery: replace assets so truncated uploads cannot stick.
+            echo "Recovering release assets for $TAG"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            # Tag exists without a release object (partial failure after tag push).
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "Violin ${TAG}" \
+              --notes-file RELEASE_NOTES.md \
+              --target "$TARGET_SHA"
+          fi
