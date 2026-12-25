@@ -9,6 +9,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -206,15 +207,25 @@ def main(argv: list[str] | None = None) -> int:
                 with (
                     _profile_provider_context(args, env),
                     (args.eng_dir / "hermes.log").open("w", encoding="utf-8") as log,
-                ):
-                    exit_code = subprocess.run(
+                    subprocess.Popen(
                         cmd,
                         cwd=args.eng_dir,
                         env=env,
-                        stdout=log,
+                        stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,
-                        check=False,
-                    ).returncode
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        bufsize=1,
+                    ) as proc,
+                ):
+                    assert proc.stdout is not None
+                    for line in proc.stdout:
+                        log.write(line)
+                        log.flush()
+                        sys.stdout.write(line)
+                        sys.stdout.flush()
+                    exit_code = proc.wait()
             except OSError as exc:
                 failure = str(exc)
     findings_path = args.eng_dir / "evidence" / "findings.jsonl"

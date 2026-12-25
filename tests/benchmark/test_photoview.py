@@ -301,7 +301,7 @@ def test_evaluation_binds_exported_usage_to_manifest(reviewed_run: tuple) -> Non
 
 
 def test_photoview_runner_uses_provider_context_without_goal_prefix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = tmp_path / "src"
     (source / "api" / "graphql").mkdir(parents=True)
@@ -314,10 +314,19 @@ def test_photoview_runner_uses_provider_context_without_goal_prefix(
         seen["provider_ctx"] = (args.provider, args.model)
         yield
 
-    def fake_run(cmd, **kwargs):
-        if cmd[0] == "hermes":
+    class FakePopen:
+        def __init__(self, cmd, **kwargs):
             seen["cmd"] = cmd
-        return SimpleNamespace(returncode=0, stdout="")
+            self.stdout = iter(["hello from hermes\n"])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def wait(self) -> int:
+            return 0
 
     monkeypatch.setattr(
         photoview_run.os, "statvfs", lambda _p: SimpleNamespace(f_flag=1), raising=False
@@ -325,7 +334,12 @@ def test_photoview_runner_uses_provider_context_without_goal_prefix(
     monkeypatch.setattr(photoview_run.os, "ST_RDONLY", 1, raising=False)
     monkeypatch.setattr(photoview_run.shutil, "which", lambda _name: "/usr/bin/hermes")
     monkeypatch.setattr(photoview_run, "_profile_provider_context", fake_provider_context)
-    monkeypatch.setattr(photoview_run.subprocess, "run", fake_run)
+    monkeypatch.setattr(photoview_run.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(
+        photoview_run.subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout=""),
+    )
     monkeypatch.setattr(photoview_run, "collect_usage", lambda *_args: {"actual_cost_usd": None})
 
     photoview_run.main(
@@ -354,3 +368,5 @@ def test_photoview_runner_uses_provider_context_without_goal_prefix(
     assert isinstance(cmd, list)
     query = cmd[cmd.index("-q") + 1]
     assert not query.startswith("/goal ")
+    assert "hello from hermes\n" in (eng / "hermes.log").read_text(encoding="utf-8")
+    assert "hello from hermes\n" in capsys.readouterr().out
