@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -132,6 +133,28 @@ def _flatten_scope_values(raw: Any) -> list[str]:
     return []
 
 
+def _is_ip_or_cidr(value: str) -> bool:
+    candidate = value.strip()
+    if "/" in candidate:
+        addr_part, _, prefix = candidate.partition("/")
+        addr_clean = (
+            addr_part[1:-1] if addr_part.startswith("[") and addr_part.endswith("]") else addr_part
+        )
+        try:
+            ipaddress.ip_network(f"{addr_clean}/{prefix}", strict=False)
+            return True
+        except ValueError:
+            return False
+    addr_clean = (
+        candidate[1:-1] if candidate.startswith("[") and candidate.endswith("]") else candidate
+    )
+    try:
+        ipaddress.ip_address(addr_clean)
+        return True
+    except ValueError:
+        return False
+
+
 def extract_scope_target_lists(
     scope_data: Mapping[str, Any],
 ) -> tuple[list[str], list[str], list[str]]:
@@ -149,10 +172,11 @@ def extract_scope_target_lists(
     for key in ("ips", "ip_addresses", "cidrs", "networks", "ranges"):
         raw_ips.extend(_flatten_scope_values(targets_cfg.get(key)))
     for role_val in _flatten_scope_values(targets_cfg.get("roles")):
-        if role_val.strip().lower().startswith(("http://", "https://")):
+        stripped = role_val.strip()
+        if stripped.lower().startswith(("http://", "https://")):
             raw_urls.append(role_val)
-        elif any(ch.isalpha() for ch in role_val):
-            raw_domains.append(role_val)
-        else:
+        elif _is_ip_or_cidr(stripped) or not any(ch.isalpha() for ch in stripped):
             raw_ips.append(role_val)
+        else:
+            raw_domains.append(role_val)
     return raw_urls, raw_domains, raw_ips

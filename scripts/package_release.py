@@ -237,7 +237,10 @@ def _build_sbom(members: dict[str, tuple[bytes, int]], versions: dict[str, str])
         components[key] = component
 
     if "uv.lock" in members:
-        lock = tomllib.loads(members["uv.lock"][0].decode("utf-8"))
+        try:
+            lock = tomllib.loads(members["uv.lock"][0].decode("utf-8"))
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+            raise PackageError(f"invalid uv.lock: {exc}") from exc
         for package in lock.get("package", []):
             name = str(package.get("name", ""))
             version = package.get("version")
@@ -249,7 +252,10 @@ def _build_sbom(members: dict[str, tuple[bytes, int]], versions: dict[str, str])
 
     declared: list[str] = []
     if "pyproject.toml" in members:
-        pyproject = tomllib.loads(members["pyproject.toml"][0].decode("utf-8"))
+        try:
+            pyproject = tomllib.loads(members["pyproject.toml"][0].decode("utf-8"))
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+            raise PackageError(f"invalid pyproject.toml: {exc}") from exc
         declared.extend(str(item) for item in pyproject.get("project", {}).get("dependencies", []))
         for group in pyproject.get("dependency-groups", {}).values():
             declared.extend(str(item) for item in group)

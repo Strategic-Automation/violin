@@ -457,23 +457,31 @@ def _parse_ffuf_json(
     return items, counts, summary
 
 
+def _bisect_max_fit(upper: int, apply_size: Any, payload: dict[str, Any], max_bytes: int) -> int:
+    """Binary-search the largest prefix size in ``[0, upper]`` fitting ``max_bytes``."""
+    low, high, best = 0, upper, 0
+    while low <= high:
+        mid = (low + high) // 2
+        apply_size(mid)
+        if _encoded_size(payload) <= max_bytes:
+            best = mid
+            low = mid + 1
+        else:
+            high = mid - 1
+    apply_size(best)
+    return best
+
+
 def _truncate_str_field(payload: dict[str, Any], field: str, max_bytes: int) -> None:
     """Binary-search ``payload[field]`` so JSON-escaped UTF-8 output fits ``max_bytes``."""
     raw = str(payload.get(field) or "")
     if not raw or _encoded_size(payload) <= max_bytes:
         return
-    low, high = 0, len(raw)
-    best = ""
-    while low <= high:
-        mid = (low + high) // 2
-        candidate = (raw[:mid] + "...") if mid > 0 else ""
-        payload[field] = candidate
-        if _encoded_size(payload) <= max_bytes:
-            best = candidate
-            low = mid + 1
-        else:
-            high = mid - 1
-    payload[field] = best
+
+    def _apply(length: int) -> None:
+        payload[field] = (raw[:length] + "...") if length > 0 else ""
+
+    _bisect_max_fit(len(raw), _apply, payload, max_bytes)
 
 
 def _trim_counts_to_fit(payload: dict[str, Any], max_bytes: int) -> None:
@@ -489,29 +497,21 @@ def _trim_counts_to_fit(payload: dict[str, Any], max_bytes: int) -> None:
         if isinstance(value, list) and value:
             counts["counts_truncated"] = True
             items = list(value)
-            low, high, best = 0, len(items), 0
-            while low <= high:
-                mid = (low + high) // 2
-                counts[key] = items[:mid]
-                if _encoded_size(payload) <= max_bytes:
-                    best = mid
-                    low = mid + 1
-                else:
-                    high = mid - 1
-            counts[key] = items[:best]
+            _bisect_max_fit(
+                len(items),
+                lambda n, k=key, seq=items: counts.__setitem__(k, seq[:n]),
+                payload,
+                max_bytes,
+            )
         elif isinstance(value, dict) and value:
             counts["counts_truncated"] = True
             entries = list(value.items())
-            low, high, best = 0, len(entries), 0
-            while low <= high:
-                mid = (low + high) // 2
-                counts[key] = dict(entries[:mid])
-                if _encoded_size(payload) <= max_bytes:
-                    best = mid
-                    low = mid + 1
-                else:
-                    high = mid - 1
-            counts[key] = dict(entries[:best])
+            _bisect_max_fit(
+                len(entries),
+                lambda n, k=key, seq=entries: counts.__setitem__(k, dict(seq[:n])),
+                payload,
+                max_bytes,
+            )
 
 
 def _enforce_max_bytes(payload: dict[str, Any], max_bytes: int) -> dict[str, Any]:

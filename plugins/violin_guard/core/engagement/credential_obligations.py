@@ -81,10 +81,6 @@ _SCOPE_TARGET_HOST_KEYS = (
 )
 
 
-def _canonical_host_bracketed(raw_host: str) -> str:
-    return canonical_host(raw_host)
-
-
 def _extract_host_token(raw_value: Any) -> str:
     """Normalize a host, IP, CIDR-free address, or URL into a canonical host token."""
     text = str(raw_value or "").strip()
@@ -96,7 +92,7 @@ def _extract_host_token(raw_value: Any) -> str:
         try:
             parsed = urlsplit(candidate)
             if parsed.hostname:
-                return _canonical_host_bracketed(parsed.hostname)
+                return canonical_host(parsed.hostname)
         except ValueError:
             pass
     if ":" in text and not text.startswith("["):
@@ -105,8 +101,8 @@ def _extract_host_token(raw_value: Any) -> str:
         except ValueError:
             host_part, _, maybe_port = text.rpartition(":")
             if host_part and maybe_port.isdigit():
-                return _canonical_host_bracketed(host_part)
-    return _canonical_host_bracketed(text)
+                return canonical_host(host_part)
+    return canonical_host(text)
 
 
 def _iter_scalar_values(value: Any) -> Iterable[str]:

@@ -153,7 +153,7 @@ def is_browser_scoped_tool(tool_name: object) -> bool:
     normalized = str(tool_name or "").strip().lower()
     if not normalized:
         return False
-    leaf = normalized.rpartition("__")[2]
+    leaf = _normalize_browser_tool_name(normalized)
     return (
         normalized in BROWSER_SCOPED_TOOLS
         or leaf in BROWSER_SCOPED_TOOLS
@@ -559,10 +559,13 @@ _SCOPE_POLICY_JS = """\
     const normEx = excludedPath.replace(/\\/+$/, "");
     return pathname === excludedPath || pathname === normEx || pathname.indexOf(normEx + "/") === 0;
   }
-  function isExcludedUrlOrPath(candidate, pathname) {
+  function isExcludedUrlOrPath(candidate, href, pathname) {
+    const hrefLower = String(href || "").toLowerCase();
     for (let i = 0; i < EXCLUDED_URLS.length; i++) {
       const u = EXCLUDED_URLS[i];
-      if (u && candidate.indexOf(u) !== -1) return true;
+      if (!u) continue;
+      const uLower = String(u).toLowerCase();
+      if (candidate.indexOf(u) !== -1 || href.indexOf(u) !== -1 || hrefLower.indexOf(uLower) !== -1) return true;
     }
     for (let i = 0; i < EXCLUDED_PATHS.length; i++) {
       const p = EXCLUDED_PATHS[i];
@@ -577,7 +580,7 @@ _SCOPE_POLICY_JS = """\
       if (SCHEMES.indexOf(u.protocol) === -1) return false;
       if (matchHost(u.hostname, EXCLUDED)) return false;
       if (!matchHost(u.hostname, ALLOWED)) return false;
-      if (isExcludedUrlOrPath(candidate, u.pathname)) return false;
+      if (isExcludedUrlOrPath(candidate, u.href, u.pathname)) return false;
       return true;
     } catch (e) {
       return false;

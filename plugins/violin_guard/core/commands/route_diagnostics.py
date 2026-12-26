@@ -57,9 +57,12 @@ def _canonical_callback_entry(value: str) -> str:
     if not raw:
         return ""
     if "/" in raw and "://" not in raw and not raw.startswith("//"):
-        unbracketed = raw[1:-1] if raw.startswith("[") and raw.endswith("]") else raw
+        addr_part, _, prefix = raw.partition("/")
+        addr_clean = (
+            addr_part[1:-1] if addr_part.startswith("[") and addr_part.endswith("]") else addr_part
+        )
         with contextlib.suppress(ValueError):
-            return str(ipaddress.ip_network(unbracketed, strict=False)).lower()
+            return str(ipaddress.ip_network(f"{addr_clean}/{prefix}", strict=False)).lower()
     return _canonical_host(raw)
 
 
@@ -531,6 +534,18 @@ def diagnose_callback_route(
                         f"local route to '{effective_target}' selects source IP "
                         f"'{selected_source_ip}'{iface_note}, which does not match proposed "
                         f"callback '{proposed}' (check VPN/tunnel interface vs default route)"
+                    )
+            elif proposed is not None and "/" in proposed:
+                try:
+                    proposed_net = ipaddress.ip_network(proposed, strict=False)
+                    route_ok = ipaddress.ip_address(selected_source_ip) in proposed_net
+                except ValueError:
+                    route_ok = False
+                if not route_ok:
+                    warnings.append(
+                        f"local route to '{effective_target}' selects source IP "
+                        f"'{selected_source_ip}'{iface_note}, which is outside proposed "
+                        f"callback CIDR '{proposed}' (check VPN/tunnel interface vs default route)"
                     )
             else:
                 route_ok = source_in_scope

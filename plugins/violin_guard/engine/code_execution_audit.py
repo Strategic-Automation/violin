@@ -414,6 +414,12 @@ def prepare_execution(
 ) -> tuple[dict[str, str], Path]:
     """Persist intent and account only for target-capable dispatches."""
     effective_lane = lane_id or state.DEFAULT_LANE
+    if trusted_session_id and effective_lane == state.DEFAULT_LANE:
+        parsed_meta, _parse_err = parse_metadata(source)
+        if parsed_meta and parsed_meta.get("eng_dir"):
+            from ..core.engagement import sessions
+
+            effective_lane = sessions.lane_for_session(parsed_meta["eng_dir"], trusted_session_id)
     metadata, error, classification = _validate_source_and_classify(
         source,
         trusted_session_id=trusted_session_id,

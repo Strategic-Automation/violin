@@ -194,11 +194,11 @@ def _check_runtime_limits(
         current = {}
     if current.get("cancel_requested"):
         return "cancelled"
-    if stdout_file is not None:
-        stdout_file.flush()
-    if stderr_file is not None:
-        stderr_file.flush()
     with contextlib.suppress(OSError):
+        if stdout_file is not None:
+            stdout_file.flush()
+        if stderr_file is not None:
+            stderr_file.flush()
         if stdout_path.stat().st_size + stderr_path.stat().st_size > MAX_OUTPUT_BYTES:
             return "output_limited"
     return None

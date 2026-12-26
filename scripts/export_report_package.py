@@ -30,6 +30,7 @@ Design rules worth keeping:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -185,7 +186,7 @@ def _build_package_files(
         ordered_names = sorted(link_map, key=len, reverse=True)
         alternation = "|".join(re.escape(name) for name in ordered_names)
         pattern = re.compile(
-            rf"(?:[^\s\"'()\[\]<>]*[/\\])?(?P<base>{alternation})(?![A-Za-z0-9_.-])"
+            rf"(?<![A-Za-z0-9_.-])(?:[^\s\"'()\[\]<>]*[/\\])?(?P<base>{alternation})(?![A-Za-z0-9_.-])"
         )
         normalized_map = {k: v.replace("\\", "/") for k, v in link_map.items()}
         report_text = pattern.sub(lambda m: normalized_map[m.group("base")], report_text)
@@ -302,8 +303,6 @@ def _read_member_bounded(
     archive: zipfile.ZipFile, name: str, *, max_bytes: int, digest_only: bool = False
 ) -> tuple[bytes, int, str]:
     """Stream one ZIP member enforcing ``max_bytes`` against actual decompressed size."""
-    import hashlib
-
     hasher = hashlib.sha256()
     chunks: list[bytes] = []
     total = 0
@@ -407,7 +406,7 @@ def _inspect_archive(path: Path) -> dict[str, Any]:
             issues["missing"] = sorted(declared_paths - present)
             issues["extra"] = sorted(present - declared_paths)
 
-            remaining_budget = MAX_EXPANDED_BYTES
+            remaining_budget = MAX_EXPANDED_BYTES - len(manifest_bytes)
             for entry in declared:
                 archive_path = entry["archive_path"]
                 if archive_path not in present:

@@ -45,7 +45,6 @@ _LATER_PROOF_PHASES = frozenset({"EXPLOITATION", "POST_EXPLOITATION", "PRIVESC",
 class _ReconEvidenceRule:
     pattern: re.Pattern[str]
     message: str
-    requires_http: bool = False
     active_only: bool = False
 
 
@@ -55,7 +54,6 @@ _HTTP_RECON_RULES: tuple[_ReconEvidenceRule, ...] = (
             r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive"
         ),
         "crawler/metadata/API-schema check (robots.txt, sitemap.xml, /.well-known/, openapi/graphql/docs, or archive leads)",
-        requires_http=True,
     ),
     _ReconEvidenceRule(
         re.compile(r"mcp|jsonrpc|graphql|grpc|sse|websocket|ws[-_]?probe|agent[-_]?surface"),
@@ -63,20 +61,17 @@ _HTTP_RECON_RULES: tuple[_ReconEvidenceRule, ...] = (
         "endpoints — on any 406 mentioning text/event-stream, retry with "
         "Accept: application/json, text/event-stream and POST initialize/tools/list — "
         "save raw response or note absent under evidence/recon/)",
-        requires_http=True,
         active_only=True,
     ),
     _ReconEvidenceRule(
         re.compile(r"\.js$|bundle|script|asset|spa|frontend|source[-_]?map"),
         "client-side JS bundle / source-map discovery (save bundle or note none present)",
-        requires_http=True,
     ),
     _ReconEvidenceRule(
         re.compile(
             r"options|verb|method|routes|ffuf|gobuster|ferox|dirsearch|kiterunner|arjun|wordlist|paths|param"
         ),
         "secondary HTTP methods / hidden params / non-obvious route check (OPTIONS/HEAD/PUT/PATCH/DELETE or route probe)",
-        requires_http=True,
     ),
 )
 

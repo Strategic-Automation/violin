@@ -58,15 +58,17 @@ def set_plugin_state_store(store: Any) -> None:
 
 
 def _check_delegated_child(eng_dir: str, session_id: str) -> bool:
-    return _session_state.check_delegated_child(
-        eng_dir, session_id, child_resolver=_IN_DELEGATED_CHILD_RESOLVER
+    resolver = (
+        _session_state._UNSET
+        if _IN_DELEGATED_CHILD_RESOLVER is None
+        else _IN_DELEGATED_CHILD_RESOLVER
     )
+    return _session_state.check_delegated_child(eng_dir, session_id, child_resolver=resolver)
 
 
 def _get_session_engagement(session_id: object, conversation_id: object = None) -> str:
-    return _session_state.get_session_engagement(
-        session_id, conversation_id, state_store=_PLUGIN_STATE_STORE
-    )
+    store = _session_state._UNSET if _PLUGIN_STATE_STORE is None else _PLUGIN_STATE_STORE
+    return _session_state.get_session_engagement(session_id, conversation_id, state_store=store)
 
 
 _EXECUTE_CODE_RECEIPTS = _ec_tracker._EXECUTE_CODE_RECEIPTS
@@ -101,12 +103,13 @@ def _quarantine(tool: str, error: str) -> str:
 def _record_session_engagement(
     session_id: object, eng_dir: object, conversation_id: object = None
 ) -> None:
+    store = _session_state._UNSET if _PLUGIN_STATE_STORE is None else _PLUGIN_STATE_STORE
     _session_state.record_session_engagement(
         session_id,
         eng_dir,
         conversation_id,
         max_entries=_MAX_SESSION_ENGAGEMENTS,
-        state_store=_PLUGIN_STATE_STORE,
+        state_store=store,
     )
 
 

@@ -8,6 +8,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ...core.evidence.redaction import redact_single_line, redact_text
 from ..schema_base import MAX_RECORD_BATCH_SIZE
@@ -116,8 +117,6 @@ def _derive_engagement_id(eng_dir: Path, existing: dict[str, Any] | None) -> str
                 if isinstance(ips, list) and ips:
                     host = str(ips[0]).strip()
                 elif isinstance(urls, list) and urls:
-                    from urllib.parse import urlsplit
-
                     raw_url = str(urls[0]).strip()
                     host = (urlsplit(raw_url).hostname or raw_url).strip().lower()
             engagement = scope_data.get("engagement") or {}

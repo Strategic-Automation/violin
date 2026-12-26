@@ -58,8 +58,6 @@ from .execution_support import (
 class _ExecutionContext:
     engagement: Path
     command: str
-    requested_command: str
-    phase: str
     workdir: Path
     resolution: Any
     execution_id: str
@@ -70,9 +68,6 @@ class _ExecutionContext:
     host: str
     ready_timeout: float
     await_readiness: bool
-    ptt_task_id: str
-    lane_id: str
-    sync_reservation: str | None
     argv: list[str] | None
     manifest_path: Path
     stdout_path: Path
@@ -267,8 +262,6 @@ def _prepare_execution_record(
     return _ExecutionContext(
         engagement=engagement,
         command=command,
-        requested_command=requested_command,
-        phase=phase,
         workdir=workdir,
         resolution=resolution,
         execution_id=execution_id,
@@ -279,9 +272,6 @@ def _prepare_execution_record(
         host=host,
         ready_timeout=ready_timeout,
         await_readiness=await_readiness,
-        ptt_task_id=ptt_task_id,
-        lane_id=lane_id,
-        sync_reservation=sync_reservation,
         argv=argv,
         manifest_path=manifest_path,
         stdout_path=stdout_path,

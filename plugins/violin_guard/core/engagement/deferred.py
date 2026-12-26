@@ -690,35 +690,37 @@ def evaluate_reactivations_locked(
             _save_store(eng_path, store)
 
     # Queue PTT tasks outside lock_file(deferred_path) (still under outer workflow_lock)
-    # so deferred.json and ptt.md locks are never nested.
+    # so deferred.json and ptt.md locks are never nested. Flush any already-created tasks
+    # in finally so a partial failure never orphans queued PTT rows.
     queued_updates: dict[str, tuple[str, list[str]]] = {}
-    for entry_id, entry_snapshot, react_evidence in pending_queue:
-        eff_phase = _resolve_target_phase(entry_snapshot).value
-        task_title = _build_queued_task_title(entry_snapshot)
-        task_note = _build_queued_task_note(entry_snapshot, react_evidence)
-        created = ptt.allocate_and_create_task(
-            ptt_path, f"PT-{entry_id}", task_title, eff_phase, task_note
-        )
-        queued_updates[entry_id] = (created.id, react_evidence)
-
-    if queued_updates:
-        now_iso = _now_iso()
-        with state.lock_file(deferred_path):
-            store = _load_store(eng_path)
-            records = list(store.get("deferred") or [])
-            by_id = {str(item["id"]): item for item in records}
-            for entry_id, (queued_id, react_evidence) in queued_updates.items():
-                entry = by_id.get(entry_id)
-                if entry is None:
-                    continue
-                entry["status"] = "reactivated"
-                entry["reactivated_at"] = now_iso
-                entry["queued_task_id"] = queued_id
-                entry["blocked_reason"] = ""
-                entry["reactivation_evidence"] = react_evidence
-                reactivated_items.append(dict(entry))
-            store["deferred"] = records
-            _save_store(eng_path, store)
+    try:
+        for entry_id, entry_snapshot, react_evidence in pending_queue:
+            eff_phase = _resolve_target_phase(entry_snapshot).value
+            task_title = _build_queued_task_title(entry_snapshot)
+            task_note = _build_queued_task_note(entry_snapshot, react_evidence)
+            created = ptt.allocate_and_create_task(
+                ptt_path, f"PT-{entry_id}", task_title, eff_phase, task_note
+            )
+            queued_updates[entry_id] = (created.id, react_evidence)
+    finally:
+        if queued_updates:
+            now_iso = _now_iso()
+            with state.lock_file(deferred_path):
+                store = _load_store(eng_path)
+                records = list(store.get("deferred") or [])
+                by_id = {str(item["id"]): item for item in records}
+                for entry_id, (queued_id, react_evidence) in queued_updates.items():
+                    entry = by_id.get(entry_id)
+                    if entry is None or entry.get("status") in {"resolved", "blocked"}:
+                        continue
+                    entry["status"] = "reactivated"
+                    entry["reactivated_at"] = now_iso
+                    entry["queued_task_id"] = queued_id
+                    entry["blocked_reason"] = ""
+                    entry["reactivation_evidence"] = react_evidence
+                    reactivated_items.append(dict(entry))
+                store["deferred"] = records
+                _save_store(eng_path, store)
 
     return {
         "evaluated": evaluated_ids,

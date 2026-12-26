@@ -41,7 +41,6 @@ __all__ = [
 
 TASK_ID_RE = re.compile(r"^PT-[\w-]+$")
 _PAREN_SPLIT_RE = re.compile(r"\s*\(")
-_TASK_ID_RE = TASK_ID_RE
 
 # Canonical status tokens accepted by the guard.
 _VALID_STATUSES = ("[ ]", "[~]", "[x]", "[!]", "[-]")
@@ -148,7 +147,7 @@ def _ptt_rows(source: str) -> list[tuple[PttTask, int]]:
     for phase, start, end in _phase_tables(blocks, lines):
         for line_index in range(start, min(end, len(lines))):
             cells = _pipe_cells(lines[line_index])
-            if len(cells) < 4 or not _TASK_ID_RE.fullmatch(cells[0]):
+            if len(cells) < 4 or not TASK_ID_RE.fullmatch(cells[0]):
                 continue
             rows.append(
                 (
@@ -402,7 +401,7 @@ def _create_task_unlocked(
 
 def create_task(path: Path, task_id: str, title: str, phase: str, note: str = "") -> PttTask:
     """Insert an explicitly requested untouched task into its canonical phase table."""
-    if not _TASK_ID_RE.fullmatch(task_id):
+    if not TASK_ID_RE.fullmatch(task_id):
         raise ValueError("task id must use the PT- prefix")
     normalize_phase(phase)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -414,7 +413,7 @@ def allocate_and_create_task(
     path: Path, base_id: str, title: str, phase: str, note: str = ""
 ) -> PttTask:
     """Atomically allocate a free ``PT-`` task ID derived from ``base_id`` and insert it."""
-    if not _TASK_ID_RE.fullmatch(base_id):
+    if not TASK_ID_RE.fullmatch(base_id):
         raise ValueError("task id must use the PT- prefix")
     normalize_phase(phase)
     path.parent.mkdir(parents=True, exist_ok=True)

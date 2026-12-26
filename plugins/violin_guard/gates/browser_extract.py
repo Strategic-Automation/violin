@@ -464,7 +464,7 @@ def _walk_result_mapping(
     if isinstance(obj, dict):
         for raw_key, value in obj.items():
             key = str(raw_key).lower()
-            if key in _PASSIVE_DOM_KEYS:
+            if key in _PASSIVE_DOM_KEYS and isinstance(value, str):
                 continue
             if key in _TRANSITION_BY_RESULT_KEY:
                 kind = _TRANSITION_BY_RESULT_KEY[key]

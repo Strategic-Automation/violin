@@ -28,6 +28,26 @@ def test_diagnose_callback_route_preserves_cidr_and_matches_member_ip() -> None:
     assert report["authorized"] is True
     assert report["matched"] is True
 
+    # Bracketed IPv6 CIDR preserves prefix length.
+    assert route_diagnostics._canonical_callback_entry("[2001:db8::]/32") == "2001:db8::/32"
+
+    # Proposed CIDR requires source IP inside THAT specific proposed CIDR.
+    cidr_report = route_diagnostics.diagnose_callback_route(
+        {
+            "targets": {"ip_addresses": ["10.20.30.40"]},
+            "assessment_hosts": {"callback_hosts": ["10.10.14.0/24", "10.10.15.0/24"]},
+        },
+        target_host="10.20.30.40",
+        proposed_callback="10.10.15.0/24",
+        route_provider=lambda _dest: {
+            "available": True,
+            "source_ip": "10.10.14.5",
+            "interface": "tun0",
+        },
+    )
+    assert cidr_report["authorized"] is True
+    assert cidr_report["matched"] is False
+
 
 def test_windows_route_lookup_surfaces_powershell_error(monkeypatch: pytest.MonkeyPatch) -> None:
     def _which(name: str) -> str | None:

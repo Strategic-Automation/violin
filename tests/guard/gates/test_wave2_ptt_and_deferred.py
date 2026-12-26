@@ -33,6 +33,12 @@ def test_extract_scope_target_lists_covers_canonical_and_legacy_keys() -> None:
     assert {"legacy.example", "app.example", "api.example"} <= set(domains)
     assert {"10.0.0.1", "10.1.0.0/24", "10.2.0.5"} <= set(ips)
 
+    _, v6_domains, v6_ips = extract_scope_target_lists(
+        {"targets": {"roles": {"v6host": "2001:db8::1", "v6net": "[2001:db8::]/32"}}}
+    )
+    assert v6_domains == []
+    assert {"2001:db8::1", "[2001:db8::]/32"} <= set(v6_ips)
+
 
 def test_ptt_gates_handles_corrupt_yaml_coverage_and_methodology_gates(tmp_path: Path) -> None:
     (tmp_path / "scope").mkdir()

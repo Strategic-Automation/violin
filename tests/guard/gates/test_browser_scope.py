@@ -928,6 +928,15 @@ def test_post_result_quarantines_expanded_url_keys_and_non_passive_strings(eng: 
                 str(eng),
             )
         )
+    # Nested structured objects under passive DOM keys are still inspected.
+    _assert_blocked(
+        check_browser_post_result(
+            "browser_snapshot",
+            {"url": f"{IN_SCOPE}/", "snapshot": {"current_url": f"{EVIL}/steal"}},
+            str(eng),
+        ),
+        "quarantined",
+    )
 
 
 def test_scope_policy_includes_url_and_path_exclusions_with_boundary_matching(

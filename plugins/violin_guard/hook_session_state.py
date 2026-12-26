@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import threading
 from collections import OrderedDict
@@ -41,16 +40,20 @@ def check_delegated_child(eng_dir: str, session_id: str, *, child_resolver: Any 
     """Return True if the caller is a delegated child; raise ValueError on corrupt lineage."""
     resolver = _IN_DELEGATED_CHILD_RESOLVER if child_resolver is _UNSET else child_resolver
     if callable(resolver):
-        with contextlib.suppress(Exception):
+        try:
             if resolver():
                 return True
+        except Exception:
+            _LOGGER.warning("delegated child resolver raised; continuing fallback", exc_info=True)
     try:
         from hermes_cli.plugin_session import in_delegated_child
 
         if in_delegated_child():
             return True
-    except Exception:
+    except ImportError:
         pass
+    except Exception:
+        _LOGGER.warning("hermes in_delegated_child check failed", exc_info=True)
     if eng_dir and session_id:
         return sessions.is_child_session(eng_dir, session_id)
     return False
@@ -128,6 +131,8 @@ def get_session_engagement(
                         with _SESSION_ENGAGEMENTS_LOCK:
                             _SESSION_ENGAGEMENTS[key] = hit
                             _SESSION_ENGAGEMENTS.move_to_end(key)
+                            while len(_SESSION_ENGAGEMENTS) > _MAX_SESSION_ENGAGEMENTS:
+                                _SESSION_ENGAGEMENTS.popitem(last=False)
                         return hit
         except Exception:
             _LOGGER.warning("failed reading session engagement mapping", exc_info=True)
