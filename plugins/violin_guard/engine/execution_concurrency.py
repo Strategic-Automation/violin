@@ -12,6 +12,7 @@ pending-spawn TTL so a crashed launcher cannot permanently wedge a slot.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -32,6 +33,7 @@ MAX_ALLOWED_CONCURRENT_TARGET_EXECS = 32
 
 _PENDING_SPAWN_TTL_SECONDS = 60.0
 _PID_CREATE_TIME_TOLERANCE = 2.0
+_LOGGER = logging.getLogger(__name__)
 
 __all__ = [
     "DEFAULT_MAX_CONCURRENT_TARGET_EXECS",
@@ -222,6 +224,7 @@ def _mutate(eng_dir: str | Path, mutation: Callable[[dict[str, Any]], Any]) -> A
     with state.lock_file(path):
         data, recovered = _load(path, _empty(), "slots")
         if recovered:
+            _LOGGER.warning("recovered corrupt target-slots state at %s", path)
             data["recovered_at"] = _now()
         result = mutation(data)
         state.atomic_json(path, data)

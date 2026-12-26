@@ -19,7 +19,6 @@ from .core.skills.skill_receipts import (
 )
 from .engine import code_execution_audit
 from .gates.browser_scope import (
-    BROWSER_SCOPED_TOOLS,
     check_browser_post_result,
     check_browser_pre_call,
     is_browser_scoped_tool,
@@ -41,8 +40,8 @@ def set_in_delegated_child_resolver(resolver: Any) -> None:
     _IN_DELEGATED_CHILD_RESOLVER = resolver
 
 
-def _is_delegated_child(eng_dir: str, session_id: str) -> bool:
-    """Detect delegated child via ctx helper (isolation: host), module helper, or lineage store."""
+def _check_delegated_child(eng_dir: str, session_id: str) -> bool:
+    """Return True if the caller is a delegated child; raise ValueError on corrupt lineage."""
     if callable(_IN_DELEGATED_CHILD_RESOLVER):
         with contextlib.suppress(Exception):
             if _IN_DELEGATED_CHILD_RESOLVER():
@@ -55,9 +54,17 @@ def _is_delegated_child(eng_dir: str, session_id: str) -> bool:
     except Exception:
         pass
     if eng_dir and session_id:
-        with contextlib.suppress(Exception):
-            return sessions.is_child_session(eng_dir, session_id)
+        return sessions.is_child_session(eng_dir, session_id)
     return False
+
+
+def _is_delegated_child(eng_dir: str, session_id: str) -> bool:
+    """Best-effort child check for non-write lifecycle paths (logs lineage errors)."""
+    try:
+        return _check_delegated_child(eng_dir, session_id)
+    except ValueError:
+        _LOGGER.warning("session lineage store is corrupt for %s", eng_dir, exc_info=True)
+        return False
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -146,11 +153,21 @@ _MAX_EXECUTE_CODE_RECEIPTS = 256
 _EXECUTE_CODE_FINALIZED: OrderedDict[str, None] = OrderedDict()
 _EXECUTE_CODE_AUDIT_FAILURES: dict[str, str] = {}
 _MAX_EXECUTE_CODE_AUDIT_FAILURES = 256
+_IN_FLIGHT_PREPARE: dict[str, tuple[str, str | None]] = {}
+_CHILD_WRITE_TOOLS = frozenset(
+    {
+        "write_file",
+        "patch",
+        "edit_file",
+        "str_replace",
+        "multi_edit",
+        "write",
+    }
+)
 _TARGET_TOOLS = {
     "violin_exec",
     "violin_exec_burst",
 }
-_BROWSER_TARGET_TOOLS = BROWSER_SCOPED_TOOLS
 
 
 def _evict_oldest(mapping: Any, cap: int) -> None:
@@ -234,6 +251,9 @@ def _abandon_execute_code_receipts(session_id: object, reason: str) -> None:
             if owner == session:
                 _EXECUTE_CODE_RECEIPTS.pop(key)
                 abandoned.append(receipt)
+        for key, (owner, _existing_reason) in list(_IN_FLIGHT_PREPARE.items()):
+            if owner == session:
+                _IN_FLIGHT_PREPARE[key] = (owner, reason)
     for receipt in abandoned:
         try:
             code_execution_audit.abandon_execution(receipt, reason)
@@ -254,26 +274,51 @@ def _pre_tool_call_hook(
     eng_dir = str(args.get("eng_dir") or "")
     if hook_session_id and eng_dir:
         _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
-        if not _is_delegated_child(eng_dir, hook_session_id):
+        try:
+            is_child_for_record = _check_delegated_child(eng_dir, hook_session_id)
+        except ValueError:
+            _LOGGER.warning(
+                "skipping parent session_id record due to corrupt sessions.json at %s",
+                eng_dir,
+                exc_info=True,
+            )
+            is_child_for_record = True
+        if not is_child_for_record:
             state.record_session_id(eng_dir, hook_session_id)
     resolved_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
-    if tool_name in {
-        "write_file",
-        "patch",
-        "edit_file",
-        "str_replace",
-        "multi_edit",
-        "write",
-    } and _is_delegated_child(resolved_eng_dir, hook_session_id):
-        lane_id = "default"
-        if resolved_eng_dir and hook_session_id:
-            with contextlib.suppress(Exception):
-                lane_id = sessions.lane_for_session(resolved_eng_dir, hook_session_id)
-        child_block = check_child_write_protection(
-            tool_name, args, is_child=True, eng_dir=resolved_eng_dir, lane_id=lane_id
-        )
-        if child_block:
-            return {"action": "block", "message": child_block}
+    if tool_name in _CHILD_WRITE_TOOLS:
+        try:
+            is_child_for_write = _check_delegated_child(resolved_eng_dir, hook_session_id)
+        except ValueError as exc:
+            _LOGGER.error(
+                "blocking write tool %s due to corrupt session lineage store: %s",
+                tool_name,
+                exc,
+                exc_info=True,
+            )
+            return {
+                "action": "block",
+                "message": (
+                    "write blocked because session lineage state (state/sessions.json) "
+                    f"is corrupt or unreadable: {exc}"
+                ),
+            }
+        if is_child_for_write:
+            lane_id = "default"
+            if resolved_eng_dir and hook_session_id:
+                try:
+                    lane_id = sessions.lane_for_session(resolved_eng_dir, hook_session_id)
+                except Exception:
+                    _LOGGER.warning(
+                        "failed to resolve lane for child session %s",
+                        hook_session_id,
+                        exc_info=True,
+                    )
+            child_block = check_child_write_protection(
+                tool_name, args, is_child=True, eng_dir=resolved_eng_dir, lane_id=lane_id
+            )
+            if child_block:
+                return {"action": "block", "message": child_block}
     if tool_name == "write_file":
         write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
         if write_block:
@@ -287,8 +332,7 @@ def _pre_tool_call_hook(
         if blocked:
             return {"action": "block", "message": blocked}
     if is_browser_scoped_tool(tool_name):
-        browser_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
-        browser_block = check_browser_pre_call(tool_name, args, browser_eng_dir)
+        browser_block = check_browser_pre_call(tool_name, args, resolved_eng_dir)
         if browser_block:
             return {"action": "block", "message": browser_block}
     if tool_name == "execute_code":
@@ -299,19 +343,36 @@ def _pre_tool_call_hook(
                 "message": "execute_code requires Hermes tool_call_id for receipt correlation",
             }
         with _EXECUTE_CODE_RECEIPTS_LOCK:
-            if tool_call_id in _EXECUTE_CODE_RECEIPTS:
+            if tool_call_id in _EXECUTE_CODE_RECEIPTS or tool_call_id in _IN_FLIGHT_PREPARE:
                 return {
                     "action": "block",
                     "message": f"execute_code tool_call_id is already active: {tool_call_id}",
                 }
-            try:
-                metadata, receipt = code_execution_audit.prepare_execution(args.get("code"))
-            except Exception as exc:
-                return {"action": "block", "message": str(exc)}
-            receipt_session = hook_session_id or metadata["session_id"]
-            _EXECUTE_CODE_RECEIPTS[tool_call_id] = (receipt_session, str(receipt))
-            _evict_oldest(_EXECUTE_CODE_RECEIPTS, _MAX_EXECUTE_CODE_RECEIPTS)
-        return None
+            _IN_FLIGHT_PREPARE[tool_call_id] = (hook_session_id, None)
+        try:
+            metadata, receipt = code_execution_audit.prepare_execution(args.get("code"))
+        except Exception as exc:
+            with _EXECUTE_CODE_RECEIPTS_LOCK:
+                _IN_FLIGHT_PREPARE.pop(tool_call_id, None)
+            return {"action": "block", "message": str(exc)}
+        receipt_session = hook_session_id or metadata["session_id"]
+        with _EXECUTE_CODE_RECEIPTS_LOCK:
+            in_flight = _IN_FLIGHT_PREPARE.pop(tool_call_id, None)
+            abandoned_reason = in_flight[1] if in_flight is not None else None
+            if abandoned_reason is None:
+                _EXECUTE_CODE_RECEIPTS[tool_call_id] = (receipt_session, str(receipt))
+                _evict_oldest(_EXECUTE_CODE_RECEIPTS, _MAX_EXECUTE_CODE_RECEIPTS)
+                return None
+        try:
+            code_execution_audit.abandon_execution(str(receipt), abandoned_reason)
+        except Exception:
+            _LOGGER.warning(
+                "failed to abandon in-flight execute_code receipt %s", receipt, exc_info=True
+            )
+        return {
+            "action": "block",
+            "message": f"execute_code cancelled before dispatch: {abandoned_reason}",
+        }
     if tool_name != "terminal":
         return None
     message = block_terminal_command(args.get("command", ""))
@@ -368,8 +429,13 @@ def _finalize_execute_code(
             args.get("code"), result, duration_ms, receipt_path=receipt
         )
     except Exception as exc:
-        code_execution_audit.abandon_execution(receipt, f"completion failed: {exc}")
         _record_execute_code_failure(tool_call_id, str(exc))
+        try:
+            code_execution_audit.abandon_execution(receipt, f"completion failed: {exc}")
+        except Exception:
+            _LOGGER.exception(
+                "failed to abandon execute_code receipt %s after completion error", receipt
+            )
         raise
     with _EXECUTE_CODE_RECEIPTS_LOCK:
         _EXECUTE_CODE_FINALIZED[tool_call_id] = None
@@ -589,7 +655,7 @@ def _pre_llm_call_hook(
     reminders: list[str] = []
     try:
         sid = str(session_id or "")
-        is_child = _is_delegated_child(resolved_eng, sid)
+        is_child = _check_delegated_child(resolved_eng, sid)
         if session_id:
             _record_session_engagement(session_id, resolved_eng, kwargs.get("conversation_id"))
         if is_child:
@@ -660,8 +726,8 @@ def _on_session_reset_hook(session_id: Any = None, eng_dir: Any = None, **kwargs
     if eng_dir:
         try:
             target_sid = str(session_id or old_session_id or "").strip()
-            if (old_session_id and _is_delegated_child(str(eng_dir), str(old_session_id))) or (
-                session_id and _is_delegated_child(str(eng_dir), str(session_id))
+            if (old_session_id and _check_delegated_child(str(eng_dir), str(old_session_id))) or (
+                session_id and _check_delegated_child(str(eng_dir), str(session_id))
             ):
                 return
             state.tick_message(str(eng_dir))

@@ -109,7 +109,6 @@ _UNC_PATH_RE = re.compile(
     r"(?<![:\w])(?:\\\\|//)(?![./])(?:\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)(?:[\\/])",
     re.IGNORECASE,
 )
-_ASSIGNMENT_RE = re.compile(r"(?<![\w])([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(['\"]?)([^\s;|&]+)\2")
 _NETWORK_COMMANDS = frozenset(
     {
         "curl",
@@ -193,21 +192,20 @@ _PYTHON_NETWORK_IMPORTS = frozenset(
 )
 
 
-def _head_interpreter(head: str) -> str:
+def _head_interpreter(head: str, segments: list[CommandSegment] | None = None) -> str:
     """Return the interpreter executable of the command consuming a heredoc."""
-    try:
-        segments = parse_bash_segments(head)
-    except Exception:  # noqa: BLE001 — fail closed so heredoc body is still scanned
-        return "sh"
+    if segments is None:
+        try:
+            segments = parse_bash_segments(head)
+        except Exception:  # noqa: BLE001 — fail closed so heredoc body is still scanned
+            return "sh"
     for segment in segments:
-        if segment.executable in _SCRIPT_INTERPRETERS:
+        if segment.executable in _SCRIPT_INTERPRETERS or segment.executable in _SHELL_WRAPPERS:
             return segment.executable
-        if (
-            segment.executable == "exec"
-            and len(segment.words) > 1
-            and segment.words[1] in _SCRIPT_INTERPRETERS
-        ):
-            return segment.words[1]
+        if segment.executable == "exec" and len(segment.words) > 1:
+            target = segment.words[1]
+            if target in _SCRIPT_INTERPRETERS or target in _SHELL_WRAPPERS:
+                return target
     return ""
 
 
@@ -245,30 +243,6 @@ def _python_code_uses_network(code: str) -> bool:
 
 
 _COMMAND_SUBSTITUTION_RE = re.compile(r"\$\(|`")
-
-
-def _shell_consumes_heredoc(head: str) -> bool:
-    """True when the command feeding the here-document is a shell (or exec-to-shell).
-
-    ``bash -s``, ``sh``, ``dash`` etc. read the heredoc body as *executed*
-    shell code. ``python3 -`` / ``node -`` treat it as program source whose
-    string literals are data, not connection commands.
-    """
-    try:
-        segments = parse_bash_segments(head)
-    except Exception:  # noqa: BLE001 — fail closed so heredoc body is still scanned
-        return True
-    for segment in segments:
-        executable = segment.executable
-        if executable in _SHELL_WRAPPERS:
-            return True
-        # ``exec bash``-style wrappers: executable already resolved to the shell.
-        if executable in {"exec"} and any(w in _SHELL_WRAPPERS for w in segment.words[1:2]):
-            return True
-    return False
-
-
-_LOCAL_FILE_SUFFIXES = KNOWN_FILE_EXTENSIONS
 
 
 # ---------------------------------------------------------------------------
@@ -332,7 +306,7 @@ def _word_is_target_literal(word: str) -> bool:
         return False
     if authority.lower() in {"localhost"}:
         return False
-    if any(value.lower().endswith(suffix) for suffix in _LOCAL_FILE_SUFFIXES):
+    if any(value.lower().endswith(suffix) for suffix in KNOWN_FILE_EXTENSIONS):
         return False
 
     return bool(_DOMAIN_RE.fullmatch(authority))
@@ -518,7 +492,7 @@ def _python_invokes_network_tool(seg: CommandSegment) -> bool:
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return False
+        return True
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             for token in node.value.strip().split():
@@ -632,14 +606,19 @@ def block_terminal_command(command: str) -> str | None:
     # payload URLs stay allowed while network-client code is blocked.
     head, body = split_heredoc_body(command)
     if body is not None:
-        if _shell_consumes_heredoc(head):
+        try:
+            head_segments = parse_bash_segments(head)
+            interp = _head_interpreter(head, segments=head_segments)
+        except Exception:  # noqa: BLE001 — fail closed so heredoc body is still scanned
+            head_segments = []
+            interp = "sh"
+        if interp in _SHELL_WRAPPERS:
             message = block_terminal_command(body)
             if message:
                 return message
         else:
-            interp = _head_interpreter(head)
             runs_python = interp in _PYTHON_INTERPRETERS or any(
-                _segment_runs_python(seg) for seg in parse_bash_segments(head)
+                _segment_runs_python(seg) for seg in head_segments
             )
             if runs_python and (
                 _python_code_uses_network(body) or _SUBPROCESS_NETWORK_CALL_RE.search(body)
@@ -681,7 +660,7 @@ def block_terminal_command(command: str) -> str | None:
 def _message(reason: str) -> str:
     return (
         "RAW TERMINAL TARGET EXECUTION BLOCKED by Violin: "
-        f"{reason}. Use `violin_exec` or `violin_exec_burst` to run on the engagement backend (typed tool wrappers)"
+        f"{reason}. Use `violin_exec` or `violin_exec_burst` to run on the engagement backend (typed tool wrappers) "
         "for any target command so scope, phase, PTT, hypotheses, history, "
         "evidence, and sync gates are enforced. The built-in terminal remains "
         "available for host-local preparation and bookkeeping."

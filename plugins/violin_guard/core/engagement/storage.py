@@ -203,16 +203,16 @@ def workflow_lock(eng_dir: str | Path):
 
 
 def read_json(path: Path) -> dict[str, Any]:
-    """Read a JSON document, returning an empty dict on missing file or non-dict root.
+    """Read a JSON object document, returning an empty dict only when the file is missing.
 
-    Raises OSError or json.JSONDecodeError on corrupt/locked file reads when the file exists,
-    preventing mutate_json from overwriting existing state with empty dictionaries.
+    Raises OSError, json.JSONDecodeError, or ValueError on corrupt/non-object/locked
+    reads when the file exists, preventing mutate_json from overwriting existing
+    state with empty dictionaries.
     """
     if not path.exists():
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
     except PermissionError:
         # Retry transient Windows sharing violations during atomic replaces.
         # Corrupt JSON (JSONDecodeError) fails immediately instead of sleeping.
@@ -220,10 +220,14 @@ def read_json(path: Path) -> dict[str, Any]:
             time.sleep(0.02 * (attempt + 1))
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                return data if isinstance(data, dict) else {}
+                break
             except PermissionError:
                 pass
-        raise
+        else:
+            raise
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name}: expected JSON object")
+    return data
 
 
 def _atomic_write(path: Path, content: str) -> None:
