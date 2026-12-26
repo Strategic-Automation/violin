@@ -65,6 +65,9 @@ CURL_DATA_OPTIONS = frozenset(
     }
 )
 
+_CURL_SHORT_VALUE_PREFIXES = tuple(opt for opt in CURL_VALUE_OPTIONS if len(opt) == 2)
+_CURL_SHORT_DATA_PREFIXES = ("-d", "-F")
+
 WGET_DATA_PREFIXES = ("--post-data", "--post-file")
 
 _CAPTURE_LONG_FLAGS = {
@@ -106,6 +109,13 @@ def infer_http_method_from_words(words: Sequence[str]) -> str:
         if tok in CURL_DATA_OPTIONS:
             has_data = True
             idx += 2
+            continue
+        if len(tok) > 2 and tok.startswith(_CURL_SHORT_VALUE_PREFIXES):
+            idx += 1
+            continue
+        if len(tok) > 2 and tok.startswith(_CURL_SHORT_DATA_PREFIXES):
+            has_data = True
+            idx += 1
             continue
         if tok in {"-G", "--get"}:
             force_get = True

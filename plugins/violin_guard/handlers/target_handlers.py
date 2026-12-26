@@ -196,12 +196,17 @@ def _evaluate_status_blockers(
                 }
             )
     if depth_error:
+        is_inventory_err = (
+            "component-inventory" in depth_error or "component inventory" in depth_error
+        )
         blockers.append(
             {
-                "code": "invalid_assessment_depth",
+                "code": "component_inventory" if is_inventory_err else "invalid_assessment_depth",
                 "reason": depth_error,
                 "next_action": (
-                    "Set engagement.assessment_depth in scope/scope.yaml to "
+                    "Repair state/component-inventory.jsonl so every line is valid JSONL"
+                    if is_inventory_err
+                    else "Set engagement.assessment_depth in scope/scope.yaml to "
                     "quick, standard, or deep"
                 ),
             }
@@ -349,7 +354,7 @@ def handle_status(args, **kwargs):
         depth_summary = depth_profiles.summarize_depth_profile(eng_dir, expansion=expansion)
         assessment_depth: str | None = str(depth_summary["assessment_depth"])
         coverage_obligation_keys = list(expansion.obligation_keys)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         depth_error = str(exc)
         assessment_depth = None
         depth_summary = {"error": depth_error}

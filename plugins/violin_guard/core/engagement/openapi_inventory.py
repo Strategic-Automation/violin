@@ -120,7 +120,8 @@ def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
         segments = [
             segment
             for segment in parse_bash_segments(cmd)
-            if str(getattr(segment, "executable", "")).lower() in {"curl", "wget"}
+            if str(getattr(segment, "executable", "")).lower().removesuffix(".exe")
+            in {"curl", "wget"}
         ]
         if not segments:
             rows.append((_infer_http_method(cmd), low))

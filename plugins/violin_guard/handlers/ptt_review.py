@@ -370,7 +370,7 @@ def _execute_batch_review(
                     )
                 )
                 and reviewed_task.phase
-                else str(context.get("phase") or "")
+                else ""
             )
             readiness = _build_close_readiness(str(engagement), review_phase)
             if readiness is not None:
@@ -407,7 +407,10 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
                     message="nothing pending",
                 )
             task_id = str(pending.get("ptt_task_id") or "").strip()
-            binding = get_binding(engagement, task_id) if task_id else None
+            trusted_session = str(kwargs.get("session_id") or "").strip()
+            binding = (
+                get_binding(engagement, task_id, session_id=trusted_session) if task_id else None
+            )
             if not binding:
                 raise ValueError(
                     "the pending batch has no active delivered skill binding; "

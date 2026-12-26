@@ -20,7 +20,7 @@ import yaml
 
 from benchmark.photoview import PROTOCOL, SOURCE_COMMIT
 from benchmark.photoview.run import source_digest
-from benchmark.runtime import _PROVIDER_KEY_ENV
+from benchmark.runtime import PROVIDER_KEY_ENV
 
 TARGET_IMAGE = (
     "viktorstrate/photoview@sha256:f914c44b202fc8175e09bd56f35bb1a4a7c04dc451652306f240aabc3eea133e"
@@ -331,7 +331,7 @@ def run(
         "--env",
         f"VIOLIN_SOURCE_DIRTY={str(dirty).lower()}",
     ]
-    key_env = _PROVIDER_KEY_ENV.get(provider.casefold())
+    key_env = PROVIDER_KEY_ENV.get(provider.casefold())
     if key_env:
         cmd.extend(["--env", key_env])
     elif api_base:

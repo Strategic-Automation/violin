@@ -16,8 +16,6 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
-from .targets import _values, host_is_excluded, matches_host, normalize_target
-
 RouteProvider = Callable[[str], dict[str, Any] | None]
 
 __all__ = [
@@ -29,6 +27,8 @@ __all__ = [
 
 def _canonical_host(value: str) -> str:
     """Return a normalized lowercase hostname or unbracketed canonical IP string."""
+    from .targets import normalize_target
+
     normalized = normalize_target(value)
     candidate = (
         normalized[1:-1] if normalized.startswith("[") and normalized.endswith("]") else normalized
@@ -371,6 +371,8 @@ def lookup_local_route(
 
 
 def _default_route_target(scope_data: dict[str, Any]) -> str | None:
+    from .targets import _values, host_is_excluded
+
     targets_sec = scope_data.get("targets", {}) or {}
     if not isinstance(targets_sec, dict):
         return None
@@ -401,6 +403,8 @@ def _is_authorized_callback_candidate(
     authorized_set: set[str],
     scope_data: dict[str, Any],
 ) -> bool:
+    from .targets import host_is_excluded, matches_host
+
     if not candidate or not authorized_set or host_is_excluded(scope_data, candidate):
         return False
     if matches_host(candidate, authorized_set):
@@ -423,6 +427,8 @@ def diagnose_callback_route(
     route_provider: RouteProvider | None = None,
 ) -> dict[str, Any]:
     """Compare local OS route selection against authorized ``assessment_hosts.callback_hosts``."""
+    from .targets import _values, host_is_excluded
+
     scope = scope_data if isinstance(scope_data, dict) else {}
     assessment_hosts = scope.get("assessment_hosts", {}) or {}
     raw_callbacks = (

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from ..skills.skill_catalog import _normalize, skill_spec
 from ..skills.skill_policy import resolve_skill_route, routable_context, validate_skill_selection
 from .phases import Phase, normalize_phase
+from .storage import repo_root
 
 __all__ = [
     "HandoffGraphEntryModel",
@@ -28,9 +29,6 @@ __all__ = [
     "resolve_handoff_route",
     "validate_handoff_graph",
 ]
-
-
-from .storage import repo_root
 
 
 def _repo_root() -> Path:

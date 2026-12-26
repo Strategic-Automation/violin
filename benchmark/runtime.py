@@ -199,42 +199,53 @@ def profile_provider_context(args: argparse.Namespace, env: dict[str, str]):
     """
     provider = str(args.provider or "").strip()
     model = str(args.model or "").strip()
-    if provider:
-        subprocess.run(
-            ["hermes", "-p", "violin", "config", "set", "model.provider", provider],
-            env=env,
-            check=False,
-            capture_output=True,
-        )
-    if model:
-        subprocess.run(
-            ["hermes", "-p", "violin", "config", "set", "model.default", model],
-            env=env,
-            check=False,
-            capture_output=True,
-        )
     key_name = PROVIDER_KEY_ENV.get(provider.casefold())
     key_value = env.get(key_name, "") if key_name else ""
     env_path = _profile_dir(env) / ".env"
+
+    def _apply_config() -> None:
+        if provider:
+            subprocess.run(
+                ["hermes", "-p", "violin", "config", "set", "model.provider", provider],
+                env=env,
+                check=False,
+                capture_output=True,
+            )
+        if model:
+            subprocess.run(
+                ["hermes", "-p", "violin", "config", "set", "model.default", model],
+                env=env,
+                check=False,
+                capture_output=True,
+            )
+
     if not env_path.parent.is_dir():
+        _apply_config()
         yield
         return
 
     with FileLock(str(env_path) + ".lock"):
+        _apply_config()
         existed = env_path.exists()
         prior_bytes = env_path.read_bytes() if existed else None
         wrote_key = False
         if key_name and key_value:
-            env_path.write_text(f"{key_name}={key_value}\n", encoding="utf-8", newline="\n")
+            tmp = env_path.with_name(f"{env_path.name}.{uuid.uuid4().hex}.tmp")
+            tmp.write_text(f"{key_name}={key_value}\n", encoding="utf-8", newline="\n")
             with contextlib.suppress(OSError):
-                os.chmod(env_path, 0o600)
+                os.chmod(tmp, 0o600)
+            tmp.replace(env_path)
             wrote_key = True
         try:
             yield
         finally:
             if wrote_key:
                 if existed and prior_bytes is not None:
-                    env_path.write_bytes(prior_bytes)
+                    restore_tmp = env_path.with_name(f"{env_path.name}.{uuid.uuid4().hex}.tmp")
+                    restore_tmp.write_bytes(prior_bytes)
+                    with contextlib.suppress(OSError):
+                        os.chmod(restore_tmp, 0o600)
+                    restore_tmp.replace(env_path)
                 else:
                     env_path.unlink(missing_ok=True)
 

@@ -154,6 +154,18 @@ def _disposition_metric(
     }
 
 
+def _load_scope_dict(engagement: Path) -> dict[str, Any]:
+    from plugins.violin_guard.core.commands.targets import read_scope_yaml
+
+    scope_path = engagement / "scope" / "scope.yaml"
+    if not scope_path.is_file():
+        return {}
+    loaded_scope, scope_err = read_scope_yaml(scope_path)
+    if scope_err is not None:
+        raise scope_err
+    return loaded_scope if isinstance(loaded_scope, dict) else {}
+
+
 def _protocol_alignment(
     engagement: Path,
     *,
@@ -176,19 +188,7 @@ def _protocol_alignment(
     manifest = (
         json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
     )
-    if scope_data is None:
-        from plugins.violin_guard.core.commands.targets import read_scope_yaml
-
-        scope_path = engagement / "scope" / "scope.yaml"
-        if scope_path.is_file():
-            loaded_scope, scope_err = read_scope_yaml(scope_path)
-            if scope_err is not None:
-                raise scope_err
-        else:
-            loaded_scope = {}
-        scope = loaded_scope if isinstance(loaded_scope, dict) else {}
-    else:
-        scope = scope_data
+    scope = _load_scope_dict(engagement) if scope_data is None else scope_data
     manifest = manifest if isinstance(manifest, dict) else {}
 
     isolation = manifest.get("target_isolation") or {}
@@ -362,16 +362,7 @@ def score_engagement(
         if high_medium_indexes
         else 0.0,
     }
-    from plugins.violin_guard.core.commands.targets import read_scope_yaml
-
-    scope_path = engagement / "scope" / "scope.yaml"
-    if scope_path.is_file():
-        scope_value, scope_err = read_scope_yaml(scope_path)
-        if scope_err is not None:
-            raise scope_err
-    else:
-        scope_value = {}
-    scope_data = scope_value if isinstance(scope_value, dict) else {}
+    scope_data = _load_scope_dict(engagement)
     engagement_value = scope_data.get("engagement")
     engagement_policy = engagement_value if isinstance(engagement_value, dict) else {}
     # Parity with depth_profiles / bootstrap / close gate: expand obligations
