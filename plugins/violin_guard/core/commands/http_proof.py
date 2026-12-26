@@ -14,6 +14,7 @@ import re
 import shlex
 
 from ...core.commands.bash_ast import parse_bash_segments
+from ...core.commands.http_cli import has_capture_flag
 
 _HTTP_URL_RE = re.compile(r"https?://\S+", re.I)
 
@@ -21,31 +22,7 @@ _CLIENT_TOKEN_RE = {
     "curl": re.compile(r"(?<![\w.-])(?:[^\s;&|()]+[\\/])?curl(?:\.exe)?(?=\s|$)", re.I),
     "wget": re.compile(r"(?<![\w.-])(?:[^\s;&|()]+[\\/])?wget(?:\.exe)?(?=\s|$)", re.I),
 }
-_CAPTURE_LONG_FLAGS = {
-    "curl": frozenset({"--include", "--verbose", "--head", "--dump-header", "--write-out"}),
-    "wget": frozenset({"--server-response"}),
-}
-
-_CAPTURE_SHORT_FLAGS = {"curl": "ivIDw", "wget": "S"}
 _INJECTED_CAPTURE_FLAG = {"curl": "-i", "wget": "-S"}
-
-
-def has_capture_flag(command: str, client: str) -> bool:
-    """Return whether one curl/wget command already records response status."""
-    try:
-        tokens = shlex.split(command, posix=True)
-    except ValueError:
-        tokens = command.split()
-    long_flags = _CAPTURE_LONG_FLAGS[client]
-    short_flags = set(_CAPTURE_SHORT_FLAGS[client])
-    for token in tokens:
-        if token in long_flags or any(token.startswith(f"{flag}=") for flag in long_flags):
-            return True
-        if re.fullmatch(r"-[A-Za-z]+", token) and any(
-            character in short_flags for character in token[1:]
-        ):
-            return True
-    return False
 
 
 def normalize_http_proof_flags(command: str) -> str:

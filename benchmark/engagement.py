@@ -5,7 +5,7 @@ import ipaddress
 import json
 import shutil
 import tempfile
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +65,7 @@ def _scope_for_target(target: str, assessment_depth: str | None = None) -> dict:
         addresses = []
         domains = [host]
     base_url = str(parsed.with_path("").with_query(None).with_fragment(None)).rstrip("/")
-    scope["engagement"]["date"] = date.today().isoformat()
+    scope["engagement"]["date"] = datetime.now(UTC).date().isoformat()
     scope["targets"] = {
         "ip_addresses": addresses,
         "domains": domains,

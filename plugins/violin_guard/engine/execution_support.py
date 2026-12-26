@@ -80,7 +80,7 @@ class _EvidenceOutputLocks:
 
 
 def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return state.timestamp()
 
 
 def _resolve_engagement(eng_dir: str) -> Path:
@@ -244,6 +244,9 @@ def _terminate_process(proc: subprocess.Popen) -> None:
     _terminate_pid(proc.pid)
 
 
+PID_CREATE_TIME_TOLERANCE = 2.0
+
+
 def _process_create_time(proc: psutil.Process) -> float | None:
     with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return float(proc.create_time())
@@ -261,7 +264,7 @@ def _matching_process(record: dict[str, Any]) -> psutil.Process | None:
         actual = proc.create_time()
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return None
-    return proc if abs(float(actual) - float(expected)) <= 1.0 else None
+    return proc if abs(float(actual) - float(expected)) <= PID_CREATE_TIME_TOLERANCE else None
 
 
 def _terminate_tracked_process(proc: psutil.Process) -> None:
@@ -283,7 +286,7 @@ def _deadline_expired(record: dict[str, Any]) -> bool:
     if not isinstance(deadline, str):
         return False
     with contextlib.suppress(ValueError):
-        return datetime.now(UTC) >= datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+        return datetime.now(UTC) >= datetime.fromisoformat(deadline)
     return False
 
 

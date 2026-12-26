@@ -13,7 +13,6 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +58,8 @@ def _shell_syntax_error(command: str) -> str | None:
             [bash_exe, "-n"],
             input=command,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=5,
             check=False,
@@ -397,7 +398,7 @@ def _burst_sync_fields(
 
 
 def _burst_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return state.timestamp()
 
 
 @dataclass

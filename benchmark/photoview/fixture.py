@@ -40,7 +40,14 @@ def media_ready(media: list[dict]) -> bool:
 
 
 def command(*args: str, capture: bool = False) -> str:
-    result = subprocess.run(args, check=True, text=True, capture_output=capture)
+    result = subprocess.run(
+        args,
+        check=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=capture,
+    )
     return result.stdout.strip() if capture else ""
 
 

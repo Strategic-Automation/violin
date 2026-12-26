@@ -30,7 +30,6 @@ Design rules worth keeping:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -47,6 +46,8 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from _util import forbidden_reason  # noqa: E402
+from _util import is_unsafe_archive_member as _name_is_unsafe  # noqa: E402
+from _util import sha256_bytes as _sha256_bytes  # noqa: E402
 
 from plugins.violin_guard.core.evidence.receipt_integrity import file_digest  # noqa: E402
 from plugins.violin_guard.core.evidence.redaction import redact_text  # noqa: E402
@@ -97,15 +98,9 @@ _ABSOLUTE_PATH_RE = re.compile(
     r"|(?:/Users/|/home/|/root/)(?:[^\s\"'<>|,;)\]]+/?)+"
 )
 
-_TRUTHY_TRAVERSAL = re.compile(r"(^|[\\/])\.\.([\\/]|$)")
-
 
 class ExportError(Exception):
     """A refusal that names exactly why the package was rejected."""
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def sanitize_text(value: str) -> str:
@@ -123,19 +118,6 @@ def _is_reparse_or_symlink(path: Path) -> bool:
     attributes = getattr(info, "st_file_attributes", 0)
     reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
     return bool(attributes & reparse)
-
-
-def _name_is_unsafe(name: str) -> bool:
-    if not name or name in {"", ".", ".."}:
-        return True
-    if name != name.strip():
-        return True
-    if "\x00" in name:
-        return True
-    normalized = name.replace("\\", "/")
-    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
-        return True
-    return bool(_TRUTHY_TRAVERSAL.search(normalized))
 
 
 def _assert_safe_source(path: Path, *, label: str) -> None:

@@ -25,7 +25,7 @@ import tempfile
 import threading
 import tomllib
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -320,7 +320,7 @@ def _write_approved_scope(eng_dir: Path, base_url: str) -> Path:
         "engagement": {
             "client": "Violin Reproducible Demo",
             "tester": "Violin Guard Demo Runner",
-            "date": date.today().isoformat(),
+            "date": datetime.now(UTC).date().isoformat(),
             "duration": "1 session",
             "assessment_depth": "standard",
             "audit_mode": True,

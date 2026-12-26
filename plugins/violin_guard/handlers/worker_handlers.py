@@ -19,7 +19,6 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +63,7 @@ def _get_lifecycle_service(kwargs: Mapping[str, Any]) -> Any | None:
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return state.timestamp()
 
 
 def _state_value(value: Any) -> str:
@@ -73,13 +72,7 @@ def _state_value(value: Any) -> str:
     return str(raw or "UNKNOWN")
 
 
-def _eng_root_dir(eng_dir: str) -> Path:
-    if not str(eng_dir or "").strip():
-        raise ValueError("eng_dir is required")
-    resolved = state.resolve_eng_dir(eng_dir)
-    if not resolved.is_dir():
-        raise ValueError(f"engagement directory does not exist: {resolved}")
-    return resolved
+_eng_root_dir = state.require_existing_eng_dir
 
 
 def _lanes_dir(eng: Path) -> Path:

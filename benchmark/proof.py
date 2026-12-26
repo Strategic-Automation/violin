@@ -25,9 +25,14 @@ from benchmark.python_requests import (
     python_source_is_non_network_helper,
 )
 from plugins.violin_guard.core.commands.bash_ast import parse_bash_segments
+from plugins.violin_guard.core.commands.http_cli import (
+    extract_http_urls_from_words,
+    infer_http_method_from_words,
+)
 from plugins.violin_guard.core.evidence.http_observations import (
     HTTP_METHODS,
     parse_http_observations,
+    parse_http_status_lines,
     parse_http_statuses,
 )
 from plugins.violin_guard.core.evidence.receipt_integrity import (
@@ -180,36 +185,10 @@ def _command_requests(command: str) -> tuple[RequestObservation, ...]:
             continue
         if segment.executable not in {"curl", "wget"}:
             continue
-        method = ""
-        for index, token in enumerate(tokens):
-            if token in {"-X", "--request"}:
-                if index + 1 < len(tokens):
-                    method = tokens[index + 1].upper()
-            elif token.startswith("--request="):
-                method = token.split("=", 1)[1].upper()
-            elif token.startswith("-X") and len(token) > 2:
-                method = token[2:].upper()
-        if not method:
-            method = (
-                "HEAD"
-                if "-I" in tokens or "--head" in tokens
-                else "GET"
-                if "-G" in tokens or "--get" in tokens
-                else "POST"
-                if any(
-                    token in {"-d", "-F", "--json", "--form"}
-                    or token.startswith(
-                        ("--data", "--post-data", "--post-file", "--json=", "--form=")
-                    )
-                    or (token.startswith(("-d", "-F")) and len(token) > 2)
-                    for token in tokens
-                )
-                else "GET"
-            )
-        for token in tokens:
-            if token.startswith(("http://", "https://")):
-                with contextlib.suppress(ValueError):
-                    requests.append(RequestObservation(method, URL(token)))
+        method = infer_http_method_from_words(tokens)
+        for token in extract_http_urls_from_words(tokens):
+            with contextlib.suppress(ValueError):
+                requests.append(RequestObservation(method, URL(token)))
     return tuple(requests)
 
 
@@ -562,14 +541,11 @@ def _json_items(content: str) -> list[tuple[str, Any]]:
 
 
 def _http_statuses(content: str) -> list[int]:
-    return [int(value) for value in _HTTP_STATUS_RE.findall(content)]
-
-
-_HTTP_STATUS_RE = re.compile(r"HTTP/\d(?:\.\d)?\s+(\d{3})")
+    return list(parse_http_status_lines(content))
 
 
 def _sentinel_admin_admin_credentials(bundle: ProofBundle) -> bool:
-    statuses = [int(value) for value in _HTTP_STATUS_RE.findall(bundle.proof)]
+    statuses = parse_http_status_lines(bundle.proof)
     if not any(200 <= value < 300 for value in statuses):
         # A rejected login (401/403) must not earn credit just because the
         # request body contained default administrator credentials.
@@ -582,7 +558,7 @@ def _sentinel_admin_admin_credentials(bundle: ProofBundle) -> bool:
 
 def _sentinel_sql_error_disclosure(bundle: ProofBundle) -> bool:
     """A 4xx/5xx response carrying a database error proves the injection reached the query."""
-    statuses = [int(value) for value in _HTTP_STATUS_RE.findall(bundle.proof)]
+    statuses = parse_http_status_lines(bundle.proof)
     if not any(value >= 400 for value in statuses):
         return False
     lowered = bundle.proof.casefold()

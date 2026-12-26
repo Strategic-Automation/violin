@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -125,7 +125,7 @@ def _derive_engagement_id(eng_dir: Path, existing: dict[str, Any] | None) -> str
         host = derive_host_from_name(eng_dir.name) or eng_dir.name
 
     if not eng_date or eng_date.startswith("<"):
-        eng_date = date.today().isoformat()
+        eng_date = datetime.now(UTC).date().isoformat()
 
     return f"{host}-{eng_date}" if host != eng_dir.name else eng_dir.name
 

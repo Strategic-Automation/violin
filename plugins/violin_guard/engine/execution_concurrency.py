@@ -16,13 +16,14 @@ import logging
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import psutil
 
 from ..core.engagement import state
+from .execution_support import PID_CREATE_TIME_TOLERANCE, _process_create_time
 
 _FILE_NAME = "target-slots.json"
 _SCHEMA_VERSION = 1
@@ -31,7 +32,7 @@ DEFAULT_MAX_CONCURRENT_TARGET_EXECS = 3
 MAX_ALLOWED_CONCURRENT_TARGET_EXECS = 32
 
 _PENDING_SPAWN_TTL_SECONDS = 60.0
-_PID_CREATE_TIME_TOLERANCE = 2.0
+_PID_CREATE_TIME_TOLERANCE = PID_CREATE_TIME_TOLERANCE
 _LOGGER = logging.getLogger(__name__)
 
 __all__ = [
@@ -63,7 +64,7 @@ class SlotLimitError(RuntimeError):
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return state.timestamp()
 
 
 def _path(eng_dir: str | Path) -> Path:
@@ -165,7 +166,7 @@ def _parse_iso(value: Any) -> float | None:
     if not text:
         return None
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+        return datetime.fromisoformat(text).timestamp()
     except ValueError:
         return None
 
@@ -186,7 +187,7 @@ def _create_time(pid: int | None) -> float | None:
     if not pid:
         return None
     try:
-        return float(psutil.Process(int(pid)).create_time())
+        return _process_create_time(psutil.Process(int(pid)))
     except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
         return None
 

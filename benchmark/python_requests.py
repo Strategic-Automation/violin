@@ -15,7 +15,9 @@ import json
 
 from yarl import URL
 
-_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
+from plugins.violin_guard.core.evidence.http_observations import HTTP_METHODS
+
+_METHODS = frozenset(method.lower() for method in HTTP_METHODS)
 _CLIENTS = {"requests", "session", "http", "httpx"}
 _NON_NETWORK_STDLIB_MODULES = frozenset(
     {

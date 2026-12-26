@@ -146,7 +146,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _git_output(*args: str) -> str | None:
     completed = subprocess.run(
-        ["git", *args], cwd=REPO_ROOT, check=False, capture_output=True, text=True
+        ["git", *args],
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return completed.stdout.strip() if completed.returncode == 0 else None
 
@@ -484,7 +490,7 @@ def _profile_provider_context(args: argparse.Namespace, env: dict[str, str]):
 def main() -> int:
     args = parse_args()
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     if args.eng_dir is not None:
         eng_dir = args.eng_dir
     else:

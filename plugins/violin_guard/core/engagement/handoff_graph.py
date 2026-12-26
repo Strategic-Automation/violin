@@ -30,9 +30,11 @@ __all__ = [
 ]
 
 
+from .storage import repo_root
+
+
 def _repo_root() -> Path:
-    # plugins/violin_guard/core/engagement/handoff_graph.py -> repo root
-    return Path(__file__).resolve().parents[4]
+    return repo_root()
 
 
 def default_handoff_graph_path() -> Path:

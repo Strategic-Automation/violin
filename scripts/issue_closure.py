@@ -178,6 +178,8 @@ class GitHubClient:
             input=json.dumps(payload) if payload is not None else None,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if completed.returncode != 0:
@@ -199,6 +201,8 @@ def latest_release_tag(head: str) -> str | None:
         ["git", "describe", "--tags", "--abbrev=0", head],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     tag = completed.stdout.strip()
@@ -360,6 +364,8 @@ def _resolve_repository() -> str:
         ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     repository = completed.stdout.strip()

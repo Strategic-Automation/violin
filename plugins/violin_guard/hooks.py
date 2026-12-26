@@ -155,16 +155,7 @@ _EXECUTE_CODE_FINALIZED: OrderedDict[str, None] = OrderedDict()
 _EXECUTE_CODE_AUDIT_FAILURES: dict[str, str] = {}
 _MAX_EXECUTE_CODE_AUDIT_FAILURES = 256
 _IN_FLIGHT_PREPARE: dict[str, tuple[str, str | None]] = {}
-_CHILD_WRITE_TOOLS = frozenset(
-    {
-        "write_file",
-        "patch",
-        "edit_file",
-        "str_replace",
-        "multi_edit",
-        "write",
-    }
-)
+_CHILD_WRITE_TOOLS = state.CHILD_WRITE_TOOLS
 _TARGET_TOOLS = {
     "violin_exec",
     "violin_exec_burst",

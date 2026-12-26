@@ -498,7 +498,7 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
         intent_at = record.get("intent_at") or record.get("started_at")
         if isinstance(intent_at, str):
             with contextlib.suppress(ValueError):
-                age = datetime.now(UTC) - datetime.fromisoformat(intent_at.replace("Z", "+00:00"))
+                age = datetime.now(UTC) - datetime.fromisoformat(intent_at)
                 if age < timedelta(seconds=5):
                     return _attach_unproduced_diagnostics(record)
         _reconcile_execution_accounting(engagement, record)

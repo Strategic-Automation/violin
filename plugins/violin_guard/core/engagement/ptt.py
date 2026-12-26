@@ -19,7 +19,7 @@ from ...core.engagement.markdown_structure import (
     update_pipe_row,
 )
 from ...core.engagement.phases import Phase, canonical_phase_key, normalize_phase
-from ...core.engagement.state import atomic_text, lock_file
+from ...core.engagement.state import TASK_ID_RE, atomic_text, lock_file
 from ..results import GuardResult
 
 __all__ = [
@@ -38,7 +38,7 @@ __all__ = [
 
 
 _PAREN_SPLIT_RE = re.compile(r"\s*\(")
-_TASK_ID_RE = re.compile(r"PT-[\w-]+")
+_TASK_ID_RE = TASK_ID_RE
 
 # Canonical status tokens accepted by the guard.
 _VALID_STATUSES = ("[ ]", "[~]", "[x]", "[!]", "[-]")

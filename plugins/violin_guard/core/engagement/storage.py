@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import time
 import uuid
 from contextlib import contextmanager
@@ -15,6 +16,23 @@ from filelock import FileLock
 
 _STATE_DIR = "state"
 _SESSION_FILE = "session.json"
+
+CHILD_WRITE_TOOLS = frozenset(
+    {
+        "write_file",
+        "patch",
+        "edit_file",
+        "str_replace",
+        "multi_edit",
+        "write",
+    }
+)
+TASK_ID_RE = re.compile(r"PT-[\w-]+")
+
+
+def repo_root() -> Path:
+    """Return the Violin repository / plugin profile root."""
+    return Path(__file__).resolve().parents[4]
 
 
 class ConfinedPathError(ValueError):
@@ -98,7 +116,7 @@ def _eng_root() -> Path:
     container_root = Path("/violin")
     if container_root.exists() and (container_root / "engagements").exists():
         return container_root.resolve()
-    return Path(__file__).resolve().parents[4]
+    return repo_root()
 
 
 def resolve_eng_dir(eng_dir: str | Path) -> Path:

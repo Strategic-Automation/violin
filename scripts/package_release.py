@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import hashlib
 import io
 import json
 import os
@@ -34,7 +33,9 @@ from pathlib import Path
 
 import yaml
 from _util import forbidden_reason as _forbidden_reason
-from _util import git_output
+from _util import git_output, is_unsafe_archive_member
+from _util import sha256_bytes as _sha256_bytes
+from _util import sha256_file as _sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _ARCHIVE_ROOT_FILE = "distribution.yaml"
@@ -185,18 +186,6 @@ def _build_archive_bytes(prefix: str, members: dict[str, tuple[bytes, int]]) -> 
     return gzip.compress(buffer.getvalue(), compresslevel=9, mtime=0)
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _manifest_files(members: dict[str, tuple[bytes, int]]) -> list[dict[str, object]]:
     return [
         {
@@ -306,7 +295,7 @@ def _inspect_archive(archive_path: Path) -> dict[str, int]:
                 raise PackageError(f"archive contains a link member '{member.name}'")
             if not member.isfile():
                 raise PackageError(f"archive contains a non-file member '{member.name}'")
-            if member.name.startswith("/") or ".." in member.name.split("/"):
+            if is_unsafe_archive_member(member.name):
                 raise PackageError(f"archive member '{member.name}' is unsafe (absolute/traversal)")
             rel = _member_relpath(member.name, prefix)
             reason = _forbidden_reason(rel)

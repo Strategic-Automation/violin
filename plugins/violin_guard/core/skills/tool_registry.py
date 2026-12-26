@@ -19,6 +19,8 @@ from pydantic import (
     model_validator,
 )
 
+from ..engagement.storage import repo_root
+
 REQUIRED_TOOL_CATEGORIES: frozenset[str] = frozenset(
     {
         "recon",
@@ -89,8 +91,7 @@ SLICE_FIELDS: tuple[str, ...] = (
 
 
 def _repo_root() -> Path:
-    # plugins/violin_guard/core/skills/tool_registry.py -> repo root
-    return Path(__file__).resolve().parents[4]
+    return repo_root()
 
 
 def default_registry_path() -> Path:

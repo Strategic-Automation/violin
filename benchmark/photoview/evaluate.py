@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from benchmark.photoview import PROTOCOL
 from plugins.violin_guard.core.evidence.findings import load_findings
 from plugins.violin_guard.core.evidence.receipt_integrity import (
+    REVIEWABLE_RECEIPT_STATUSES,
     file_digest,
     verified_evidence_paths,
 )
@@ -102,8 +103,7 @@ def evidence_authenticated(engagement: Path, finding: dict, key: str) -> bool:
             files is None
             or not files
             or receipt.get("exit_code") is None
-            or receipt.get("status")
-            not in {"completed", "completed_with_error", "timed_out", "output_limited"}
+            or receipt.get("status") not in REVIEWABLE_RECEIPT_STATUSES
         ):
             return False
         authenticated.update(path.relative_to(engagement).as_posix() for path in files)

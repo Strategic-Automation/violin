@@ -8,6 +8,8 @@ enforced separately, so a path one script refuses the other refuses too.
 
 from __future__ import annotations
 
+import hashlib
+import re
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -86,6 +88,31 @@ def forbidden_reason(rel: str) -> str | None:
     if folded.endswith(".lock") and base != "uv.lock":
         return "forbidden lock file"
     return None
+
+
+def sha256_bytes(data: bytes) -> str:
+    """Return the lowercase hex SHA-256 digest of ``data``."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    """Return the lowercase hex SHA-256 digest of ``path`` streamed in chunks."""
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+_TRAVERSAL_RE = re.compile(r"(^|[\\/])\.\.([\\/]|$)")
+
+
+def is_unsafe_archive_member(name: str) -> bool:
+    """Return True if an archive member path is absolute, traverses, or uses unsafe chars."""
+    if not name or name in {".", ".."}:
+        return True
+    if name != name.strip() or "\x00" in name or "\\" in name:
+        return True
+    if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
+        return True
+    return bool(_TRAVERSAL_RE.search(name))
 
 
 def git_output(arguments: Sequence[str], *, cwd: Path | None = None) -> bytes | None:
