@@ -24,6 +24,7 @@ import gzip
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -129,10 +130,10 @@ def _collect_from_working_tree() -> dict[str, tuple[bytes, int]]:
         if not _is_whitelisted(rel):
             continue
         path = REPO_ROOT / rel
-        if not path.is_file():
-            continue
         if path.is_symlink():
             raise PackageError(f"whitelisted path '{rel}' is a symlink; refusing to ship")
+        if not path.is_file():
+            continue
         collected[rel] = (path.read_bytes(), 0o755 if os.access(path, os.X_OK) else 0o644)
     return collected
 
@@ -152,9 +153,14 @@ def _read_versions(members: dict[str, tuple[bytes, int]]) -> dict[str, str]:
             raise PackageError(f"required file '{rel}' is missing from the package")
         return members[rel][0].decode("utf-8")
 
-    pyproject = tomllib.loads(text("pyproject.toml"))
-    distribution = yaml.safe_load(text(_ARCHIVE_ROOT_FILE))
-    plugin = yaml.safe_load(text(_PLUGIN_MANIFEST))
+    try:
+        pyproject = tomllib.loads(text("pyproject.toml"))
+        distribution = yaml.safe_load(text(_ARCHIVE_ROOT_FILE))
+        plugin = yaml.safe_load(text(_PLUGIN_MANIFEST))
+    except (tomllib.TOMLDecodeError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        raise PackageError(f"invalid release manifest: {exc}") from exc
+    if not isinstance(distribution, dict) or not isinstance(plugin, dict):
+        raise PackageError("distribution.yaml and plugin.yaml must be YAML mappings")
     return {
         "name": str(pyproject["project"]["name"]),
         "pyproject": str(pyproject["project"]["version"]),
@@ -207,13 +213,20 @@ def _parse_dependency_name(spec: str) -> str:
     return name.strip()
 
 
+_PEP503_RE = re.compile(r"[-_.]+")
+
+
+def _canonical_dist_name(name: str) -> str:
+    return _PEP503_RE.sub("-", name).lower()
+
+
 def _build_sbom(members: dict[str, tuple[bytes, int]], versions: dict[str, str]) -> dict:
     components: dict[tuple[str, str], dict] = {}
 
     def add(name: str, version: str | None, *, purl_version: str | None) -> None:
         if not name:
             return
-        key = (name.casefold(), version or "")
+        key = (_canonical_dist_name(name), version or "")
         if key in components:
             return
         component: dict[str, object] = {"type": "library", "name": name}
@@ -241,15 +254,17 @@ def _build_sbom(members: dict[str, tuple[bytes, int]], versions: dict[str, str])
         for group in pyproject.get("dependency-groups", {}).values():
             declared.extend(str(item) for item in group)
     if _PLUGIN_MANIFEST in members:
-        plugin = yaml.safe_load(members[_PLUGIN_MANIFEST][0].decode("utf-8"))
-        declared.extend(str(item) for item in plugin.get("python_dependencies", []))
+        try:
+            plugin = yaml.safe_load(members[_PLUGIN_MANIFEST][0].decode("utf-8"))
+        except (yaml.YAMLError, UnicodeDecodeError) as exc:
+            raise PackageError(f"invalid {_PLUGIN_MANIFEST}: {exc}") from exc
+        if isinstance(plugin, dict):
+            declared.extend(str(item) for item in plugin.get("python_dependencies", []))
 
-    locked = {
-        name.casefold(): name for name in {component["name"] for component in components.values()}
-    }
+    locked = {_canonical_dist_name(str(component["name"])) for component in components.values()}
     for spec in declared:
         name = _parse_dependency_name(spec)
-        if not name or name.casefold() in locked:
+        if not name or _canonical_dist_name(name) in locked:
             continue
         add(name, spec, purl_version=None)
 
@@ -304,6 +319,8 @@ def _inspect_archive(archive_path: Path) -> dict[str, int]:
                 raise PackageError(f"archive member '{rel}': {reason}")
             if not _is_whitelisted(rel):
                 raise PackageError(f"archive member '{rel}' is outside the distribution whitelist")
+            if rel in files:
+                raise PackageError(f"archive contains duplicate member '{rel}'")
             files[rel] = member.size
     return files
 
@@ -356,7 +373,7 @@ def _parse_checksums(path: Path) -> dict[str, str]:
         if len(parts) != 2:
             continue
         digest, filename = parts
-        entries[Path(filename.lstrip("*")).name] = digest
+        entries[Path(filename.lstrip("*")).name] = digest.lower()
     return entries
 
 
