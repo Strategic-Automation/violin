@@ -355,17 +355,20 @@ def _attach_recommended_lanes(
     if phase_value != "VULN_RESEARCH":
         return
     try:
+        from ..core.engagement.component_inventory import discover_component_lanes
         from ..orchestrator import discover_schema_families
 
+        root = Path(eng_dir)
         lanes = [
             {
                 "lane_id": f"api-{fam['family']}",
                 "skill": fam["skill"],
                 "op_count": len(fam["untested_ops"]),
             }
-            for fam in discover_schema_families(Path(eng_dir))
+            for fam in discover_schema_families(root)
             if fam["untested_ops"]
         ]
+        lanes.extend(discover_component_lanes(root))
     except Exception:
         return
     if lanes:

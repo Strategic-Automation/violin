@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .component_inventory import discover_component_obligations
 from .service_inventory import (
     credential_obligations,
     discover_business_logic_obligations,
@@ -434,6 +435,7 @@ def collect_coverage_obligations(
     if engagement is not None:
         items.extend(discover_service_obligations(engagement))
         items.extend(discover_business_logic_obligations(engagement))
+        items.extend(discover_component_obligations(engagement))
 
     deduped = dict.fromkeys(item.strip().lower() for item in items if str(item).strip())
     return tuple(deduped)
