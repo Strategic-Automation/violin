@@ -183,7 +183,7 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         result.add_hint(
             "semantic anti-stuck lock active: five evidence-poor reviews suggest the "
             "current technique is not yielding fresh evidence. To clear it: record a "
-            "research attempt (violin_record_hypothesis ... research_attempted='true') "
+            "research attempt (violin_record_hypothesis ... research_attempted=true) "
             "whose next_technique differs from the current one, or pass non-empty new "
             "evidence_paths on your next violin_review_batch call. "
             "This is a hint — execution is still allowed."

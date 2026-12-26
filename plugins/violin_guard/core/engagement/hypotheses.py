@@ -335,28 +335,33 @@ def validate_hypothesis_record(
                 "source evidence alone is not proof"
             )
         elif engagement_dir is not None:
-            evidence_root = (engagement_dir / "evidence").resolve()
+            from .storage import ConfinedPathError, resolve_confined_path
+
             evidence_paths = [part.strip() for part in raw_evidence.split(",") if part.strip()]
             if not evidence_paths:
                 errors.append(f"runtime_evidence must not be empty: {raw_evidence}")
             for raw_path in evidence_paths:
-                relative = Path(raw_path)
-                candidate = (
-                    (engagement_dir / relative).resolve()
-                    if not relative.is_absolute()
-                    else relative.resolve()
-                )
-                if relative.is_absolute() or not candidate.is_relative_to(evidence_root):
-                    errors.append(
-                        "runtime_evidence must be an engagement-relative path beneath "
-                        f"evidence/ (got: {raw_path})"
+                try:
+                    resolve_confined_path(
+                        engagement_dir,
+                        raw_path,
+                        subdir="evidence",
+                        reject_symlinks=True,
+                        require_regular_file=True,
+                        require_nonempty=True,
                     )
-                elif relative.is_symlink() or not candidate.is_file():
-                    errors.append(
-                        f"runtime_evidence does not name an existing regular file: {raw_path}"
-                    )
-                elif candidate.stat().st_size == 0:
-                    errors.append(f"runtime_evidence must not be empty: {raw_path}")
+                except ConfinedPathError as exc:
+                    if exc.reason in {"absolute", "escape"}:
+                        errors.append(
+                            "runtime_evidence must be an engagement-relative path beneath "
+                            f"evidence/ (got: {raw_path})"
+                        )
+                    elif exc.reason == "empty":
+                        errors.append(f"runtime_evidence must not be empty: {raw_path}")
+                    else:
+                        errors.append(
+                            f"runtime_evidence does not name an existing regular file: {raw_path}"
+                        )
     return errors
 
 

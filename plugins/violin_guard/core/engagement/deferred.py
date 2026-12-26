@@ -576,12 +576,18 @@ def _artifact_exists_on_disk(eng_path: Path, candidate: str) -> str | None:
     parts = [part for part in cleaned.split("/") if part]
     if len(parts) < 2 or parts[0].lower() != "evidence":
         return None
-    if evidence_reference_path_errors("activate_when.target", cleaned, eng_path):
+    try:
+        state.resolve_confined_path(
+            eng_path,
+            cleaned,
+            subdir="evidence",
+            reject_symlinks=True,
+            require_regular_file=True,
+            require_nonempty=True,
+        )
+    except state.ConfinedPathError:
         return None
-    resolved = (eng_path / cleaned).resolve()
-    if resolved.is_file() and not resolved.is_symlink() and resolved.stat().st_size > 0:
-        return cleaned
-    return None
+    return cleaned
 
 
 def evaluate_reactivations_locked(

@@ -103,21 +103,23 @@ def _resolve_cwd(eng_dir: Path, cwd: str) -> Path:
 
 def _validate_evidence_outputs(engagement: Path, values: list[str] | None) -> list[str]:
     """Normalize explicit receipt-bound outputs without inspecting command text."""
-    evidence_root = (engagement / "evidence").resolve()
     normalized: list[str] = []
     for value in values or []:
-        relative = Path(value)
-        if relative.is_absolute():
-            raise ValueError("evidence_outputs paths must be engagement-relative")
-        candidate = (engagement / relative).resolve()
-        if not candidate.is_relative_to(evidence_root):
-            raise ValueError("evidence_outputs paths must stay beneath evidence/")
-        current = engagement / relative
-        while current != engagement:
-            if current.is_symlink():
-                raise ValueError("evidence_outputs paths must not traverse symlinks")
-            current = current.parent
-        canonical = candidate.relative_to(engagement).as_posix()
+        try:
+            candidate = state.resolve_confined_path(
+                engagement,
+                value,
+                subdir="evidence",
+                reject_symlinks=True,
+                require_regular_file=False,
+            )
+        except state.ConfinedPathError as exc:
+            if exc.reason == "absolute":
+                raise ValueError("evidence_outputs paths must be engagement-relative") from exc
+            if exc.reason == "symlink":
+                raise ValueError("evidence_outputs paths must not traverse symlinks") from exc
+            raise ValueError("evidence_outputs paths must stay beneath evidence/") from exc
+        canonical = candidate.relative_to(engagement.resolve()).as_posix()
         if canonical not in normalized:
             normalized.append(canonical)
     return normalized

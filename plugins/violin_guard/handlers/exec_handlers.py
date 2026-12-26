@@ -106,25 +106,24 @@ def _foreground_deadline() -> float | None:
 
 def _commands_from_file(eng_dir: str, value: str) -> list[str]:
     """Load a bounded engagement-local command file without following symlinks."""
-    relative = Path(value)
-    if relative.is_absolute():
-        raise ValueError("commands_file must be engagement-relative")
     engagement = _eng_path(eng_dir).resolve()
-    candidate = engagement / relative
-    if candidate.is_symlink():
-        raise ValueError("commands_file must not be a symlink")
-    resolved = candidate.resolve()
-    if not resolved.is_relative_to(engagement):
-        raise ValueError("commands_file escapes the engagement directory")
-    current = candidate
-    while current != engagement:
-        if current.is_symlink():
-            raise ValueError("commands_file must not traverse symlinked directories")
-        current = current.parent
-    if not resolved.exists():
-        raise ValueError(f"commands file not found: {value}")
-    if not resolved.is_file():
-        raise ValueError("commands_file must be a regular file")
+    try:
+        resolved = state.resolve_confined_path(
+            engagement,
+            value,
+            reject_symlinks=True,
+            require_regular_file=True,
+        )
+    except state.ConfinedPathError as exc:
+        if exc.reason == "absolute":
+            raise ValueError("commands_file must be engagement-relative") from exc
+        if exc.reason == "symlink":
+            raise ValueError("commands_file must not traverse symlinked directories") from exc
+        if exc.reason == "escape":
+            raise ValueError("commands_file escapes the engagement directory") from exc
+        if exc.reason == "missing":
+            raise ValueError(f"commands file not found: {value}") from exc
+        raise ValueError("commands_file must be a regular file") from exc
     if resolved.stat().st_size > _MAX_COMMAND_FILE_BYTES:
         raise ValueError(f"commands_file exceeds {_MAX_COMMAND_FILE_BYTES} bytes")
     return [

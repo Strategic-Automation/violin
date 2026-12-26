@@ -168,17 +168,17 @@ def _resolve_receipt(
     beneath ``evidence/executions``; read/verify errors from a valid-looking
     path propagate to the caller.
     """
-    relative = Path(receipt_path)
-    expected_root = (engagement / "evidence" / "executions").resolve()
-    raw = engagement / relative
-    candidate = raw.resolve()
-    if (
-        relative.is_absolute()
-        or raw.is_symlink()
-        or not candidate.is_relative_to(expected_root)
-        or candidate.suffix.lower() != ".json"
-        or not candidate.is_file()
-    ):
+    try:
+        candidate = state.resolve_confined_path(
+            engagement,
+            receipt_path,
+            subdir="evidence/executions",
+            reject_symlinks=True,
+            require_regular_file=True,
+        )
+    except state.ConfinedPathError:
+        return None
+    if candidate.suffix.lower() != ".json":
         return None
     receipt = state.read_json(candidate)
     evidence = receipt_integrity.verify_runtime_receipt(receipt, engagement)
@@ -237,18 +237,17 @@ def _verified_evidence_files(
     evidence_root = (engagement / "evidence").resolve()
     receipt_root = (evidence_root / "executions").resolve()
     for value in dict.fromkeys(evidence_paths):
-        relative = Path(str(value).strip())
-        raw = engagement / relative
-        candidate = raw.resolve()
-        if (
-            not str(value).strip()
-            or relative.is_absolute()
-            or raw.is_symlink()
-            or not candidate.is_relative_to(evidence_root)
-            or not candidate.is_file()
-            or candidate.stat().st_size == 0
-        ):
-            raise ValueError("evidence_paths must name non-empty files beneath evidence/")
+        try:
+            candidate = state.resolve_confined_path(
+                engagement,
+                value,
+                subdir="evidence",
+                reject_symlinks=True,
+                require_regular_file=True,
+                require_nonempty=True,
+            )
+        except state.ConfinedPathError as exc:
+            raise ValueError("evidence_paths must name non-empty files beneath evidence/") from exc
         if candidate.is_relative_to(receipt_root) and candidate.suffix.lower() == ".json":
             raise ValueError(
                 "execution receipts are not decisive evidence; cite them via receipt_paths"

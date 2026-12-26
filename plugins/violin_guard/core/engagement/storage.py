@@ -17,6 +17,79 @@ _STATE_DIR = "state"
 _SESSION_FILE = "session.json"
 
 
+class ConfinedPathError(ValueError):
+    """Raised when a relative engagement path violates confinement rules.
+
+    ``reason`` is one of ``"absolute"``, ``"escape"``, ``"symlink"``,
+    ``"missing"``, ``"not_file"``, or ``"empty"`` so callers can map errors
+    onto domain-specific messages without parsing prose.
+    """
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def _is_cross_platform_absolute(raw_text: str) -> bool:
+    normalized = raw_text.replace("\\", "/")
+    return (
+        Path(raw_text).is_absolute()
+        or Path(normalized).is_absolute()
+        or normalized.startswith("/")
+        or (len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha())
+    )
+
+
+def resolve_confined_path(
+    root: str | Path,
+    raw_path: str | Path,
+    *,
+    subdir: str | None = None,
+    reject_symlinks: bool = True,
+    require_regular_file: bool = False,
+    require_nonempty: bool = False,
+) -> Path:
+    """Resolve ``raw_path`` inside ``root`` (and optional ``subdir``) fail-closed.
+
+    Rejects cross-platform absolute paths (leading ``/``/``\\`` or drive
+    letters), path traversal escapes, and symlinks on the target or any
+    intermediate directory relative to ``root`` (never the process CWD).
+    """
+    raw_text = str(raw_path or "").strip()
+    if not raw_text:
+        raise ConfinedPathError("empty", "path must not be empty")
+    if _is_cross_platform_absolute(raw_text):
+        raise ConfinedPathError("absolute", f"path must be engagement-relative: {raw_text}")
+
+    eng_root = Path(root).resolve()
+    confined_root = (eng_root / subdir).resolve() if subdir else eng_root
+    relative = Path(raw_text.replace("\\", "/"))
+    raw_target = eng_root / relative
+
+    if reject_symlinks:
+        current = raw_target
+        while current != eng_root and current != current.parent:
+            if current.is_symlink():
+                raise ConfinedPathError("symlink", f"path must not traverse symlinks: {raw_text}")
+            current = current.parent
+
+    resolved = raw_target.resolve()
+    if not resolved.is_relative_to(eng_root) or not resolved.is_relative_to(confined_root):
+        raise ConfinedPathError("escape", f"path escapes {confined_root}: {raw_text}")
+
+    if require_regular_file:
+        if not resolved.exists():
+            raise ConfinedPathError("missing", f"path does not exist: {raw_text}")
+        if not resolved.is_file():
+            raise ConfinedPathError("not_file", f"path must be a regular file: {raw_text}")
+        if require_nonempty and resolved.stat().st_size == 0:
+            raise ConfinedPathError("empty", f"file must not be empty: {raw_text}")
+    elif require_nonempty and resolved.is_file() and resolved.stat().st_size == 0:
+        raise ConfinedPathError("empty", f"file must not be empty: {raw_text}")
+
+    return resolved
+
+
 def _eng_root() -> Path:
     """Return Violin's stable profile/repository root for relative paths."""
     override = os.environ.get("VIOLIN_ENG_ROOT", "").strip()

@@ -16,7 +16,6 @@ from ..core.engagement import hypotheses, state
 from ..core.engagement.hypothesis_record import normalize_hypothesis_id
 from ..core.engagement.phases import Phase, normalize_phase, requires_hypothesis
 from ..core.results import GuardResult
-from ..core.skills.skill_receipts import get_binding
 from .scope_gate import validate_scope
 
 
@@ -139,47 +138,32 @@ def check_skill_binding(
     eng_dir: Path, task_id: str, session_id: str, phase: Phase
 ) -> HypothesisResult:
     """Require a delivered, current-context receipt binding for target work."""
-    result = HypothesisResult()
-    binding = get_binding(eng_dir, task_id, session_id)
-    if not binding:
-        result.add_error(
-            f"skill receipt binding missing for active task {task_id} — "
-            "deliver the skill first (skill_view/skill view the required skill for "
-            "this task), then re-run the command in the same session."
-        )
-        return result
-    from ..core.engagement import sessions as _sessions
+    from ..core.skills.skill_receipts import binding_readiness
 
-    owner_session = str(binding.get("session_id") or "")
-    inherited_by_child = (
-        owner_session != session_id
-        and bool(owner_session)
-        and _sessions.parent_of(eng_dir, session_id) == owner_session
-    )
-    if owner_session != session_id and not inherited_by_child:
-        result.add_error(
-            "skill receipt binding belongs to a different session — re-view the "
-            "skill in THIS session (skill_view) so the binding is re-issued here."
-        )
-    # Generation is tracked per session: compare against the binding owner's
-    # context (parent's context when a verified child inherits it read-only).
-    skills_doc = state.read_json(eng_dir / "state" / "skills.json")
-    contexts = skills_doc.get("contexts")
-    gen_session = owner_session if inherited_by_child else session_id
-    entry = contexts.get(gen_session) if isinstance(contexts, dict) else None
-    if not isinstance(entry, dict):
-        result.add_error(
-            "skill context is missing for this session — prepare the selected "
-            "skill again so a per-session context generation exists."
-        )
-    elif binding.get("context_generation") != entry.get("generation"):
-        result.add_error(
-            "skill receipt binding is stale after context reset — re-view the "
-            "required skill via skill_view to refresh the binding for the current "
-            "context generation."
-        )
-    if not result.errors:
-        result.add_info(f"skill receipt binding verified: {binding.get('skill')}")
+    result = HypothesisResult()
+    binding, reason = binding_readiness(eng_dir, task_id=task_id, session_id=session_id)
+    if binding is None:
+        if reason == "the active PTT task has no delivered skill binding":
+            result.add_error(
+                f"skill receipt binding missing for active task {task_id} — "
+                "deliver the skill first (skill_view/skill view the required skill for "
+                "this task), then re-run the command in the same session."
+            )
+        elif reason == "the skill binding belongs to a different session":
+            result.add_error(
+                "skill receipt binding belongs to a different session — re-view the "
+                "skill in THIS session (skill_view) so the binding is re-issued here."
+            )
+        elif reason == "the skill binding is stale after a context reset":
+            result.add_error(
+                "skill receipt binding is stale after context reset — re-view the "
+                "required skill via skill_view to refresh the binding for the current "
+                "context generation."
+            )
+        else:
+            result.add_error(reason or "skill receipt binding is not ready")
+        return result
+    result.add_info(f"skill receipt binding verified: {binding.get('skill')}")
     return result
 
 

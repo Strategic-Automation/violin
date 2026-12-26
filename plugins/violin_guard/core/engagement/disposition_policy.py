@@ -10,6 +10,7 @@ from typing import Any
 
 __all__ = [
     "EXPECTED_METHODOLOGY_GATES",
+    "NEGATIVE_CONFIDENCE_TEMPLATE",
     "DispositionEvaluation",
     "collect_coverage_obligations",
     "disposition_entry_errors",
@@ -27,6 +28,9 @@ _EVIDENCE_PATH_TOKEN_RE = re.compile(
 _VALID_RESULT_DISPOSITIONS = frozenset({"positive", "negative", "inconclusive", "failed"})
 _VALID_CORROBORATIONS = frozenset(
     {"second-technique", "manual-probe", "protocol-validation", "not-required"}
+)
+NEGATIVE_CONFIDENCE_TEMPLATE = (
+    '{"target_reached": true, "checks_loaded": true, "meaningful_observations": true}'
 )
 _NEGATIVE_CONFIDENCE_FIELDS = frozenset(
     {
@@ -91,20 +95,21 @@ def _extract_evidence_tokens(reason: str) -> list[str]:
 
 def evidence_reference_path_errors(name: str, reason: str, eng_dir: Path) -> tuple[str, ...]:
     """Reject ``evidence/`` path references that escape the engagement directory."""
+    from .storage import ConfinedPathError, resolve_confined_path
+
     normalized_name = str(name).strip().lower()
-    eng_root = Path(eng_dir).resolve()
-    evidence_root = (eng_root / "evidence").resolve()
     for token in _extract_evidence_tokens(reason):
-        normalized = token.replace("\\", "/")
-        if (
-            Path(token).is_absolute()
-            or Path(normalized).is_absolute()
-            or normalized.startswith("/")
-            or (len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha())
-        ):
-            return (f"{normalized_name} (evidence path must be engagement-relative: {token})",)
-        candidate = (eng_root / Path(normalized)).resolve()
-        if not candidate.is_relative_to(eng_root) or not candidate.is_relative_to(evidence_root):
+        try:
+            resolve_confined_path(
+                eng_dir,
+                token,
+                subdir="evidence",
+                reject_symlinks=False,
+                require_regular_file=False,
+            )
+        except ConfinedPathError as exc:
+            if exc.reason == "absolute":
+                return (f"{normalized_name} (evidence path must be engagement-relative: {token})",)
             return (
                 f"{normalized_name} (evidence path escapes engagement evidence directory: {token})",
             )
@@ -169,7 +174,7 @@ def evaluate_negative_confidence(
                 "checklist when this batch's negative result is the whole basis for closing. If the "
                 "batch also produced positive results, dispose it 'positive' — or 'inconclusive' — "
                 "and record the negative sub-result in the review note instead; template: "
-                '{"target_reached": true, "checks_loaded": true, "meaningful_observations": true})'
+                f"{NEGATIVE_CONFIDENCE_TEMPLATE})"
             )
             return tuple(errors)
 

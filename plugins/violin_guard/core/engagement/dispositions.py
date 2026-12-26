@@ -16,6 +16,7 @@ from .depth_profiles import (
     required_methodology_gates,
 )
 from .disposition_policy import (
+    NEGATIVE_CONFIDENCE_TEMPLATE,
     disposition_entry_errors,
     evidence_reference_path_errors,
 )
@@ -186,9 +187,7 @@ def _validate_batch(
         joined = "; ".join(errors)
         if "negative_confidence" in joined or "result_disposition" in joined:
             joined += (
-                ' — template for result_disposition="negative": '
-                '{"control_check": "...", "alternate_input_check": "...", '
-                '"negative_evidence": "evidence/...", "scope_confirmed": true}'
+                f' — template for result_disposition="negative": {NEGATIVE_CONFIDENCE_TEMPLATE}'
             )
         return joined
 

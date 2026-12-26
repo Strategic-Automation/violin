@@ -53,16 +53,18 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     scope_data = (
         yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
     )
-    raw_depth = ""
+    resolved_depth = "standard"
     has_http_target = False
     has_domain_or_host = False
     has_network_target = False
     passive_only = False
     if isinstance(scope_data, dict):
-        eng_cfg = scope_data.get("engagement")
-        if isinstance(eng_cfg, dict):
-            raw_depth = str(eng_cfg.get("assessment_depth") or "").strip().lower()
-            passive_only = raw_depth == "passive"
+        passive_only = str(scope_data.get("mode") or "").strip().lower() == "passive-recon"
+        if scope_data:
+            try:
+                resolved_depth = resolve_assessment_depth(scope_data)
+            except ValueError as exc:
+                return [f"invalid engagement.assessment_depth in scope.yaml: {exc}"]
         targets_cfg = scope_data.get("targets")
         raw_urls: list[str] = []
         raw_domains: list[str] = []
@@ -89,11 +91,11 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     exec_dir = engagement / "evidence" / "executions"
     has_recon_activity = (
         force
-        or raw_depth in {"exhaustive", "deep"}
+        or resolved_depth == "deep"
         or (recon_dir.is_dir() and any(p.is_file() for p in recon_dir.rglob("*")))
         or (exec_dir.is_dir() and any(p.is_file() for p in exec_dir.rglob("*.json")))
     )
-    if not (has_network_target and raw_depth != "quick" and has_recon_activity):
+    if not (has_network_target and resolved_depth != "quick" and has_recon_activity):
         return []
     files = (
         [p for p in recon_dir.rglob("*") if p.is_file() and p.stat().st_size > 0]
