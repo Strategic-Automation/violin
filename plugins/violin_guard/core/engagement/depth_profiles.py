@@ -19,7 +19,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import state
 from .component_inventory import discover_component_obligations
-from .disposition_policy import EXPECTED_METHODOLOGY_GATES
 from .phases import Phase
 from .scope_policy import PHASE_ACTIONS
 from .scope_policy import action_key as _normalize_action
@@ -39,6 +38,21 @@ from .service_inventory import (
     obligation_key,
     read_service_inventory,
     service_checks,
+)
+
+EXPECTED_METHODOLOGY_GATES = frozenset(
+    {
+        "information-gathering",
+        "configuration-deployment",
+        "authentication-session",
+        "authorization",
+        "input-validation",
+        "error-handling",
+        "cryptography",
+        "business-logic",
+        "client-side",
+        "api-testing",
+    }
 )
 
 AssessmentDepth = Literal["quick", "standard", "deep"]
@@ -396,9 +410,14 @@ def _roe_context(scope_data: Mapping[str, Any]) -> tuple[str, set[str], set[str]
     return mode, allowed, forbidden, excluded_ports
 
 
-def _deep_obligation_block_reason(key: str, scope_data: Mapping[str, Any]) -> str:
+def _deep_obligation_block_reason(
+    key: str,
+    scope_data: Mapping[str, Any],
+    *,
+    roe_ctx: tuple[str, set[str], set[str], set[int]] | None = None,
+) -> str:
     """Return a guard-referencing block reason when scope/ROE prohibits a deep obligation."""
-    mode, allowed, forbidden, _ = _roe_context(scope_data)
+    mode, allowed, forbidden, _ = roe_ctx if roe_ctx is not None else _roe_context(scope_data)
     if mode == "passive-recon":
         return "blocked by scope/ROE guard: mode 'passive-recon' prohibits active probing"
 
@@ -430,10 +449,16 @@ def _deep_obligation_block_reason(key: str, scope_data: Mapping[str, Any]) -> st
 
 
 def _deep_service_block_reason(
-    instance: ServiceInstance, check: str, scope_data: Mapping[str, Any]
+    instance: ServiceInstance,
+    check: str,
+    scope_data: Mapping[str, Any],
+    *,
+    roe_ctx: tuple[str, set[str], set[str], set[int]] | None = None,
 ) -> str:
     """Return a guard-referencing block reason when scope/ROE prohibits a service check."""
-    mode, allowed, forbidden, excluded_ports = _roe_context(scope_data)
+    mode, allowed, forbidden, excluded_ports = (
+        roe_ctx if roe_ctx is not None else _roe_context(scope_data)
+    )
     if instance.port in excluded_ports:
         return (
             f"blocked by scope/ROE guard: port {instance.port} is listed in scope.exclusions.ports"
@@ -522,6 +547,7 @@ def expand_coverage_obligations(
         resolved_scope = {}
 
     depth = resolve_assessment_depth(resolved_scope)
+    roe_ctx = _roe_context(resolved_scope) if depth == "deep" else None
     gates = required_methodology_gates(depth)
     methodology_obligations = tuple(
         ObligationSpec(key=gate, provenance="baseline_methodology") for gate in sorted(gates)
@@ -559,7 +585,7 @@ def expand_coverage_obligations(
                 if key in obligations_by_key:
                     continue
                 block_reason = (
-                    _deep_service_block_reason(instance, check, resolved_scope)
+                    _deep_service_block_reason(instance, check, resolved_scope, roe_ctx=roe_ctx)
                     if depth == "deep"
                     else ""
                 )
@@ -587,7 +613,7 @@ def expand_coverage_obligations(
         for key, description in _DEEP_DEPTH_OBLIGATIONS:
             if key in obligations_by_key:
                 continue
-            block_reason = _deep_obligation_block_reason(key, resolved_scope)
+            block_reason = _deep_obligation_block_reason(key, resolved_scope, roe_ctx=roe_ctx)
             obligations_by_key[key] = ObligationSpec(
                 key=key,
                 provenance="depth_profile",

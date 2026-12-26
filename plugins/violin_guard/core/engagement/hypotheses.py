@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,13 @@ from ...core.engagement.markdown_structure import (
 )
 from ...core.engagement.phases import normalize_phase
 from ...core.engagement.state import atomic_text, ensure_dir
+from .hypothesis_policy import (
+    has_rendered_sink_confirmation,
+    is_stored_xss_candidate,
+    is_untested_not_implemented_rejection,
+    not_implemented_rejection_close_warnings,
+    stored_xss_rejection_errors,
+)
 
 __all__ = [
     "Hypothesis",
@@ -114,166 +121,6 @@ def _apply_field(hypothesis: Hypothesis, line: str) -> None:
             field,
             normalize_hypothesis_status(value.strip()) if field == "status" else value.strip(),
         )
-
-
-_XSS_VULN_CLASSES = frozenset({"xss", "cross-site-scripting", "stored-xss"})
-_STORED_XSS_RE = re.compile(
-    r"(?:\b(?:stored|persistent|second[- ]order)\b.{0,40}\b(?:xss|cross[- ]site[- ]scripting)\b"
-    r"|\b(?:xss|cross[- ]site[- ]scripting)\b.{0,40}\b(?:stored|persistent|second[- ]order)\b"
-    r"|\bstored[-_ ]xss\b)",
-    re.IGNORECASE,
-)
-_REFLECTED_ONLY_RE = re.compile(
-    r"(?:\breflected[- ]only\b"
-    r"|\bonly\s+(?:checked|tested|probed|inspected)\s+(?:the\s+)?(?:reflected|post|put|submission)\b"
-    r"|\bwithout\s+(?:checking|verifying|confirming|inspecting)\s+(?:the\s+)?(?:rendered|render|dom|html)\s+(?:sink|view|output|page)\b"
-    r"|\bno\s+(?:rendered|render)[- ](?:sink|view|html|dom)\s+(?:check|confirmation|verification)\b)",
-    re.IGNORECASE,
-)
-_INPUT_SUBMISSION_RE = re.compile(
-    r"(?:\b(?:post|put|patch)\b|\b(?:submit|submitted|stored|saved|created)\b"
-    r"|<script|<svg|<img|\bon(?:error|load)\s*=|\b(?:marker|payload)\b|-d\s|--data\b|--json\b|\b201\b)",
-    re.IGNORECASE,
-)
-_ABSENT_FEATURE_RE = re.compile(
-    r"(?:\b404\b|\bnot\s+found\b|\bnot\s+implemented\b|\bendpoint\s+does\s+not\s+exist\b)",
-    re.IGNORECASE,
-)
-_RENDERED_SINK_CONFIRMATION_RE = re.compile(
-    r"(?:\brendered[- ]sink\b|\brender[- ]sink\b"
-    r"|\bsink[- ](?:check|checked|confirm\w*|verif\w*|inspect\w*)\b"
-    r"|\bconfirm(?:ed|ing)?\s+(?:the\s+)?(?:rendered|render)\s+(?:html|dom|output|view|page|context|sink)\b"
-    r"|\brendered\s+(?:html|dom|output|page|view|template|context|body|sink)\b"
-    r"|\b(?:html|dom)\s+sink\b"
-    r"|\b(?:escaped|encoded|sanitized)\s+(?:in|at)\s+(?:the\s+)?(?:rendered|html|dom|template|view|sink)\b"
-    r"|\b(?:fetched|loaded|visited|requested|inspected|checked)\b.{0,50}\b(?:rendered|render|dom|html\s+(?:page|view|body)|viewing\s+principal|principal\s+b)\b"
-    r"|\b(?:browser|playwright|chromium|puppeteer|selenium)\b.{0,50}\b(?:render\w*|dom|sink|escap\w*|encod\w*|execut\w*|xss)\b)",
-    re.IGNORECASE,
-)
-
-
-def _joined_text(fields: Mapping[str, Any], keys: tuple[str, ...]) -> str:
-    parts: list[str] = []
-    for key in keys:
-        val = fields.get(key)
-        if isinstance(val, (list, tuple)):
-            parts.extend(str(item) for item in val if item)
-        elif val:
-            parts.append(str(val))
-    return " ".join(parts)
-
-
-def is_stored_xss_candidate(fields: Mapping[str, Any]) -> bool:
-    """Return True when hypothesis or review fields describe a stored-XSS candidate."""
-    raw_class = (
-        str(fields.get("vuln_class") or "").strip().lower().replace("_", "-").replace(" ", "-")
-    )
-    if raw_class and raw_class not in _XSS_VULN_CLASSES:
-        return False
-    if raw_class == "stored-xss":
-        return True
-    text = _joined_text(
-        fields,
-        (
-            "title",
-            "vuln_class",
-            "rationale",
-            "data_flow",
-            "cheapest_test",
-            "entry_point",
-            "candidate_source",
-            "test_command",
-            "test_response",
-            "rejection_reason",
-            "note",
-            "outcome",
-            "technique",
-        ),
-    )
-    return bool(_STORED_XSS_RE.search(text))
-
-
-def has_rendered_sink_confirmation(fields: Mapping[str, Any]) -> bool:
-    """Return True when fields document an explicit rendered-sink confirmation check."""
-    text = _joined_text(
-        fields,
-        (
-            "test_command",
-            "test_response",
-            "rejection_reason",
-            "evidence",
-            "runtime_evidence",
-            "note",
-            "outcome",
-            "technique",
-            "evidence_paths",
-        ),
-    )
-    if _REFLECTED_ONLY_RE.search(text):
-        return False
-    return bool(_RENDERED_SINK_CONFIRMATION_RE.search(text))
-
-
-def stored_xss_rejection_errors(fields: Mapping[str, Any]) -> list[str]:
-    """Block rejecting/closing a stored-XSS candidate without rendered-sink confirmation."""
-    if not is_stored_xss_candidate(fields):
-        return []
-    verification_status = str(fields.get("verification_status") or "").strip().lower()
-    test_response = str(fields.get("test_response") or "")
-    probe_text = _joined_text(
-        fields,
-        ("test_command", "test_response", "rejection_reason", "data_flow", "note", "outcome"),
-    )
-    if verification_status == "not_implemented" and (
-        not _INPUT_SUBMISSION_RE.search(probe_text)
-        or (
-            _ABSENT_FEATURE_RE.search(test_response)
-            and not re.search(r"\b(?:200|201)\b", test_response)
-        )
-    ):
-        return []
-    if not has_rendered_sink_confirmation(fields):
-        return [
-            "stored-XSS rejection/closeout requires an explicit rendered-sink confirmation check "
-            "(load the rendered HTML/view/DOM as a viewing principal and confirm encoding or "
-            "non-execution at the rendered sink); a reflected-only or submission-only probe "
-            "cannot close stored-XSS testing. If no browser/renderer is available, keep "
-            "status='Candidate' and defer with violin_manage_deferred(hypothesis_id=...) so "
-            "VULN_RESEARCH can close cleanly."
-        ]
-    return []
-
-
-def is_untested_not_implemented_rejection(item: Hypothesis) -> bool:
-    """Return True when a not_implemented rejection lacks a real test command or evidence."""
-    if item.canonical_status() != "Rejected":
-        return False
-    if item.verification_status.strip().lower() != "not_implemented":
-        return False
-    command = item.test_command.strip().lower()
-    evidence_cited = bool((item.runtime_evidence or item.evidence or "").strip())
-    return (
-        command in {"", "n/a", "na", "none", "-"} or command.startswith("n/a") or not evidence_cited
-    )
-
-
-def not_implemented_rejection_close_warnings(item: Hypothesis) -> list[str]:
-    """Return actionable close-gate warnings for an incomplete not_implemented rejection."""
-    if not is_untested_not_implemented_rejection(item):
-        return []
-    gaps: list[str] = []
-    command = item.test_command.strip().lower()
-    if command in {"", "n/a", "na", "none", "-"} or command.startswith("n/a"):
-        gaps.append("a concrete test_command (not a placeholder like 'N/A')")
-    if not (item.runtime_evidence or item.evidence or "").strip():
-        gaps.append("runtime_evidence (or evidence)")
-    if not item.cheapest_test.strip():
-        gaps.append("cheapest_test")
-    missing = ", ".join(gaps)
-    return [
-        f"H-{item.id} is Rejected with verification_status='not_implemented' but is missing "
-        f"{missing}; VULN_RESEARCH cannot close until this is updated or the hypothesis is kept active."
-    ]
 
 
 def _validate_rejection_fields(fields: dict[str, Any]) -> list[str]:
@@ -580,22 +427,26 @@ def update_hypotheses_batch(
     )
 
 
-def _hypothesis_record_spans(
+def _active_theories_bounds(
     source: str,
-) -> tuple[tuple[int, int] | None, list[tuple[Hypothesis, int, int]]]:
+    *,
+    allow_multiple: bool = False,
+) -> tuple[list[MarkdownBlock], list[tuple[int, int]], int, tuple[int, int] | None]:
+    """Locate the single ``## Active Theories`` heading block bounds."""
     blocks = list(iter_markdown_blocks(source))
     headings = [block for block in blocks if block.kind == "heading"]
     protected = [(block.start, block.end) for block in blocks if block.kind == "protected"]
-    lines = source.splitlines()
     sections = [
         heading
         for heading in headings
         if heading.level == 2 and heading.text.casefold() == _HYPOTHESIS_SECTION
     ]
     if len(sections) > 1:
+        if allow_multiple:
+            return headings, protected, len(sections), None
         raise ValueError("hypotheses.md must contain exactly one ## Active Theories section")
     if not sections:
-        return None, []
+        return headings, protected, 0, None
     section_heading = sections[0]
     section_start = section_heading.end
     section_end = next(
@@ -604,8 +455,19 @@ def _hypothesis_record_spans(
             for heading in headings
             if heading.start > section_heading.start and heading.level <= 2
         ),
-        len(lines),
+        len(source.splitlines()),
     )
+    return headings, protected, 1, (section_start, section_end)
+
+
+def _hypothesis_record_spans(
+    source: str,
+) -> tuple[tuple[int, int] | None, list[tuple[Hypothesis, int, int]]]:
+    headings, protected, _count, section = _active_theories_bounds(source)
+    if section is None:
+        return None, []
+    section_start, section_end = section
+    lines = source.splitlines()
     headings = [
         heading
         for heading in headings
@@ -652,31 +514,18 @@ def describe_hypotheses_board(path: Path) -> str:
         source = read_markdown(path)
     except OSError as exc:
         return f"could not read {path.name}: {exc}"
-    blocks = list(iter_markdown_blocks(source))
-    headings = [block for block in blocks if block.kind == "heading"]
-    sections = [
-        heading
-        for heading in headings
-        if heading.level == 2 and heading.text.casefold() == _HYPOTHESIS_SECTION
-    ]
     expected_shape = "records must use '### H-<number>: <title>' with '- **Field:** value' lines"
-    if len(sections) > 1:
+    headings, _protected, section_count, section = _active_theories_bounds(
+        source, allow_multiple=True
+    )
+    if section_count > 1:
         return (
-            f"found {len(sections)} '## Active Theories' sections; exactly one is required "
+            f"found {section_count} '## Active Theories' sections; exactly one is required "
             f"({expected_shape})"
         )
-    if not sections:
+    if section is None:
         return "no '## Active Theories' section found; add exactly one and " + expected_shape
-    section = sections[0]
-    section_start = section.end
-    section_end = next(
-        (
-            heading.start
-            for heading in headings
-            if heading.start > section.start and heading.level <= 2
-        ),
-        len(source.splitlines()),
-    )
+    section_start, section_end = section
     inner = [h for h in headings if section_start <= h.start < section_end and h.level > 2]
     matched = [heading for heading in inner if _parse_heading_text(heading) is not None]
     if matched:

@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .depth_profiles import EXPECTED_METHODOLOGY_GATES
+
 __all__ = [
     "EXPECTED_METHODOLOGY_GATES",
     "NEGATIVE_CONFIDENCE_TEMPLATE",
@@ -42,20 +44,6 @@ _NEGATIVE_CONFIDENCE_FIELDS = frozenset(
         "warnings_present",
         "parser_ok",
         "timed_out_or_cancelled",
-    }
-)
-EXPECTED_METHODOLOGY_GATES = frozenset(
-    {
-        "information-gathering",
-        "configuration-deployment",
-        "authentication-session",
-        "authorization",
-        "input-validation",
-        "error-handling",
-        "cryptography",
-        "business-logic",
-        "client-side",
-        "api-testing",
     }
 )
 

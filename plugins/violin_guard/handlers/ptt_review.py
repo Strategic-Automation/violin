@@ -11,6 +11,7 @@ from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
 from ..core.engagement.depth_profiles import load_assessment_depth
 from ..core.engagement.disposition_policy import evaluate_negative_confidence
 from ..core.engagement.phases import requires_hypothesis
+from ..core.evidence import findings
 from ..core.skills.skill_receipts import get_binding
 from ..core.skills.skill_view import HermesSkillViewAdapter
 from .base import (
@@ -287,6 +288,10 @@ def _execute_batch_review(
         ptt.update_task(context["ptt_path"], context["task_id"], context["status"], review_note)
     supplied_evidence = [str(item) for item in (args.get("evidence_paths") or [])]
     evidence_paths = sorted(set(supplied_evidence))
+    try:
+        recorded_findings_count: int | None = len(findings.load_findings(engagement))
+    except (OSError, ValueError, KeyError):
+        recorded_findings_count = None
     semantic = state.record_semantic_review(
         engagement,
         task_id=context["task_id"],
@@ -300,6 +305,7 @@ def _execute_batch_review(
         result_disposition=(
             str(result_disposition).strip().lower() if result_disposition is not None else None
         ),
+        recorded_findings_count=recorded_findings_count,
     )
     if lane_id == state.DEFAULT_LANE:
         state.clear_pending_sync(engagement)

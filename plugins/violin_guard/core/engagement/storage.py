@@ -230,6 +230,33 @@ def read_json(path: Path) -> dict[str, Any]:
     return data
 
 
+def load_validated_json(path: Path, model_cls: type[Any], default_factory: Any) -> dict[str, Any]:
+    """Load ``path`` validated against a Pydantic model, rejecting directories."""
+    if path.is_dir():
+        raise ValueError(f"{path.name} is a directory, expected a JSON file")
+    raw = read_json(path)
+    if not raw:
+        return default_factory()
+    return model_cls.model_validate(raw).model_dump()
+
+
+def save_validated_json(path: Path, model_cls: type[Any], data: dict[str, Any]) -> None:
+    """Validate ``data`` with ``model_cls`` and atomically persist it as JSON."""
+    atomic_json(path, model_cls.model_validate(data).model_dump())
+
+
+def next_prefixed_id(
+    records: list[dict[str, Any]], pattern: Any, prefix: str, width: int = 3
+) -> str:
+    """Return the next sequential ``<prefix><zero-padded int>`` id across ``records``."""
+    highest = 0
+    for entry in records:
+        match = pattern.fullmatch(str(entry.get("id") or "").strip())
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"{prefix}{highest + 1:0{width}d}"
+
+
 def _atomic_write(path: Path, content: str) -> None:
     """Write text atomically by replacing a temporary swap file with retry on Windows."""
     ensure_dir(path.parent)

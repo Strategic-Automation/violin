@@ -109,20 +109,52 @@ def handle_record_hypothesis(args, **kwargs):
     board_path = eng_path / "hypotheses.md"
     single_fields = {k: v for k, v in args.items() if k not in {"eng_dir", "hypotheses"}}
 
-    if args.get("hypotheses") is not None:
-        batch_items = _normalize_batch_items(args["hypotheses"], single_fields)
-        with state.workflow_lock(eng_path), state.lock_file(board_path):
+    is_batch = args.get("hypotheses") is not None
+    if is_batch:
+        items = _normalize_batch_items(args["hypotheses"], single_fields)
+    else:
+        if not single_fields:
+            raise ValueError(
+                "provide either single-record hypothesis fields or a non-empty 'hypotheses' batch"
+            )
+        try:
+            items = [
+                HypothesisBatchItemModel.model_validate(single_fields, strict=True).model_dump(
+                    exclude_unset=True
+                )
+            ]
+        except ValidationError as exc:
+            raise ValueError(str(exc)) from exc
+
+    scope_resolver = _make_scope_resolver(eng_path)
+    with state.workflow_lock(eng_path), state.lock_file(board_path):
+        if is_batch:
             batch_results = hypotheses.update_hypotheses_batch(
                 board_path,
-                batch_items,
-                scope_resolver=_make_scope_resolver(eng_path),
+                items,
+                scope_resolver=scope_resolver,
             )
-            if any(_has_research_evidence(item) for item in batch_items):
-                state.record_research_attempt(eng_path, "hypothesis_research", True)
-        warnings: list[str] = []
-        for record, _action in batch_results:
-            warnings.extend(hypotheses.not_implemented_rejection_close_warnings(record))
-        extra: dict[str, Any] = {"warnings": warnings} if warnings else {}
+        else:
+            validated_single = items[0]
+            in_scope = scope_resolver(0, "", str(validated_single.get("target") or ""))
+            requested_id = str(validated_single.get("id") or "").strip()
+            existing = {hypothesis.id for hypothesis in hypotheses.parse_hypotheses(board_path)}
+            hypothesis_record = hypotheses.update_hypothesis(
+                board_path, in_scope_hosts=in_scope, **validated_single
+            )
+            operation = (
+                "updated" if requested_id and hypothesis_record.id in existing else "created"
+            )
+            batch_results = [(hypothesis_record, operation)]
+        if any(_has_research_evidence(item) for item in items):
+            state.record_research_attempt(eng_path, "hypothesis_research", True)
+
+    warnings: list[str] = []
+    for record, _action in batch_results:
+        warnings.extend(hypotheses.not_implemented_rejection_close_warnings(record))
+    extra: dict[str, Any] = {"warnings": warnings} if warnings else {}
+
+    if is_batch:
         return _json(
             "ok",
             count=len(batch_results),
@@ -139,31 +171,7 @@ def handle_record_hypothesis(args, **kwargs):
             **extra,
         )
 
-    if not single_fields:
-        raise ValueError(
-            "provide either single-record hypothesis fields or a non-empty 'hypotheses' batch"
-        )
-
-    try:
-        validated_single = HypothesisBatchItemModel.model_validate(
-            single_fields, strict=True
-        ).model_dump(exclude_unset=True)
-    except ValidationError as exc:
-        raise ValueError(str(exc)) from exc
-
-    scope_resolver = _make_scope_resolver(eng_path)
-    with state.workflow_lock(eng_path), state.lock_file(board_path):
-        in_scope = scope_resolver(0, "", str(validated_single.get("target") or ""))
-        requested_id = str(validated_single.get("id") or "").strip()
-        existing = {hypothesis.id for hypothesis in hypotheses.parse_hypotheses(board_path)}
-        hypothesis_record = hypotheses.update_hypothesis(
-            board_path, in_scope_hosts=in_scope, **validated_single
-        )
-        if _has_research_evidence(validated_single):
-            state.record_research_attempt(eng_path, "hypothesis_research", True)
-    operation = "updated" if requested_id and hypothesis_record.id in existing else "created"
-    warnings = hypotheses.not_implemented_rejection_close_warnings(hypothesis_record)
-    extra = {"warnings": warnings} if warnings else {}
+    hypothesis_record, operation = batch_results[0]
     return _json(
         "ok",
         operation=operation,

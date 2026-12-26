@@ -11,20 +11,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from ...core.commands.targets import (
-    _host_in_scope_data,
-    _host_is_excluded,
     _is_ip_network,
     _valid_hostname,
+    host_in_scope,
+    host_is_excluded,
     is_excluded_url_or_path,
     normalize_target,
 )
 from ...core.evidence.redaction import redact_single_line, redact_text
-from ...gates.scope_gate import (
-    check_scope_authorization,
-    validate_scope,
-)
 from . import ptt, state
-from .disposition_policy import evidence_reference_path_errors
 from .hypothesis_record import normalize_hypothesis_id
 from .phases import Phase, normalize_phase
 from .scope_policy import (
@@ -35,6 +30,10 @@ from .scope_policy import (
 )
 from .scope_policy import (
     action_key as _action_key,
+)
+from .scope_validation import (
+    check_scope_authorization,
+    validate_scope,
 )
 
 __all__ = [
@@ -146,19 +145,15 @@ def _deferred_path(eng_dir: str | Path) -> Path:
 
 
 def _load_store(eng_dir: str | Path) -> dict[str, Any]:
-    path = _deferred_path(eng_dir)
-    if path.is_dir():
-        raise ValueError(f"{path.name} is a directory, expected a JSON file")
-    raw = state.read_json(path)
-    if not raw:
-        return {"version": 1, "deferred": []}
-    model = DeferredStoreModel.model_validate(raw)
-    return model.model_dump()
+    return state.load_validated_json(
+        _deferred_path(eng_dir),
+        DeferredStoreModel,
+        lambda: {"version": 1, "deferred": []},
+    )
 
 
 def _save_store(eng_dir: str | Path, data: dict[str, Any]) -> None:
-    model = DeferredStoreModel.model_validate(data)
-    state.atomic_json(_deferred_path(eng_dir), model.model_dump())
+    state.save_validated_json(_deferred_path(eng_dir), DeferredStoreModel, data)
 
 
 def _normalize_deferred_id(raw_id: str) -> str:
@@ -172,12 +167,7 @@ def _normalize_deferred_id(raw_id: str) -> str:
 
 
 def _next_deferred_id(records: list[dict[str, Any]]) -> str:
-    highest = 0
-    for entry in records:
-        match = _DEF_ID_RE.fullmatch(str(entry.get("id") or "").strip())
-        if match:
-            highest = max(highest, int(match.group(1)))
-    return f"DEF-{highest + 1:03d}"
+    return state.next_prefixed_id(records, _DEF_ID_RE, "DEF-")
 
 
 def _sanitize_text(value: str, *, field_name: str, required: bool = False) -> str:
@@ -216,9 +206,22 @@ def _validate_evidence_paths(
             raise ValueError(
                 f"{field_name}[{index}] must cite an engagement-relative path under evidence/ (got {raw_text!r})"
             )
-        path_errors = evidence_reference_path_errors(field_name, normalized, eng_path)
-        if path_errors:
-            raise ValueError(path_errors[0])
+        try:
+            state.resolve_confined_path(
+                eng_path,
+                normalized,
+                subdir="evidence",
+                reject_symlinks=False,
+                require_regular_file=False,
+            )
+        except state.ConfinedPathError as exc:
+            if exc.reason == "absolute":
+                raise ValueError(
+                    f"{field_name} (evidence path must be engagement-relative: {normalized})"
+                ) from exc
+            raise ValueError(
+                f"{field_name} (evidence path escapes engagement evidence directory: {normalized})"
+            ) from exc
         if normalized not in seen:
             seen.add(normalized)
             cleaned.append(normalized)
@@ -292,9 +295,6 @@ def _extract_url_or_path_from_coverage_key(coverage_key: str) -> str | None:
     return None
 
 
-_is_excluded_url_or_path = is_excluded_url_or_path
-
-
 def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[bool, bool, str, str]:
     """Re-evaluate canonical ``scope/scope.yaml`` and ROE for one deferred record.
 
@@ -319,8 +319,8 @@ def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[boo
     # Explicit exclusions in scope.yaml always win and mark the item blocked.
     if _is_network_target_token(target_val):
         host = normalize_target(target_val)
-        if _host_is_excluded(scope_data, host) or (
-            "://" in target_val and _is_excluded_url_or_path(scope_data, target_val)
+        if host_is_excluded(scope_data, host) or (
+            "://" in target_val and is_excluded_url_or_path(scope_data, target_val)
         ):
             return (
                 True,
@@ -328,7 +328,7 @@ def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[boo
                 f"target {target_val!r} is excluded by canonical scope/scope.yaml",
                 "",
             )
-    if target_val.startswith("/") and _is_excluded_url_or_path(scope_data, target_val):
+    if target_val.startswith("/") and is_excluded_url_or_path(scope_data, target_val):
         return (
             True,
             False,
@@ -336,7 +336,7 @@ def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[boo
             "",
         )
     cov_path = _extract_url_or_path_from_coverage_key(str(record.get("coverage_key") or ""))
-    if cov_path and _is_excluded_url_or_path(scope_data, cov_path):
+    if cov_path and is_excluded_url_or_path(scope_data, cov_path):
         return (
             True,
             False,
@@ -376,7 +376,7 @@ def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[boo
     # Check network target coverage.
     if _is_network_target_token(target_val):
         host = normalize_target(target_val)
-        if not _host_in_scope_data(scope_data, host):
+        if not host_in_scope(scope_data, host):
             if cap == "scope_approved":
                 return (
                     False,
@@ -659,9 +659,6 @@ def evaluate_reactivations_locked(
                 continue
 
             if entry_cap == "scope_approved":
-                if not norm_id and clean_cap not in ("", "scope_approved"):
-                    waiting_items.append({"id": entry_id, "reason": "capability mismatch"})
-                    continue
                 if clean_target and not _targets_match(aw["target"], clean_target):
                     waiting_items.append({"id": entry_id, "reason": "target mismatch"})
                     continue

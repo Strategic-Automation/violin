@@ -62,14 +62,17 @@ from .storage import (
     atomic_json,
     atomic_text,
     ensure_dir,
+    load_validated_json,
     lock_file,
     mutate_json,
+    next_prefixed_id,
     read_json,
     record_session_id,
     require_existing_eng_dir,
     resolve_confined_path,
     resolve_eng_dir,
     resolve_session_id,
+    save_validated_json,
     workflow_lock,
 )
 
@@ -89,6 +92,9 @@ __all__ = [
     "_eng_root",
     "ConfinedPathError",
     "resolve_confined_path",
+    "load_validated_json",
+    "save_validated_json",
+    "next_prefixed_id",
     "resolve_eng_dir",
     "require_existing_eng_dir",
     "resolve_session_id",
@@ -189,6 +195,7 @@ def record_semantic_review(
     next_action: str,
     next_technique: str,
     result_disposition: str | None = None,
+    recorded_findings_count: int | None = None,
 ) -> dict[str, Any]:
     """Track evidence-backed progress and advisory anti-stuck state.
 
@@ -224,7 +231,11 @@ def record_semantic_review(
         seen_paths = {
             item for prior in entries.values() for item in prior.get("evidence_paths") or []
         }
-        recorded_findings = _recorded_findings(eng_dir)
+        recorded_findings = (
+            recorded_findings_count
+            if recorded_findings_count is not None
+            else _recorded_findings(eng_dir)
+        )
         new_finding = recorded_findings > int(data.get("findings") or 0)
         novel = bool(set(clean_evidence_paths) - seen_paths) or decisive or new_finding
         # Reset the no-progress counter when the review produced something new
