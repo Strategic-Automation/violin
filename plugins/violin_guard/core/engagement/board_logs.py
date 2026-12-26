@@ -8,12 +8,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 from ...core.evidence.redaction import redact_single_line
 from ..schema_base import MAX_RECORD_BATCH_SIZE
 from ..schema_board_logs import (
     BOARD_LOG_PREFIXES,
+    BoardLogEntryModel,
     normalize_board_log_id,
-    normalize_linked_hypotheses,
 )
 from . import hypotheses
 from .markdown_structure import (
@@ -129,6 +131,9 @@ def _entry_label(index: int, explicit_id: str, raw_id: Any) -> str:
     return f"entries[{index}] ({token})" if token else f"entries[{index}]"
 
 
+_ENTRY_ADAPTER: TypeAdapter[Any] = TypeAdapter(BoardLogEntryModel)
+
+
 def _prepare_entries(entries: Sequence[dict[str, Any]]) -> list[_PreparedEntry]:
     """Validate and sanitize all entries before touching any board structure."""
     if not isinstance(entries, Sequence) or isinstance(entries, (str, bytes)) or not entries:
@@ -142,20 +147,20 @@ def _prepare_entries(entries: Sequence[dict[str, Any]]) -> list[_PreparedEntry]:
     for index, raw_entry in enumerate(entries):
         if not isinstance(raw_entry, dict):
             raise ValueError(f"entries[{index}]: expected an object")
-        entry_kind = str(raw_entry.get("entry_kind") or "").strip()
-        spec = _SECTION_SPECS.get(entry_kind)
-        if spec is None:
-            raise ValueError(f"entries[{index}]: unsupported entry_kind {entry_kind!r}")
-
-        raw_id = raw_entry.get("id", "")
-        if not isinstance(raw_id, str):
-            raise ValueError(f"entries[{index}]: id must be a string")
         try:
-            explicit_id = normalize_board_log_id(entry_kind, raw_id)
-        except ValueError as exc:
-            raise ValueError(f"entries[{index}] (id={raw_id!r}): {exc}") from exc
+            validated = _ENTRY_ADAPTER.validate_python(raw_entry, strict=True)
+        except ValidationError as exc:
+            first = exc.errors()[0] if exc.errors() else {}
+            loc = ".".join(str(part) for part in (first.get("loc") or ()))
+            msg = str(first.get("msg") or exc)
+            suffix = f" ({loc})" if loc else ""
+            raw_label = _entry_label(index, "", raw_entry.get("id", ""))
+            raise ValueError(f"{raw_label}{suffix}: {msg}") from exc
 
-        label = _entry_label(index, explicit_id, raw_id)
+        entry_kind = validated.entry_kind
+        spec = _SECTION_SPECS[entry_kind]
+        explicit_id = validated.id
+        label = _entry_label(index, explicit_id, raw_entry.get("id", ""))
         if explicit_id:
             dup_key = (entry_kind, explicit_id)
             if dup_key in seen_explicit:
@@ -170,24 +175,9 @@ def _prepare_entries(entries: Sequence[dict[str, Any]]) -> list[_PreparedEntry]:
             if field_name == "id":
                 continue
             if field_name == "linked_hypotheses":
-                raw_links = raw_entry.get("linked_hypotheses", [])
-                if not isinstance(raw_links, list) or not all(
-                    isinstance(item, str) for item in raw_links
-                ):
-                    raise ValueError(f"{label}: linked_hypotheses must be a list of strings")
-                try:
-                    linked = normalize_linked_hypotheses(raw_links)
-                except ValueError as exc:
-                    raise ValueError(f"{label}: {exc}") from exc
-                cells[field_name] = _sanitize_cell(", ".join(linked))
+                cells[field_name] = _sanitize_cell(", ".join(validated.linked_hypotheses))
                 continue
-
-            raw_val = raw_entry.get(field_name, "")
-            if not isinstance(raw_val, str):
-                raise ValueError(f"{label}: {field_name} must be a string")
-            if field_name in spec.required_fields and not raw_val.strip():
-                raise ValueError(f"{label}: {field_name} must not be blank")
-            sanitized = _sanitize_cell(raw_val)
+            sanitized = _sanitize_cell(str(getattr(validated, field_name)))
             if field_name in spec.required_fields and not sanitized:
                 raise ValueError(f"{label}: {field_name} must not be blank")
             cells[field_name] = sanitized

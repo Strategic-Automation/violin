@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .credential_obligations import _default_scope_host
+from .inventory_common import INVENTORY_RELATIVE_PATH, _inventory_text, canonical_host
 
 __all__ = [
     "BUSINESS_LOGIC_SKILL",
@@ -161,8 +162,6 @@ def _surface_slug(surface: str, method: str = "") -> str:
 def _surface_from_item(
     item: SurfaceObservation | str | Mapping[str, Any],
 ) -> SurfaceObservation | None:
-    from .service_inventory import canonical_host
-
     if isinstance(item, SurfaceObservation):
         return item if item.surface.strip() else None
     if isinstance(item, str):
@@ -216,8 +215,6 @@ def parse_surface_observations(text: str) -> tuple[SurfaceObservation, ...]:
 
 def read_surface_inventory(path: str | Path) -> tuple[SurfaceObservation, ...]:
     """Read recon-discovered surfaces from an inventory file (empty when absent)."""
-    from .service_inventory import _inventory_text
-
     text = _inventory_text(path)
     if text is None:
         return ()
@@ -283,8 +280,6 @@ def business_logic_obligations(
 
 def discover_business_logic_obligations(engagement: str | Path) -> tuple[str, ...]:
     """Return dynamic business-logic obligations from recon surface observations."""
-    from .service_inventory import INVENTORY_RELATIVE_PATH
-
     return business_logic_obligations(
         read_surface_inventory(Path(engagement) / INVENTORY_RELATIVE_PATH)
     )
@@ -293,7 +288,6 @@ def discover_business_logic_obligations(engagement: str | Path) -> tuple[str, ..
 def discover_business_logic_work_items(engagement: str | Path) -> tuple[BusinessLogicWorkItem, ...]:
     """Return deterministic ``business-logic`` work items from recon inventory and scope routes."""
     from ..commands.targets import read_scope_yaml
-    from .service_inventory import INVENTORY_RELATIVE_PATH
 
     eng_path = Path(engagement)
     surfaces: list[SurfaceObservation | str] = list(

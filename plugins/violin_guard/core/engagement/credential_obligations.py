@@ -8,6 +8,8 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
+from .inventory_common import canonical_host
+
 __all__ = [
     "_default_scope_host",
     "_extract_host_token",
@@ -80,8 +82,6 @@ _SCOPE_TARGET_HOST_KEYS = (
 
 
 def _canonical_host_bracketed(raw_host: str) -> str:
-    from .service_inventory import canonical_host
-
     return canonical_host(raw_host)
 
 

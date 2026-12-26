@@ -19,12 +19,14 @@ from ...core.engagement.markdown_structure import (
     update_pipe_row,
 )
 from ...core.engagement.phases import Phase, canonical_phase_key, normalize_phase
-from ...core.engagement.state import TASK_ID_RE, atomic_text, lock_file
 from ..results import GuardResult
+from .storage import atomic_text, lock_file
 
 __all__ = [
     "PttTask",
     "PttValidationResult",
+    "TASK_ID_RE",
+    "allocate_and_create_task",
     "parse_ptt",
     "parse_ptt_from_text",
     "validate_ptt",
@@ -37,6 +39,7 @@ __all__ = [
 ]
 
 
+TASK_ID_RE = re.compile(r"^PT-[\w-]+$")
 _PAREN_SPLIT_RE = re.compile(r"\s*\(")
 _TASK_ID_RE = TASK_ID_RE
 
