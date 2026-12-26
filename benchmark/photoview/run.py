@@ -23,6 +23,7 @@ from benchmark.photoview import PROTOCOL, SOURCE_COMMIT
 from benchmark.photoview.usage import collect_usage
 from benchmark.run import _git_output, _hermes_environment, _profile_provider_context
 from plugins.violin_guard.core.engagement.bootstrap import init_engagement
+from plugins.violin_guard.core.evidence.receipt_integrity import file_digest
 from plugins.violin_guard.gates.command import validate_scope
 
 
@@ -39,7 +40,7 @@ def source_digest(directory: Path) -> str:
             raise ValueError(f"source snapshot contains history or a link: {relative}")
         if path.is_file():
             digest.update(relative.as_posix().encode("utf-8") + b"\0")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
+            digest.update(bytes.fromhex(file_digest(path)))
     return digest.hexdigest()
 
 
@@ -251,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     usage_path = args.eng_dir / "usage.json"
     usage_path.write_text(json.dumps(usage, indent=2), encoding="utf-8")
     manifest.update(
-        usage_sha256=hashlib.sha256(usage_path.read_bytes()).hexdigest(),
+        usage_sha256=file_digest(usage_path),
         completed_at=ended.isoformat(),
         duration_seconds=(ended - started).total_seconds(),
         exit_code=exit_code,

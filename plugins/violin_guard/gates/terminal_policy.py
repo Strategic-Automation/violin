@@ -659,7 +659,6 @@ def block_terminal_command(command: str) -> str | None:
         for name, value in segment.assignments
         if _word_is_target_literal(value)
     }
-    segments = parse_bash_segments(command)
     if any(seg.executable in {"xargs", "parallel"} for seg in segments) and any(
         _has_target_literal_in_segment(seg) for seg in segments
     ):

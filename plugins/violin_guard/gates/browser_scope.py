@@ -214,22 +214,44 @@ def _strip_quotes(value: str) -> str:
     return value.strip().strip("'\"`")
 
 
-def _extract_js_targets(source: str) -> list[str]:
-    """Return ordered, de-duplicated URL-ish targets found in JS/HTML source."""
+def _extract_url_targets(
+    source: str,
+    *,
+    require_js_scheme: bool,
+    include_form_actions: bool,
+    exclude_xml_namespaces: bool,
+) -> list[str]:
+    """Return ordered, de-duplicated URL-ish targets found in source text.
+
+    ``require_js_scheme`` keeps only scheme-qualified or protocol-relative
+    matches from the JS-target patterns (used when scanning result text); the
+    JS/HTML source scan takes every pattern match. ``exclude_xml_namespaces``
+    drops XML namespace URLs (result-text scanning only);
+    ``include_form_actions`` scans ``<form action=...>`` attributes (JS/HTML
+    source scanning only).
+    """
     found: list[str] = []
 
     def _add(candidate: str) -> None:
         token = _strip_quotes(candidate)
-        if token and token not in found:
+        if not token:
+            return
+        if exclude_xml_namespaces and token.lower() in _XML_NAMESPACE_URLS:
+            return
+        if token not in found:
             found.append(token)
 
     for match in _URL_RE.finditer(source):
         _add(match.group(0))
     for pattern in _JS_TARGET_PATTERNS:
         for match in pattern.finditer(source):
+            token = _strip_quotes(match.group("url"))
+            if require_js_scheme and not (_scheme_of(token) or token.startswith("//")):
+                continue
+            _add(token)
+    if include_form_actions:
+        for match in _FORM_ACTION_ATTR_RE.finditer(source):
             _add(match.group("url"))
-    for match in _FORM_ACTION_ATTR_RE.finditer(source):
-        _add(match.group("url"))
     return found
 
 
@@ -280,11 +302,6 @@ def _parse_url(candidate: str) -> URL | None:
         return URL(candidate)
     except (ValueError, TypeError):
         return None
-
-
-def _url_scheme(candidate: str) -> str:
-    parsed = _parse_url(candidate)
-    return (parsed.scheme or "").lower() if parsed is not None else ""
 
 
 def _out_of_scope_message(host: str, *, context: str, reason: str) -> str:
@@ -576,27 +593,6 @@ _XML_NAMESPACE_URLS: frozenset[str] = frozenset(
 )
 
 
-def _extract_result_text_urls(text: str) -> list[str]:
-    """Return scheme-qualified or protocol-relative URLs from execution/status text."""
-    found: list[str] = []
-
-    def _add(candidate: str) -> None:
-        token = _strip_quotes(candidate)
-        if not token or token.lower() in _XML_NAMESPACE_URLS:
-            return
-        if token not in found:
-            found.append(token)
-
-    for match in _URL_RE.finditer(text):
-        _add(match.group(0))
-    for pattern in _JS_TARGET_PATTERNS:
-        for match in pattern.finditer(text):
-            token = _strip_quotes(match.group("url"))
-            if token and (_scheme_of(token) or token.startswith("//")):
-                _add(token)
-    return found
-
-
 def _result_origin_url(mapping: Any) -> str | None:
     """Return the first HTTP(S) page URL from a top-level result mapping."""
     if not isinstance(mapping, dict):
@@ -622,7 +618,12 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
         for script_key in ("code", "script", "js", "expression", "function"):
             source = args.get(script_key)
             if isinstance(source, str) and source.strip():
-                for target in _extract_js_targets(source):
+                for target in _extract_url_targets(
+                    source,
+                    require_js_scheme=False,
+                    include_form_actions=True,
+                    exclude_xml_namespaces=False,
+                ):
                     kind = "websocket" if _scheme_of(target) in {"ws", "wss"} else "js_navigation"
                     candidates.append((kind, target))
 
@@ -640,7 +641,12 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
                 if leaf == "browser_dialog" and key == "action":
                     continue
                 if key in _CDP_JS_KEYS or key in {"prompt_text", "message", "text"}:
-                    for target in _extract_js_targets(text):
+                    for target in _extract_url_targets(
+                        text,
+                        require_js_scheme=False,
+                        include_form_actions=True,
+                        exclude_xml_namespaces=False,
+                    ):
                         kind = (
                             "websocket" if _scheme_of(target) in {"ws", "wss"} else "js_navigation"
                         )
@@ -649,7 +655,12 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
                     kind = "websocket" if _scheme_of(text) in {"ws", "wss"} else "navigation"
                     candidates.append((kind, text))
                 else:
-                    for target in _extract_js_targets(text):
+                    for target in _extract_url_targets(
+                        text,
+                        require_js_scheme=False,
+                        include_form_actions=True,
+                        exclude_xml_namespaces=False,
+                    ):
                         kind = "websocket" if _scheme_of(target) in {"ws", "wss"} else "navigation"
                         candidates.append((kind, target))
 
@@ -657,7 +668,12 @@ def _candidate_args_urls(tool_name: str, args: dict[str, Any]) -> list[tuple[str
             if leaf in _ENUM_ACTION_TOOLS and key == "action":
                 value = args.get(key)
                 if isinstance(value, str) and value.strip():
-                    for target in _extract_result_text_urls(value):
+                    for target in _extract_url_targets(
+                        value,
+                        require_js_scheme=True,
+                        include_form_actions=False,
+                        exclude_xml_namespaces=True,
+                    ):
                         kind = "websocket" if _scheme_of(target) in {"ws", "wss"} else "form"
                         candidates.append((kind, target))
                 continue
@@ -807,7 +823,12 @@ def _walk_result_mapping(
                     elif isinstance(item, list):
                         yield from _walk_result_mapping(item, depth=depth + 1, inherited_kind=kind)
             elif key in _RESULT_TEXT_KEYS and isinstance(value, str) and value.strip():
-                for target in _extract_result_text_urls(value):
+                for target in _extract_url_targets(
+                    value,
+                    require_js_scheme=True,
+                    include_form_actions=False,
+                    exclude_xml_namespaces=True,
+                ):
                     yield inherited_kind or "navigation", target
             elif isinstance(value, (dict, list)):
                 yield from _walk_result_mapping(
@@ -820,7 +841,12 @@ def _walk_result_mapping(
                     item, depth=depth + 1, inherited_kind=inherited_kind
                 )
             elif isinstance(item, str) and item.strip():
-                for target in _extract_result_text_urls(item):
+                for target in _extract_url_targets(
+                    item,
+                    require_js_scheme=True,
+                    include_form_actions=False,
+                    exclude_xml_namespaces=True,
+                ):
                     yield inherited_kind or "navigation", target
 
 
@@ -829,7 +855,12 @@ def _iter_result_urls(result: Any) -> Iterable[tuple[str, str]]:
     if mapping is None:
         # A bare string result may still be a URL (e.g. current_location).
         if isinstance(result, str):
-            for target in _extract_result_text_urls(result):
+            for target in _extract_url_targets(
+                result,
+                require_js_scheme=True,
+                include_form_actions=False,
+                exclude_xml_namespaces=True,
+            ):
                 yield "navigation", target
         return
     yield from _walk_result_mapping(mapping)

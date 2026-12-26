@@ -192,9 +192,6 @@ def route_basis(decision: RouteDecision) -> str:
     return f"phase {decision.phase!r} default"
 
 
-_route_basis = route_basis
-
-
 _VULNERABILITY_SUGGESTION_CUTOFF = 0.8
 _SUGGESTION_TOKEN_ALIASES = {"authentication": "auth"}
 
@@ -389,7 +386,7 @@ def validate_skill_selection(
     elif decision.allowed and selection not in decision.allowed:
         reasons.append(
             f"skill {selected_skill!r} is not permitted; expected {decision.selected!r} "
-            f"because {_route_basis(decision)}. Set skill={decision.selected!r}."
+            f"because {route_basis(decision)}. Set skill={decision.selected!r}."
         )
     return RouteDecision(
         decision.phase,

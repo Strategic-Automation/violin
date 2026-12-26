@@ -13,7 +13,6 @@ provenance; it is NOT a statistical benchmark score (see ``docs/BENCHMARKS.md``)
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -289,10 +288,6 @@ def _make_sanitizer(
 def _write_lf(path: Path, text: str) -> None:
     """Write UTF-8 text with LF line endings so checksums match Git's LF index across OSes."""
     path.write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
-
-
-def _sha256_bytes(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _git_metadata(repo_root: Path) -> tuple[str, str]:
@@ -1300,8 +1295,8 @@ def _run_engagement_demo(
                         "No external network access or model API key required",
                     ],
                     "checksums_sha256": {
-                        "assets/demo.cast": _sha256_bytes(cast_path),
-                        "demo-report.md": _sha256_bytes(report_path),
+                        "assets/demo.cast": receipt_integrity.file_digest(cast_path),
+                        "demo-report.md": receipt_integrity.file_digest(report_path),
                     },
                     "disclaimer": (
                         "Deterministic single-fixture guard and evidence pipeline demonstration. "

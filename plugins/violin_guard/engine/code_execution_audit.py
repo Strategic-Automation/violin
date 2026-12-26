@@ -237,13 +237,8 @@ def _is_local_analysis_import(module_name: str) -> bool:
     )
 
 
-def execution_class(source: object) -> str:
-    """Classify whether Python can touch a target or launch another process.
-
-    This changes review accounting, never authorization. Unknown imports and
-    dynamic execution primitives fail closed as target-capable.
-    """
-    tree = ast.parse(str(source))
+def _classify_tree(tree: ast.AST) -> str:
+    """Classify a parsed module as target-capable or local analysis."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             if any(not _is_local_analysis_import(alias.name) for alias in node.names):
@@ -278,21 +273,32 @@ def execution_class(source: object) -> str:
     return "local_analysis"
 
 
+def execution_class(source: object) -> str:
+    """Classify whether Python can touch a target or launch another process.
+
+    This changes review accounting, never authorization. Unknown imports and
+    dynamic execution primitives fail closed as target-capable.
+    """
+    return _classify_tree(ast.parse(str(source)))
+
+
 def _audit_command_text(classification: str, digest: str, target: str) -> str:
     """Return the single canonical command identity used by gate, receipt, and history."""
     return f"execute_code class={classification} sha256={digest} target={target}"
 
 
-def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
-    """Validate metadata against the same engagement gates as command execution."""
+def _validate_source_and_classify(
+    source: object,
+) -> tuple[dict[str, str] | None, str | None, str]:
+    """Validate metadata and classify the source in a single parse pass."""
     metadata, error = parse_metadata(source)
     if error or metadata is None:
-        return None, error
+        return None, error, ""
     try:
         tree = ast.parse(str(source))
     except SyntaxError as exc:
-        return None, f"execute_code source must parse as Python: {exc.msg}"
-    classification = execution_class(source)
+        return None, f"execute_code source must parse as Python: {exc.msg}", ""
+    classification = _classify_tree(tree)
     digest = source_digest(source)
     eng_dir = state.resolve_eng_dir(metadata["eng_dir"])
     gate = command.check_command(
@@ -307,7 +313,7 @@ def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
         )
     )
     if gate.errors:
-        return None, "execute_code blocked by Violin guard: " + "; ".join(gate.errors)
+        return None, "execute_code blocked by Violin guard: " + "; ".join(gate.errors), ""
     declared = normalize_target(metadata["target"])
     scope_data = _load_scope_data(eng_dir)
     foreign: dict[str, int] = {}
@@ -333,11 +339,19 @@ def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
             foreign.setdefault(normalized, node.lineno)
     if foreign:
         located = ", ".join(f"{target} (line {line})" for target, line in sorted(foreign.items()))
-        return None, (
+        return (
+            None,
             "execute_code contains non-local target literals that differ from declared target: "
-            + located
+            + located,
+            "",
         )
-    return metadata, None
+    return metadata, None, classification
+
+
+def validate_source(source: object) -> tuple[dict[str, str] | None, str | None]:
+    """Validate metadata against the same engagement gates as command execution."""
+    metadata, error, _ = _validate_source_and_classify(source)
+    return metadata, error
 
 
 def _is_local_path_literal(value: str) -> bool:
@@ -388,12 +402,11 @@ def source_digest(source: object) -> str:
 
 def prepare_execution(source: object) -> tuple[dict[str, str], Path]:
     """Persist intent and account only for target-capable dispatches."""
-    metadata, error = validate_source(source)
+    metadata, error, classification = _validate_source_and_classify(source)
     if error or metadata is None:
         raise ValueError(error or "execute_code validation failed")
     eng_dir = state.resolve_eng_dir(metadata["eng_dir"])
     digest = source_digest(source)
-    classification = execution_class(source)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     audit_id = str(uuid.uuid4())
     evidence_dir = eng_dir / "evidence" / "executions"

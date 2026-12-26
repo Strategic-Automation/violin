@@ -46,6 +46,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from plugins.violin_guard.core.evidence.receipt_integrity import file_digest  # noqa: E402
 from plugins.violin_guard.core.evidence.redaction import redact_text  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -120,14 +121,6 @@ class ExportError(Exception):
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def sanitize_text(value: str) -> str:
@@ -424,7 +417,7 @@ def _inspect_archive(path: Path) -> dict[str, Any]:
     consistent = not any(issues.values())
     return {
         "archive": str(path),
-        "archive_sha256": _file_sha256(path),
+        "archive_sha256": file_digest(path),
         "archive_size_bytes": archive_size,
         "entry_count": len(names),
         "schema_version": manifest.get("schema_version"),

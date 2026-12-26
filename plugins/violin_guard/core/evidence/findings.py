@@ -159,13 +159,6 @@ def _stale_evidence_error(paths: Collection[str]) -> ValueError:
     )
 
 
-def verified_receipt(
-    engagement: Path, receipt_path: str
-) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
-    """Verify and return a receipt payload and its authenticated evidence paths."""
-    return _verified_receipt(engagement, receipt_path)
-
-
 def _verified_receipt(
     engagement: Path, receipt_path: str
 ) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
