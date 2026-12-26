@@ -141,6 +141,36 @@ def _execution_allowed(exit_code: int) -> bool:
     return exit_code == 0 or (exit_code == 2 and os.environ.get("HERMES_YOLO_MODE") == "1")
 
 
+def _reduce_exec_outputs(
+    eng_dir: str,
+    executed_cmd: str,
+    declared_outputs: list[Any],
+    receipt_rel: str,
+    max_items: int,
+) -> list[dict[str, Any]]:
+    """Run deterministic output reducers for declared evidence files of one execution."""
+    engagement = _eng_path(eng_dir)
+    reduced_outputs: list[dict[str, Any]] = []
+    for rel_output in declared_outputs:
+        rel_str = str(rel_output)
+        spec = infer_reducer_spec(executed_cmd, [rel_str])
+        if spec is not None:
+            tool_name, fmt_name = spec
+        else:
+            tool_name = infer_command_tool(executed_cmd)
+            fmt_name = Path(rel_str).suffix.lstrip(".").lower()
+        reduced = reduce_evidence(
+            tool=tool_name,
+            fmt=fmt_name,
+            path=engagement / rel_str,
+            receipt_path=receipt_rel,
+            max_items=max_items,
+        )
+        reduced["evidence_path"] = rel_str
+        reduced_outputs.append(reduced)
+    return reduced_outputs
+
+
 @_serialize_errors
 def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, **kwargs):
     background = (
@@ -232,29 +262,13 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             and execution_status in REVIEWABLE_RECEIPT_STATUSES
             and res.get("declared_evidence_outputs")
         ):
-            engagement = _eng_path(args["eng_dir"])
-            receipt_rel = str((res.get("evidence_paths") or {}).get("manifest") or "")
-            executed_cmd = str(res.get("command") or args["command"])
-            max_items = int(args.get("reducer_max_items", 50))
-            reduced_outputs: list[dict[str, Any]] = []
-            for rel_output in res["declared_evidence_outputs"]:
-                rel_str = str(rel_output)
-                spec = infer_reducer_spec(executed_cmd, [rel_str])
-                if spec is not None:
-                    tool_name, fmt_name = spec
-                else:
-                    tool_name = infer_command_tool(executed_cmd)
-                    fmt_name = Path(rel_str).suffix.lstrip(".").lower()
-                reduced = reduce_evidence(
-                    tool=tool_name,
-                    fmt=fmt_name,
-                    path=engagement / rel_str,
-                    receipt_path=receipt_rel,
-                    max_items=max_items,
-                )
-                reduced["evidence_path"] = rel_str
-                reduced_outputs.append(reduced)
-            extra["reduced_outputs"] = reduced_outputs
+            extra["reduced_outputs"] = _reduce_exec_outputs(
+                args["eng_dir"],
+                str(res.get("command") or args["command"]),
+                res["declared_evidence_outputs"],
+                str((res.get("evidence_paths") or {}).get("manifest") or ""),
+                int(args.get("reducer_max_items", 50)),
+            )
         pending_sync = state.get_pending_sync(args["eng_dir"], lane_id=caller_lane)
         if pending_sync:
             extra.setdefault("pending_batch_id", pending_sync.get("batch_id"))
@@ -518,22 +532,35 @@ def _finalize_burst(
     *,
     stopped_after_index: int | None,
     skipped_count: int,
+    status_override: str | None = None,
+    extra: dict[str, Any] | None = None,
+    review_required_extra: bool = False,
+    diag_results: list[dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     pending = _get_pending_sync(ctx.eng_dir, ctx.lane_id)
     evidence_diag = _reconcile_burst_evidence_diagnostics(
-        ctx.eng_dir, ctx.burst_evidence_outputs, results
+        ctx.eng_dir, ctx.burst_evidence_outputs, results if diag_results is None else diag_results
     )
     payload: dict[str, Any] = {
         "executed": ctx.executed,
         "results": results,
-        "review_required": bool(pending) or any(entry.get("review_required") for entry in results),
+        "review_required": (
+            review_required_extra
+            or bool(pending)
+            or any(entry.get("review_required") for entry in results)
+        ),
         **_burst_sync_fields(ctx.eng_dir, ctx.phase, pending, lane_id=ctx.lane_id),
         **evidence_diag,
     }
     if stopped_after_index is not None:
         payload["stopped_after_index"] = stopped_after_index
         payload["skipped"] = skipped_count
-    return ("batch_stopped" if stopped_after_index is not None else "batch_complete", payload)
+    if extra:
+        payload.update(extra)
+    status_name = status_override or (
+        "batch_stopped" if stopped_after_index is not None else "batch_complete"
+    )
+    return (status_name, payload)
 
 
 def _run_burst(
@@ -583,49 +610,31 @@ def _run_burst(
                 idx = item["index"]
                 remaining = ctx.remaining_seconds()
                 if remaining <= 0:
-                    pending = _get_pending_sync(eng_dir, lane_id)
-                    evidence_diag = _reconcile_burst_evidence_diagnostics(
-                        eng_dir, burst_evidence_outputs, results
-                    )
-                    return (
-                        "batch_stopped",
-                        {
-                            "executed": ctx.executed,
-                            "results": results,
-                            "review_required": bool(pending)
-                            or any(entry.get("review_required") for entry in results),
-                            "pending_batch_id": (pending or {}).get("batch_id"),
-                            "stopped_after_index": idx - 1,
-                            "skipped": len(preflight) - len(results),
+                    return _finalize_burst(
+                        ctx,
+                        results,
+                        stopped_after_index=idx - 1,
+                        skipped_count=len(preflight) - len(results),
+                        extra={
                             "reason": (
                                 "Hermes foreground budget exhausted; use tracked background "
                                 "execution for long commands"
-                            ),
-                            **evidence_diag,
+                            )
                         },
                     )
                 entry, failed, exc = _execute_burst_item(ctx, item, remaining)
                 if exc is not None:
                     if not continue_on_error or not item["local"]:
-                        pending = _get_pending_sync(eng_dir, lane_id)
-                        evidence_diag = _reconcile_burst_evidence_diagnostics(
-                            eng_dir, burst_evidence_outputs, results
-                        )
-                        return (
-                            "execution_failed",
-                            {
-                                "executed": ctx.executed,
-                                "results": results
-                                + [{"index": idx, "command": item["command"], "error": str(exc)}],
-                                "error": str(exc),
-                                "review_required": not item["local"]
-                                or bool(pending)
-                                or any(r.get("review_required") for r in results),
-                                **_burst_sync_fields(eng_dir, phase, pending, lane_id=lane_id),
-                                "stopped_after_index": idx,
-                                "skipped": len(preflight) - idx,
-                                **evidence_diag,
-                            },
+                        return _finalize_burst(
+                            ctx,
+                            results
+                            + [{"index": idx, "command": item["command"], "error": str(exc)}],
+                            stopped_after_index=idx,
+                            skipped_count=len(preflight) - idx,
+                            status_override="execution_failed",
+                            extra={"error": str(exc)},
+                            review_required_extra=not item["local"],
+                            diag_results=results,
                         )
                     results.append({"index": idx, "command": item["command"], "error": str(exc)})
                     continue
@@ -728,35 +737,14 @@ def _background_burst_job(
         )
 
 
-@_serialize_errors
-def handle_exec_burst(args: dict, **kwargs):
-    """Authorize the complete bounded batch before executing any command."""
-    deadline = _foreground_deadline()
-    eng_dir = args.get("eng_dir", "")
-    phase = args.get("phase", "")
-    scope = args.get("scope", "")
-    session_id = args.get("session_id", "")
-    label = args.get("label", "")
-    backend = args.get("backend", "auto")
-    timeout_seconds = args.get("timeout_seconds", 180)
-    cwd = args.get("cwd", "")
-    continue_on_error = bool(args.get("continue_on_error", False))
-    burst_evidence_outputs = list(args.get("evidence_outputs") or [])
-    background = bool(args.get("background", False))
-    try:
-        max_parallel = int(args.get("max_parallel", 1))
-    except (TypeError, ValueError):
-        max_parallel = 1
-    max_parallel = max(1, min(max_parallel, 16))
-    burst_target = args.get("target", "") or ""
-
+def _validate_burst_request(args: dict[str, Any], *, eng_dir: str) -> tuple[list[str], str | None]:
     raw_commands = args.get("commands")
     if isinstance(raw_commands, str):
-        # A doubled-encoded burst arrives as the JSON string of an array rather
+        # A double-encoded burst arrives as the JSON string of an array rather
         # than the array itself. Reject it naming the expected shape before any
         # command is admitted, so no receipt is ever written for the malformed
         # burst.
-        return _json(
+        return [], _json(
             "error",
             error=(
                 "commands must be a list of strings; received a single "
@@ -766,7 +754,7 @@ def handle_exec_burst(args: dict, **kwargs):
     cmds = list(raw_commands or [])
     for command_index, cmd in enumerate(cmds):
         if not isinstance(cmd, str):
-            return _json(
+            return [], _json(
                 "error",
                 error=(
                     f"commands must be a list of strings; element "
@@ -778,17 +766,27 @@ def handle_exec_burst(args: dict, **kwargs):
         try:
             cmds.extend(_commands_from_file(eng_dir, str(commands_file)))
         except ValueError as exc:
-            return _json("error", error=str(exc))
+            return [], _json("error", error=str(exc))
     if not cmds:
-        return _json("error", error="no commands provided (inline or commands_file)")
+        return [], _json("error", error="no commands provided (inline or commands_file)")
     if len(cmds) > state.MAX_BURST_COMMANDS:
-        return _json("error", error=f"burst limit is {state.MAX_BURST_COMMANDS}")
-    active_task = ptt.find_active_task(ptt.parse_ptt(_eng_path(eng_dir) / "state" / "ptt.md"))
-    active_task_id = active_task.id if active_task else ""
+        return [], _json("error", error=f"burst limit is {state.MAX_BURST_COMMANDS}")
+    return cmds, None
 
-    trusted_session = str(kwargs.get("session_id") or "").strip() or None
-    caller_lane = sessions.lane_for_session(eng_dir, trusted_session or "")
-    preflight = []
+
+def _preflight_burst_commands(
+    cmds: list[str],
+    *,
+    eng_dir: str,
+    phase: str,
+    scope: str,
+    session_id: str,
+    target: Any,
+    burst_target: str,
+    trusted_session: str | None,
+    caller_lane: str,
+) -> tuple[list[dict[str, Any]], int, str | None]:
+    preflight: list[dict[str, Any]] = []
     required_slots = 0
     for idx, cmd in enumerate(cmds):
         cmd_args = {
@@ -797,23 +795,27 @@ def handle_exec_burst(args: dict, **kwargs):
             "eng_dir": eng_dir,
             "scope": scope,
             "session_id": session_id,
-            "target": args.get("target"),
+            "target": target,
             "is_burst": True,
         }
         syntax_err = _shell_syntax_error(cmd)
         if syntax_err:
-            return _json(
-                "denied",
-                executed=0,
-                results=[
-                    {
-                        "index": idx + 1,
-                        "command": cmd,
-                        "status": "syntax_error",
-                        "errors": [syntax_err],
-                    }
-                ],
-                reason=f"command [{idx + 1}] shell syntax error (no sync credit consumed): {syntax_err}",
+            return (
+                [],
+                0,
+                _json(
+                    "denied",
+                    executed=0,
+                    results=[
+                        {
+                            "index": idx + 1,
+                            "command": cmd,
+                            "status": "syntax_error",
+                            "errors": [syntax_err],
+                        }
+                    ],
+                    reason=f"command [{idx + 1}] shell syntax error (no sync credit consumed): {syntax_err}",
+                ),
             )
         cmd_result = (
             _check_command_internal(
@@ -827,18 +829,22 @@ def handle_exec_burst(args: dict, **kwargs):
         if not _execution_allowed(exit_code):
             denied_status = "blocked" if status_name == "block" else "review"
             reasons = cmd_result.errors or cmd_result.warnings
-            return _json(
-                "denied",
-                executed=0,
-                results=[
-                    {
-                        "index": idx + 1,
-                        "command": cmd,
-                        "status": denied_status,
-                        **_result(cmd_result),
-                    }
-                ],
-                reason=f"command [{idx + 1}] {denied_status}: {reasons[0] if reasons else denied_status}",
+            return (
+                [],
+                0,
+                _json(
+                    "denied",
+                    executed=0,
+                    results=[
+                        {
+                            "index": idx + 1,
+                            "command": cmd,
+                            "status": denied_status,
+                            **_result(cmd_result),
+                        }
+                    ],
+                    reason=f"command [{idx + 1}] {denied_status}: {reasons[0] if reasons else denied_status}",
+                ),
             )
         review_warnings = cmd_result.warnings if status_name == "review" else []
         local = state.is_local_bookkeeping_command(cmd)
@@ -853,17 +859,33 @@ def handle_exec_burst(args: dict, **kwargs):
                 "target": burst_target or cmd,
             }
         )
+    return preflight, required_slots, None
 
+
+def _reserve_burst_resources(
+    *,
+    eng_dir: str,
+    phase: str,
+    required_slots: int,
+    command_count: int,
+    max_parallel: int,
+    burst_evidence_outputs: list[str],
+    caller_lane: str,
+) -> tuple[str | None, int, str | None]:
     reservation_id = None
     if max_parallel > 1 and burst_evidence_outputs:
-        return _json(
-            "error",
-            error=(
-                "shared evidence_outputs are not allowed when max_parallel > 1: "
-                + ", ".join(burst_evidence_outputs)
-                + ". Run sequentially (max_parallel=1) or omit shared evidence_outputs."
+        return (
+            None,
+            1,
+            _json(
+                "error",
+                error=(
+                    "shared evidence_outputs are not allowed when max_parallel > 1: "
+                    + ", ".join(burst_evidence_outputs)
+                    + ". Run sequentially (max_parallel=1) or omit shared evidence_outputs."
+                ),
+                overlapping=list(burst_evidence_outputs),
             ),
-            overlapping=list(burst_evidence_outputs),
         )
     if required_slots:
         try:
@@ -878,15 +900,19 @@ def handle_exec_burst(args: dict, **kwargs):
                 if available > 0
                 else "Run violin_review_batch to refresh the sync window."
             )
-            return _json(
-                "denied",
-                executed=0,
-                results=[],
-                sync_credit_remaining=available,
-                reason=(
-                    f"{exc}. A burst costs one sync slot per target command: "
-                    f"{required_slots} slot(s) for {len(preflight)} command(s) in phase "
-                    f"{phase}. {guidance}"
+            return (
+                None,
+                1,
+                _json(
+                    "denied",
+                    executed=0,
+                    results=[],
+                    sync_credit_remaining=available,
+                    reason=(
+                        f"{exc}. A burst costs one sync slot per target command: "
+                        f"{required_slots} slot(s) for {command_count} command(s) in phase "
+                        f"{phase}. {guidance}"
+                    ),
                 ),
             )
 
@@ -899,9 +925,31 @@ def handle_exec_burst(args: dict, **kwargs):
                 state.release_reserved_sync_credit(
                     eng_dir, reservation_id, unstarted_count=required_slots, lane_id=caller_lane
                 )
-            return _json("error", error=str(exc))
+            return None, 1, _json("error", error=str(exc))
         effective_parallel = min(max_parallel, cap)
+    return reservation_id, effective_parallel, None
 
+
+def _dispatch_burst(
+    *,
+    cmds: list[str],
+    preflight: list[dict[str, Any]],
+    eng_dir: str,
+    phase: str,
+    backend: str,
+    timeout_seconds: int,
+    cwd: str,
+    label: str,
+    continue_on_error: bool,
+    burst_evidence_outputs: list[str],
+    active_task_id: str,
+    reservation_id: str | None,
+    deadline: float | None,
+    required_slots: int,
+    caller_lane: str,
+    effective_parallel: int,
+    background: bool,
+) -> str:
     common_kwargs: dict[str, Any] = {
         "preflight": preflight,
         "eng_dir": eng_dir,
@@ -963,3 +1011,81 @@ def handle_exec_burst(args: dict, **kwargs):
 
     status_name, payload = runner(**runner_kwargs)
     return _json(status_name, **payload)
+
+
+@_serialize_errors
+def handle_exec_burst(args: dict, **kwargs):
+    """Authorize the complete bounded batch before executing any command."""
+    deadline = _foreground_deadline()
+    eng_dir = args.get("eng_dir", "")
+    phase = args.get("phase", "")
+    scope = args.get("scope", "")
+    session_id = args.get("session_id", "")
+    label = args.get("label", "")
+    backend = args.get("backend", "auto")
+    timeout_seconds = args.get("timeout_seconds", 180)
+    cwd = args.get("cwd", "")
+    continue_on_error = bool(args.get("continue_on_error", False))
+    burst_evidence_outputs = list(args.get("evidence_outputs") or [])
+    background = bool(args.get("background", False))
+    try:
+        max_parallel = int(args.get("max_parallel", 1))
+    except (TypeError, ValueError):
+        max_parallel = 1
+    max_parallel = max(1, min(max_parallel, 16))
+    burst_target = args.get("target", "") or ""
+
+    cmds, request_error = _validate_burst_request(args, eng_dir=eng_dir)
+    if request_error is not None:
+        return request_error
+
+    active_task = ptt.find_active_task(ptt.parse_ptt(_eng_path(eng_dir) / "state" / "ptt.md"))
+    active_task_id = active_task.id if active_task else ""
+    trusted_session = str(kwargs.get("session_id") or "").strip() or None
+    caller_lane = sessions.lane_for_session(eng_dir, trusted_session or "")
+
+    preflight, required_slots, preflight_error = _preflight_burst_commands(
+        cmds,
+        eng_dir=eng_dir,
+        phase=phase,
+        scope=scope,
+        session_id=session_id,
+        target=args.get("target"),
+        burst_target=burst_target,
+        trusted_session=trusted_session,
+        caller_lane=caller_lane,
+    )
+    if preflight_error is not None:
+        return preflight_error
+
+    reservation_id, effective_parallel, reserve_error = _reserve_burst_resources(
+        eng_dir=eng_dir,
+        phase=phase,
+        required_slots=required_slots,
+        command_count=len(preflight),
+        max_parallel=max_parallel,
+        burst_evidence_outputs=burst_evidence_outputs,
+        caller_lane=caller_lane,
+    )
+    if reserve_error is not None:
+        return reserve_error
+
+    return _dispatch_burst(
+        cmds=cmds,
+        preflight=preflight,
+        eng_dir=eng_dir,
+        phase=phase,
+        backend=backend,
+        timeout_seconds=timeout_seconds,
+        cwd=cwd,
+        label=label,
+        continue_on_error=continue_on_error,
+        burst_evidence_outputs=burst_evidence_outputs,
+        active_task_id=active_task_id,
+        reservation_id=reservation_id,
+        deadline=deadline,
+        required_slots=required_slots,
+        caller_lane=caller_lane,
+        effective_parallel=effective_parallel,
+        background=background,
+    )
