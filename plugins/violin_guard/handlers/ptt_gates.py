@@ -9,6 +9,11 @@ from typing import Any
 import yaml
 
 from ..core.engagement import deferred, hypotheses, ptt
+from ..core.engagement.component_inventory import (
+    COMPONENT_INVENTORY_RELATIVE_PATH,
+    VALID_LAYERS,
+    read_component_inventory,
+)
 from ..core.engagement.depth_profiles import (
     DepthExpansionResult,
     expand_coverage_obligations,
@@ -168,6 +173,19 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
         ):
             missing.append(
                 "secondary HTTP methods / hidden params / non-obvious route check (OPTIONS/HEAD/PUT/PATCH/DELETE or route probe)"
+            )
+        comp_path = engagement / COMPONENT_INVENTORY_RELATIVE_PATH
+        try:
+            has_components = bool(read_component_inventory(comp_path))
+        except (OSError, ValueError) as exc:
+            has_components = False
+            missing.append(f"valid architectural component inventory ({exc})")
+        if not passive_only and not has_components:
+            missing.append(
+                f"architectural component inventory ({COMPONENT_INVENTORY_RELATIVE_PATH.as_posix()} "
+                'with JSONL rows {"layer": "<'
+                + "|".join(VALID_LAYERS)
+                + '>", "name": "<component>", "entrypoint": "<path or route>"})'
             )
     return missing
 
