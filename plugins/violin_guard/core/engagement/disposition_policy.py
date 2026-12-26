@@ -305,6 +305,15 @@ def disposition_entry_errors(
         return (f"{normalized_name} (blocked without guard reference)",)
     if status == "tested" and not _CANONICAL_EVIDENCE_REFERENCE.search(reason):
         return (f"{normalized_name} (tested without evidence/FIND/hypothesis reference)",)
+    if normalized_name.startswith("component:") and status == "tested":
+        disp = str(entry.get("result_disposition") or "").strip().lower()
+        if not disp:
+            return (
+                f"{normalized_name} (component marked tested requires result_disposition "
+                "'positive' or 'negative' with negative_confidence confirming the component "
+                "was exercised — not merely access-gated or reachable; if not tested, mark "
+                "status='deferred' with DEF-NNN)",
+            )
     return evaluate_negative_confidence(
         normalized_name,
         result_disposition=entry.get("result_disposition"),
