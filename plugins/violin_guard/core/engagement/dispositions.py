@@ -152,7 +152,9 @@ def _validate_batch(
 
         status = str(item.get("status") or "").strip().lower()
         reason = str(item.get("evidence_or_reason") or "").strip()
-        if reason:
+        # Non-pending entries are path-checked inside disposition_entry_errors;
+        # pending entries skip that call, so validate their evidence path here.
+        if status == "pending" and reason:
             path_errors = evidence_reference_path_errors(normalized_key, reason, eng_path)
             if path_errors:
                 _reject(

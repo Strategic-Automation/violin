@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .engagement.deferred import ActivationCapability, DeferredStatus
-from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank, to_tool_schema
+from .schema_base import MAX_RECORD_BATCH_SIZE, non_blank_fields, require_non_blank, to_tool_schema
 
 
 class ActivateWhenInputModel(BaseModel):
@@ -142,10 +142,7 @@ class ManageDeferredArgsModel(BaseModel):
         ),
     )
 
-    @field_validator("eng_dir", mode="after")
-    @classmethod
-    def _validate_eng_dir(cls, value: str) -> str:
-        return require_non_blank(value, "eng_dir")
+    _validate_eng_dir = non_blank_fields("eng_dir")
 
     @model_validator(mode="after")
     def _validate_action_requirements(self) -> ManageDeferredArgsModel:

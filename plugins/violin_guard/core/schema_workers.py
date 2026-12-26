@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .schema_base import to_tool_schema
+from .schema_base import non_blank_fields, to_tool_schema
 
 # ---------------------------------------------------------------------------
 # Fail-closed role policy
@@ -110,12 +110,7 @@ class WorkerSpawnArgsModel(BaseModel):
             raise ValueError("task_id must use the PT- prefix, e.g. PT-010")
         return cleaned
 
-    @field_validator("phase", "goal", mode="after")
-    @classmethod
-    def _non_blank(cls, value: str, info) -> str:
-        if not str(value or "").strip():
-            raise ValueError(f"{info.field_name} must be non-empty")
-        return value
+    _non_blank = non_blank_fields("phase", "goal")
 
 
 class WorkerStatusArgsModel(BaseModel):
@@ -136,12 +131,7 @@ class WorkerSteerArgsModel(BaseModel):
     lane_id: str = Field(..., description="Lane id of the worker to steer")
     message: str = Field(..., description="Instruction text injected into the worker")
 
-    @field_validator("message", mode="after")
-    @classmethod
-    def _non_blank(cls, value: str) -> str:
-        if not str(value or "").strip():
-            raise ValueError("message must be non-empty")
-        return value
+    _non_blank = non_blank_fields("message")
 
 
 class WorkerCancelArgsModel(BaseModel):
@@ -153,12 +143,7 @@ class WorkerCancelArgsModel(BaseModel):
     lane_id: str = Field(..., description="Lane id of the worker to cancel")
     reason: str = Field(..., description="Operator reason for cancelling the lane")
 
-    @field_validator("reason", mode="after")
-    @classmethod
-    def _non_blank(cls, value: str) -> str:
-        if not str(value or "").strip():
-            raise ValueError("reason must be non-empty")
-        return value
+    _non_blank = non_blank_fields("reason")
 
 
 class WorkerCollectArgsModel(BaseModel):

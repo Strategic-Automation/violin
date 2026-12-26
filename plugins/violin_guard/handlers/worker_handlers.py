@@ -28,16 +28,6 @@ from ..core.engagement.phases import normalize_phase
 from ..core.schema_workers import (
     DEFAULT_MAX_CONCURRENT_WORKERS,
     ROLE_TOOLSETS,
-    WORKER_CANCEL_SCHEMA,
-    WORKER_COLLECT_SCHEMA,
-    WORKER_SPAWN_SCHEMA,
-    WORKER_STATUS_SCHEMA,
-    WORKER_STEER_SCHEMA,
-    WorkerCancelArgsModel,
-    WorkerCollectArgsModel,
-    WorkerSpawnArgsModel,
-    WorkerStatusArgsModel,
-    WorkerSteerArgsModel,
     normalize_lane_id,
     role_toolsets,
 )
@@ -513,20 +503,7 @@ def handle_worker_collect(args: dict, **kwargs: Any):
     )
 
 
-# ---------------------------------------------------------------------------
-# Wiring surface for registry.py
-# ---------------------------------------------------------------------------
-
-WORKER_TOOL_SPECS: tuple[tuple[str, type, dict, Callable[..., str]], ...] = (
-    ("violin_worker_spawn", WorkerSpawnArgsModel, WORKER_SPAWN_SCHEMA, handle_worker_spawn),
-    ("violin_worker_status", WorkerStatusArgsModel, WORKER_STATUS_SCHEMA, handle_worker_status),
-    ("violin_worker_steer", WorkerSteerArgsModel, WORKER_STEER_SCHEMA, handle_worker_steer),
-    ("violin_worker_cancel", WorkerCancelArgsModel, WORKER_CANCEL_SCHEMA, handle_worker_cancel),
-    ("violin_worker_collect", WorkerCollectArgsModel, WORKER_COLLECT_SCHEMA, handle_worker_collect),
-)
-
 __all__ = [
-    "WORKER_TOOL_SPECS",
     "handle_worker_cancel",
     "handle_worker_collect",
     "handle_worker_spawn",

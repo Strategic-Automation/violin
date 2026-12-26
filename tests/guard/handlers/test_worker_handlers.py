@@ -559,7 +559,9 @@ def test_explicit_kwarg_service_is_used(eng):
 
 
 def test_worker_tool_specs_surface():
-    names = [spec[0] for spec in worker_handlers.WORKER_TOOL_SPECS]
+    from plugins.violin_guard.registry import TOOL_DEFINITIONS
+
+    names = [tool.name for tool in TOOL_DEFINITIONS if tool.name.startswith("violin_worker_")]
     assert names == [
         "violin_worker_spawn",
         "violin_worker_status",

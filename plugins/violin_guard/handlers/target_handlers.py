@@ -256,53 +256,15 @@ def _build_status_skill_summary(
 
 
 def _untested_schema_operations(eng_dir: Path) -> dict[str, object] | None:
-    """Return read-only OpenAPI operations with no matching request in execution receipts."""
-    import json
-    import re
+    """Read-only OpenAPI operations with no matching request, projected from schema families."""
+    from ..orchestrator import discover_schema_families
 
-    recon_dir = eng_dir / "evidence" / "recon"
-    if not recon_dir.is_dir():
-        return None
-    specs = sorted(recon_dir.rglob("*openapi*.json")) + sorted(recon_dir.rglob("*swagger*.json"))
-    if not specs:
-        return None
-    try:
-        spec = json.loads(specs[0].read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    paths = spec.get("paths") if isinstance(spec, dict) else None
-    if not isinstance(paths, dict) or not paths:
-        return None
-    ops = [
-        (method.upper(), path)
-        for path, item in sorted(paths.items())
-        if isinstance(item, dict)
-        for method in sorted(item)
-        if method.lower() in {"get", "post", "put", "patch", "delete"}
-    ]
-    if not ops:
-        return None
-    exec_dir = eng_dir / "evidence" / "executions"
-    exec_parts: list[str] = []
-    if exec_dir.is_dir():
-        for rec in exec_dir.glob("*.json"):
-            with contextlib.suppress(OSError, ValueError):
-                exec_parts.append(
-                    str(json.loads(rec.read_text(encoding="utf-8")).get("command") or "")
-                )
-    exec_blob = "\n".join(exec_parts).lower()
-    untested = [
-        f"{method} {path}"
-        for method, path in ops
-        if not re.search(
-            re.escape(re.sub(r"\{[^}]+\}", "___", path.lower())).replace("___", r"[^/?\s'\"]+"),
-            exec_blob,
-        )
-    ]
+    families = discover_schema_families(eng_dir)
+    untested = [op for fam in families for op in fam["untested_ops"]]
     if not untested:
         return None
     return {
-        "total": len(ops),
+        "total": sum(len(fam["all_ops"]) for fam in families),
         "untested_count": len(untested),
         "sample": untested[:16],
         "hint": (
@@ -452,17 +414,9 @@ def handle_status(args, **kwargs):
         with contextlib.suppress(Exception):
             untested_schema_ops = _untested_schema_operations(Path(eng_dir))
             if untested_schema_ops:
-                from ..orchestrator import discover_schema_families
+                from ..orchestrator import schema_family_lanes
 
-                lanes = [
-                    {
-                        "lane_id": f"api-{fam['family']}",
-                        "skill": fam["skill"],
-                        "op_count": len(fam["untested_ops"]),
-                    }
-                    for fam in discover_schema_families(Path(eng_dir))
-                    if fam["untested_ops"]
-                ]
+                lanes = schema_family_lanes(Path(eng_dir))
                 if lanes:
                     untested_schema_ops["recommended_lanes"] = lanes
     payload: dict[str, object] = {
