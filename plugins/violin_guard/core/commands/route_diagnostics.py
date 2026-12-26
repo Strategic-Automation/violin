@@ -51,8 +51,33 @@ def _infer_address_family(value: str | None) -> str | None:
     return None
 
 
-def _is_ip_address(value: str | None) -> bool:
-    return _infer_address_family(value) is not None
+def _canonical_callback_entry(value: str) -> str:
+    """Normalize a callback host, IP, or CIDR while preserving CIDR prefix lengths."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if "/" in raw and "://" not in raw and not raw.startswith("//"):
+        unbracketed = raw[1:-1] if raw.startswith("[") and raw.endswith("]") else raw
+        with contextlib.suppress(ValueError):
+            return str(ipaddress.ip_network(unbracketed, strict=False)).lower()
+    return _canonical_host(raw)
+
+
+def _run_route_probe(argv: list[str]) -> tuple[subprocess.CompletedProcess[str] | None, str | None]:
+    """Run one read-only local route probe command with bounded timeout and UTF-8 decoding."""
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+            check=False,
+        )
+        return proc, None
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, str(exc)
 
 
 def _extract_route_destination(destination: str) -> str:
@@ -165,48 +190,36 @@ def _parse_posix_ip_text(output: str, destination: str) -> dict[str, Any] | None
     )
 
 
+def _is_ip_address(value: str | None) -> bool:
+    return _infer_address_family(value) is not None
+
+
 def _lookup_posix_route(dest_ip: str, original_dest: str) -> dict[str, Any]:
     ip_exe = shutil.which("ip")
     if not ip_exe:
         return _unavailable_route(original_dest, reason="ip command not available")
 
-    try:
-        json_proc = subprocess.run(
-            [ip_exe, "-j", "route", "get", dest_ip],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=3,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return _unavailable_route(original_dest, reason=f"ip route lookup failed: {exc}")
-
-    if json_proc.returncode == 0 and json_proc.stdout.strip():
+    json_proc, json_err = _run_route_probe([ip_exe, "-j", "route", "get", dest_ip])
+    if json_err is not None:
+        return _unavailable_route(original_dest, reason=f"ip route lookup failed: {json_err}")
+    if json_proc is not None and json_proc.returncode == 0 and json_proc.stdout.strip():
         parsed = _parse_posix_ip_json(json_proc.stdout, original_dest)
         if parsed is not None and parsed["available"]:
             return parsed
 
-    try:
-        text_proc = subprocess.run(
-            [ip_exe, "route", "get", dest_ip],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=3,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        return _unavailable_route(original_dest, reason=f"ip route lookup failed: {exc}")
-
-    if text_proc.returncode == 0 and text_proc.stdout.strip():
+    text_proc, text_err = _run_route_probe([ip_exe, "route", "get", dest_ip])
+    if text_err is not None:
+        return _unavailable_route(original_dest, reason=f"ip route lookup failed: {text_err}")
+    if text_proc is not None and text_proc.returncode == 0 and text_proc.stdout.strip():
         parsed = _parse_posix_ip_text(text_proc.stdout, original_dest)
         if parsed is not None and parsed["available"]:
             return parsed
 
-    detail = (text_proc.stderr or json_proc.stderr or "").strip() or "no matching route"
+    detail = (
+        (text_proc.stderr if text_proc is not None else "")
+        or (json_proc.stderr if json_proc is not None else "")
+        or ""
+    ).strip() or "no matching route"
     return _unavailable_route(original_dest, reason=detail)
 
 
@@ -286,6 +299,7 @@ def _parse_windows_route_print_v4(
 
 
 def _lookup_windows_route(dest_ip: str, original_dest: str) -> dict[str, Any]:
+    errors: list[str] = []
     ps_exe = shutil.which("pwsh") or shutil.which("powershell")
     if ps_exe:
         ps_cmd = (
@@ -293,46 +307,33 @@ def _lookup_windows_route(dest_ip: str, original_dest: str) -> dict[str, Any]:
             "| Select-Object IPAddress,InterfaceAlias,NextHop,DestinationPrefix "
             "| ConvertTo-Json -Compress"
         )
-        try:
-            proc = subprocess.run(
-                [ps_exe, "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=3,
-                check=False,
-            )
-            if proc.returncode == 0 and proc.stdout.strip():
-                parsed = _parse_windows_netroute_json(proc.stdout, original_dest)
-                if parsed is not None and parsed["available"]:
-                    return parsed
-        except (OSError, subprocess.SubprocessError):
-            pass
+        proc, ps_err = _run_route_probe(
+            [ps_exe, "-NoProfile", "-NonInteractive", "-Command", ps_cmd]
+        )
+        if ps_err is not None:
+            errors.append(f"PowerShell Find-NetRoute failed: {ps_err}")
+        elif proc is not None and proc.returncode == 0 and proc.stdout.strip():
+            parsed = _parse_windows_netroute_json(proc.stdout, original_dest)
+            if parsed is not None and parsed["available"]:
+                return parsed
+        elif proc is not None and proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            if detail:
+                errors.append(f"PowerShell Find-NetRoute error: {detail}")
 
     if _infer_address_family(dest_ip) == "ipv4":
         route_exe = shutil.which("route")
         if route_exe:
-            try:
-                proc = subprocess.run(
-                    [route_exe, "print", "-4"],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=3,
-                    check=False,
-                )
-                if proc.returncode == 0 and proc.stdout.strip():
-                    parsed = _parse_windows_route_print_v4(proc.stdout, dest_ip, original_dest)
-                    if parsed is not None and parsed["available"]:
-                        return parsed
-            except (OSError, subprocess.SubprocessError) as exc:
-                return _unavailable_route(original_dest, reason=f"route print failed: {exc}")
+            proc, route_err = _run_route_probe([route_exe, "print", "-4"])
+            if route_err is not None:
+                return _unavailable_route(original_dest, reason=f"route print failed: {route_err}")
+            if proc is not None and proc.returncode == 0 and proc.stdout.strip():
+                parsed = _parse_windows_route_print_v4(proc.stdout, dest_ip, original_dest)
+                if parsed is not None and parsed["available"]:
+                    return parsed
 
-    return _unavailable_route(
-        original_dest, reason="Windows local routing table lookup returned no route"
-    )
+    reason = "; ".join(errors) if errors else "Windows local routing table lookup returned no route"
+    return _unavailable_route(original_dest, reason=reason)
 
 
 def lookup_local_route(
@@ -441,7 +442,7 @@ def diagnose_callback_route(
             canonical
             for value in raw_callbacks
             if value.strip()
-            for canonical in (_canonical_host(value),)
+            for canonical in (_canonical_callback_entry(value),)
             if canonical
         )
     )
@@ -453,7 +454,7 @@ def diagnose_callback_route(
     }
 
     proposed = (
-        _canonical_host(proposed_callback)
+        _canonical_callback_entry(proposed_callback)
         if isinstance(proposed_callback, str) and proposed_callback.strip()
         else None
     )
@@ -480,9 +481,9 @@ def diagnose_callback_route(
             + ", ".join(excluded_callbacks)
         )
 
+    authorized = False
+    matched = False
     if not authorized_set:
-        authorized = False
-        matched = False
         if proposed is not None:
             warnings.append(
                 f"proposed callback '{proposed}' is not authorized because scope.yaml "
@@ -511,48 +512,44 @@ def diagnose_callback_route(
                 f"assessment_hosts.callback_hosts ({', '.join(authorized_callback_hosts)})"
             )
 
+        route_ok = False
         if not route_available or not selected_source_ip:
-            matched = False
             warnings.append(
                 f"local route data unavailable for target '{effective_target or 'unknown'}': "
                 f"{route.get('reason') or 'unable to determine local source IP from routing table'}"
             )
-            authorized = bool(proposed_ok) if proposed is not None else False
+            source_in_scope = False
         else:
             source_in_scope = _is_authorized_callback_candidate(
                 selected_source_ip, authorized_set, scope
             )
             iface_note = f" on interface '{interface}'" if interface else ""
-            if proposed is not None:
-                if _is_ip_address(proposed):
-                    route_matches_proposed = selected_source_ip == proposed
-                    if not route_matches_proposed:
-                        warnings.append(
-                            f"local route to '{effective_target}' selects source IP "
-                            f"'{selected_source_ip}'{iface_note}, which does not match proposed "
-                            f"callback '{proposed}' (check VPN/tunnel interface vs default route)"
-                        )
-                else:
-                    route_matches_proposed = source_in_scope
-                    if not source_in_scope:
-                        warnings.append(
-                            f"local route to '{effective_target}' selects source IP "
-                            f"'{selected_source_ip}'{iface_note}, which does not match authorized "
-                            f"callback_hosts ({', '.join(authorized_callback_hosts)}) for "
-                            f"proposed callback '{proposed}'"
-                        )
-                matched = bool(proposed_ok and route_matches_proposed)
-                authorized = bool(proposed_ok)
+            if proposed is not None and _is_ip_address(proposed):
+                route_ok = selected_source_ip == proposed
+                if not route_ok:
+                    warnings.append(
+                        f"local route to '{effective_target}' selects source IP "
+                        f"'{selected_source_ip}'{iface_note}, which does not match proposed "
+                        f"callback '{proposed}' (check VPN/tunnel interface vs default route)"
+                    )
             else:
+                route_ok = source_in_scope
                 if not source_in_scope:
+                    suffix = f" for proposed callback '{proposed}'" if proposed is not None else ""
+                    label = (
+                        f"callback_hosts ({', '.join(authorized_callback_hosts)})"
+                        if proposed is not None
+                        else f"assessment_hosts.callback_hosts ({', '.join(authorized_callback_hosts)}) "
+                        "(check VPN/tunnel interface vs default route)"
+                    )
                     warnings.append(
                         f"local route to '{effective_target}' selects source IP "
                         f"'{selected_source_ip}'{iface_note}, which does not match authorized "
-                        f"assessment_hosts.callback_hosts ({', '.join(authorized_callback_hosts)}) "
-                        "(check VPN/tunnel interface vs default route)"
+                        f"{label}{suffix}"
                     )
-                matched = bool(source_in_scope)
-                authorized = bool(source_in_scope)
+
+        authorized = bool(proposed_ok) if proposed is not None else source_in_scope
+        matched = authorized and route_ok
 
     return {
         "target_host": effective_target,
