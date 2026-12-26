@@ -19,6 +19,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import state
+from .component_inventory import discover_component_obligations
 from .disposition_policy import EXPECTED_METHODOLOGY_GATES
 from .phases import Phase
 from .scope_policy import PHASE_ACTIONS
@@ -569,6 +570,12 @@ def expand_coverage_obligations(
                     initial_reason=block_reason,
                 )
         for normalized in discover_business_logic_obligations(eng_dir):
+            if normalized and normalized not in obligations_by_key:
+                obligations_by_key[normalized] = ObligationSpec(
+                    key=normalized,
+                    provenance="discovered_surface",
+                )
+        for normalized in discover_component_obligations(eng_dir):
             if normalized and normalized not in obligations_by_key:
                 obligations_by_key[normalized] = ObligationSpec(
                     key=normalized,

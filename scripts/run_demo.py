@@ -708,6 +708,10 @@ def _run_engagement_demo(
                     "No MCP, SSE, GraphQL, or JSON-RPC endpoint served by local fixture.\n",
                     encoding="utf-8",
                 )
+                (eng_dir / "state" / "component-inventory.jsonl").write_text(
+                    '{"layer": "api", "name": "demo-http-api", "entrypoint": "/api/v1"}\n',
+                    encoding="utf-8",
+                )
                 recon_review = json.loads(
                     handlers.handle_review_batch(
                         {
@@ -954,6 +958,12 @@ def _run_engagement_demo(
                                     "result_disposition": "negative",
                                     "negative_confidence": _NEGATIVE_CONFIDENCE_MANUAL,
                                     "evidence_or_reason": "evidence/recon/notes-authz-probe.txt (HTTP 403 Forbidden enforced)",
+                                },
+                                {
+                                    "key": "component:api:demo-http-api",
+                                    "status": "tested",
+                                    "result_disposition": "positive",
+                                    "evidence_or_reason": f"{probe_rel} (H-001: demo HTTP API exercised)",
                                 },
                             ],
                         }
