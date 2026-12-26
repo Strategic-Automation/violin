@@ -52,7 +52,11 @@ def _load_openapi_spec(eng_dir: Path) -> dict[str, Any] | None:
     recon_dir = eng_dir / "evidence" / "recon"
     if not recon_dir.is_dir():
         return None
-    specs = sorted(recon_dir.rglob("*openapi*.json")) + sorted(recon_dir.rglob("*swagger*.json"))
+    specs = sorted(
+        p
+        for pat in ("*openapi*.json", "*swagger*.json", "*openapi*.txt", "*swagger*.txt")
+        for p in recon_dir.rglob(pat)
+    )
     for spec_path in specs:
         try:
             raw = spec_path.read_text(encoding="utf-8", errors="replace")
