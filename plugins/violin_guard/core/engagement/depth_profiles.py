@@ -20,7 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from . import state
 from .component_inventory import discover_component_obligations
 from .phases import Phase
-from .scope_policy import PHASE_ACTIONS
+from .scope_policy import (
+    PHASE_ACTIONS,
+    has_declared_targets,
+    roe_action_sets,
+)
 from .scope_policy import action_key as _normalize_action
 from .service_inventory import (
     AUTHENTICATION,
@@ -368,37 +372,12 @@ def _has_declared_scope_surface(scope_data: Mapping[str, Any]) -> bool:
         str(item).strip() for item in (engagement.get("coverage_obligations") or [])
     ):
         return True
-    targets = scope_data.get("targets")
-    if not isinstance(targets, Mapping):
-        return False
-    for field in ("ip_addresses", "cidrs", "domains", "hostnames", "urls", "in_scope_urls"):
-        values = targets.get(field)
-        if isinstance(values, list) and any(str(item).strip() for item in values):
-            return True
-    roles = targets.get("roles")
-    if isinstance(roles, Mapping):
-        return any(
-            (isinstance(v, list) and any(str(x).strip() for x in v))
-            or (isinstance(v, str) and v.strip())
-            for v in roles.values()
-        )
-    return False
+    return has_declared_targets(scope_data)
 
 
 def _roe_context(scope_data: Mapping[str, Any]) -> tuple[str, set[str], set[str], set[int]]:
     mode = str(scope_data.get("mode") or "").strip().lower()
-    roe = scope_data.get("rules_of_engagement")
-    roe_map = roe if isinstance(roe, Mapping) else {}
-    allowed = {
-        _normalize_action(item)
-        for item in (roe_map.get("allowed_actions") or [])
-        if _normalize_action(item)
-    }
-    forbidden = {
-        _normalize_action(item)
-        for item in (roe_map.get("forbidden_actions") or [])
-        if _normalize_action(item)
-    }
+    allowed, forbidden = roe_action_sets(scope_data)
     exclusions = scope_data.get("exclusions")
     excl_map = exclusions if isinstance(exclusions, Mapping) else {}
     excluded_ports: set[int] = set()

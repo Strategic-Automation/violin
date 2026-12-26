@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -31,7 +32,11 @@ from .scope_policy import (
 from .scope_policy import (
     action_key as _action_key,
 )
+from .scope_policy import (
+    roe_action_sets,
+)
 from .scope_validation import (
+    ScopeResult,
     check_scope_authorization,
     validate_scope,
 )
@@ -211,13 +216,17 @@ def _validate_evidence_paths(
                 eng_path,
                 normalized,
                 subdir="evidence",
-                reject_symlinks=False,
+                reject_symlinks=True,
                 require_regular_file=False,
             )
         except state.ConfinedPathError as exc:
             if exc.reason == "absolute":
                 raise ValueError(
                     f"{field_name} (evidence path must be engagement-relative: {normalized})"
+                ) from exc
+            if exc.reason == "symlink":
+                raise ValueError(
+                    f"{field_name} (evidence path must not traverse symlinks: {normalized})"
                 ) from exc
             raise ValueError(
                 f"{field_name} (evidence path escapes engagement evidence directory: {normalized})"
@@ -295,25 +304,34 @@ def _extract_url_or_path_from_coverage_key(coverage_key: str) -> str | None:
     return None
 
 
-def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[bool, bool, str, str]:
-    """Re-evaluate canonical ``scope/scope.yaml`` and ROE for one deferred record.
+@dataclass(frozen=True)
+class _ScopeEval:
+    status: Literal["waiting", "blocked", "permitted"]
+    reason: str = ""
 
-    Returns ``(scope_condition_met, permitted, block_reason, waiting_reason)``.
-    """
-    scope_path = eng_path / "scope" / "scope.yaml"
-    scope_result = validate_scope(scope_path)
+
+def _evaluate_scope_and_roe(
+    eng_path: Path,
+    record: dict[str, Any],
+    *,
+    scope_result: ScopeResult | None = None,
+) -> _ScopeEval:
+    """Re-evaluate canonical ``scope/scope.yaml`` and ROE for one deferred record."""
+    resolved_scope = (
+        scope_result
+        if scope_result is not None
+        else validate_scope(eng_path / "scope" / "scope.yaml")
+    )
     activate_when = record.get("activate_when") or {}
     cap = str(activate_when.get("capability") or "")
     target_val = str(activate_when.get("target") or "").strip()
     req_auth = str(record.get("required_authorization") or "").strip()
 
-    if scope_result.errors or not isinstance(scope_result.scope_data, dict):
-        detail = "; ".join(scope_result.errors) or "canonical scope/scope.yaml is invalid"
-        if cap == "scope_approved":
-            return False, False, "", detail
-        return True, False, detail, ""
+    if resolved_scope.errors or not isinstance(resolved_scope.scope_data, dict):
+        detail = "; ".join(resolved_scope.errors) or "canonical scope/scope.yaml is invalid"
+        return _ScopeEval("waiting" if cap == "scope_approved" else "blocked", detail)
 
-    scope_data = scope_result.scope_data
+    scope_data = resolved_scope.scope_data
     eff_phase = _resolve_target_phase(record)
 
     # Explicit exclusions in scope.yaml always win and mark the item blocked.
@@ -322,55 +340,37 @@ def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[boo
         if host_is_excluded(scope_data, host) or (
             "://" in target_val and is_excluded_url_or_path(scope_data, target_val)
         ):
-            return (
-                True,
-                False,
-                f"target {target_val!r} is excluded by canonical scope/scope.yaml",
-                "",
+            return _ScopeEval(
+                "blocked", f"target {target_val!r} is excluded by canonical scope/scope.yaml"
             )
     if target_val.startswith("/") and is_excluded_url_or_path(scope_data, target_val):
-        return (
-            True,
-            False,
-            f"path {target_val!r} is excluded by canonical scope/scope.yaml",
-            "",
+        return _ScopeEval(
+            "blocked", f"path {target_val!r} is excluded by canonical scope/scope.yaml"
         )
     cov_path = _extract_url_or_path_from_coverage_key(str(record.get("coverage_key") or ""))
     if cov_path and is_excluded_url_or_path(scope_data, cov_path):
-        return (
-            True,
-            False,
+        return _ScopeEval(
+            "blocked",
             f"coverage obligation {record['coverage_key']!r} is excluded by canonical scope/scope.yaml",
-            "",
         )
 
-    roe = scope_data.get("rules_of_engagement") or {}
-    raw_allowed = (roe.get("allowed_actions") or []) if isinstance(roe, dict) else []
-    raw_forbidden = (roe.get("forbidden_actions") or []) if isinstance(roe, dict) else []
-    forbidden = {_action_key(item) for item in raw_forbidden if str(item).strip()}
-    allowed_keys = {_action_key(item) for item in raw_allowed if str(item).strip()}
+    allowed_keys, forbidden = roe_action_sets(scope_data)
     phase_accepted = {_action_key(action) for action in _PHASE_ACTIONS[eff_phase]}
 
     if forbidden & phase_accepted:
-        return (
-            True,
-            False,
+        return _ScopeEval(
+            "blocked",
             f"phase {eff_phase.value} conflicts with scope.rules_of_engagement.forbidden_actions",
-            "",
         )
     if req_auth and _action_key(req_auth) in forbidden:
-        return (
-            True,
-            False,
+        return _ScopeEval(
+            "blocked",
             f"required_authorization {req_auth!r} is forbidden by scope.rules_of_engagement.forbidden_actions",
-            "",
         )
     if cap == "scope_approved" and target_val and _action_key(target_val) in forbidden:
-        return (
-            True,
-            False,
+        return _ScopeEval(
+            "blocked",
             f"action {target_val!r} is forbidden by scope.rules_of_engagement.forbidden_actions",
-            "",
         )
 
     # Check network target coverage.
@@ -378,30 +378,23 @@ def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[boo
         host = normalize_target(target_val)
         if not host_in_scope(scope_data, host):
             if cap == "scope_approved":
-                return (
-                    False,
-                    False,
-                    "",
+                return _ScopeEval(
+                    "waiting",
                     f"target {target_val!r} is not yet covered in canonical scope/scope.yaml",
                 )
-            return (
-                True,
-                False,
-                f"target {target_val!r} is not covered by canonical scope/scope.yaml",
-                "",
+            return _ScopeEval(
+                "blocked", f"target {target_val!r} is not covered by canonical scope/scope.yaml"
             )
 
     # Check phase ROE authorization.
     auth_res = check_scope_authorization(scope_data, eff_phase)
     if auth_res.errors:
         if cap == "scope_approved":
-            return (
-                False,
-                False,
-                "",
+            return _ScopeEval(
+                "waiting",
                 f"phase {eff_phase.value} is not yet permitted in canonical scope/scope.yaml",
             )
-        return True, False, auth_res.errors[0], ""
+        return _ScopeEval("blocked", auth_res.errors[0])
 
     # For scope_approved targeting an action label (non-network, non-path), require explicit ROE coverage.
     if (
@@ -412,10 +405,8 @@ def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[boo
     ):
         target_key = _action_key(target_val)
         if target_key not in _ACTION_PHASES and target_key not in allowed_keys:
-            return (
-                False,
-                False,
-                "",
+            return _ScopeEval(
+                "waiting",
                 f"action {target_val!r} is not yet covered by scope.rules_of_engagement.allowed_actions",
             )
 
@@ -423,20 +414,16 @@ def _evaluate_scope_and_roe(eng_path: Path, record: dict[str, Any]) -> tuple[boo
         req_key = _action_key(req_auth)
         if req_key not in _ACTION_PHASES and req_key not in allowed_keys:
             if cap == "scope_approved":
-                return (
-                    False,
-                    False,
-                    "",
+                return _ScopeEval(
+                    "waiting",
                     f"required_authorization {req_auth!r} is not yet permitted by scope.rules_of_engagement.allowed_actions",
                 )
-            return (
-                True,
-                False,
+            return _ScopeEval(
+                "blocked",
                 f"required_authorization {req_auth!r} is not permitted by scope.rules_of_engagement.allowed_actions",
-                "",
             )
 
-    return True, True, "", ""
+    return _ScopeEval("permitted")
 
 
 def _targets_match(expected_target: str, supplied_target: str) -> bool:
@@ -449,18 +436,6 @@ def _targets_match(expected_target: str, supplied_target: str) -> bool:
     if _is_network_target_token(exp) and _is_network_target_token(sup):
         return normalize_target(exp) == normalize_target(sup)
     return False
-
-
-def _allocate_queued_task_id(ptt_path: Path, deferred_id: str) -> str:
-    existing_ids = {task.id for task in ptt.parse_ptt(ptt_path)}
-    base = f"PT-{deferred_id}"
-    if base not in existing_ids:
-        return base
-    for suffix in range(2, len(existing_ids) + 3):
-        candidate = f"{base}-{suffix}"
-        if candidate not in existing_ids:
-            return candidate
-    raise RuntimeError(f"unable to allocate unique PTT task ID for {deferred_id}")
 
 
 def _build_queued_task_title(record: dict[str, Any]) -> str:
@@ -620,10 +595,12 @@ def evaluate_reactivations_locked(
 
     deferred_path = _deferred_path(eng_path)
     ptt_path = eng_path / "state" / "ptt.md"
+    scope_result = validate_scope(eng_path / "scope" / "scope.yaml")
     reactivated_items: list[dict[str, Any]] = []
     blocked_items: list[dict[str, Any]] = []
     waiting_items: list[dict[str, Any]] = []
     evaluated_ids: list[str] = []
+    pending_queue: list[tuple[str, dict[str, Any], list[str]]] = []
 
     with state.lock_file(deferred_path):
         store = _load_store(eng_path)
@@ -662,15 +639,13 @@ def evaluate_reactivations_locked(
                 if clean_target and not _targets_match(aw["target"], clean_target):
                     waiting_items.append({"id": entry_id, "reason": "target mismatch"})
                     continue
-                scope_met, permitted, block_reason, waiting_reason = _evaluate_scope_and_roe(
-                    eng_path, entry
-                )
-                if not scope_met:
-                    waiting_items.append({"id": entry_id, "reason": waiting_reason})
+                scope_eval = _evaluate_scope_and_roe(eng_path, entry, scope_result=scope_result)
+                if scope_eval.status == "waiting":
+                    waiting_items.append({"id": entry_id, "reason": scope_eval.reason})
                     continue
-                if not permitted:
+                if scope_eval.status == "blocked":
                     entry["status"] = "blocked"
-                    entry["blocked_reason"] = redact_single_line(block_reason)
+                    entry["blocked_reason"] = redact_single_line(scope_eval.reason)
                     mutated = True
                     blocked_items.append(dict(entry))
                     continue
@@ -700,32 +675,48 @@ def evaluate_reactivations_locked(
                     )
                     continue
 
-                _, permitted, block_reason, _ = _evaluate_scope_and_roe(eng_path, entry)
-                if not permitted:
+                scope_eval = _evaluate_scope_and_roe(eng_path, entry, scope_result=scope_result)
+                if scope_eval.status != "permitted":
                     entry["status"] = "blocked"
-                    entry["blocked_reason"] = redact_single_line(block_reason)
+                    entry["blocked_reason"] = redact_single_line(scope_eval.reason)
                     mutated = True
                     blocked_items.append(dict(entry))
                     continue
 
-            # Condition is met AND canonical scope.yaml / ROE permits the action.
-            # Queue a concrete [ ] PTT task without executing any target command.
-            with state.lock_file(ptt_path):
-                queued_id = _allocate_queued_task_id(ptt_path, entry_id)
-                eff_phase = _resolve_target_phase(entry).value
-                task_title = _build_queued_task_title(entry)
-                task_note = _build_queued_task_note(entry, react_evidence)
-                ptt._create_task_unlocked(ptt_path, queued_id, task_title, eff_phase, task_note)
-
-            entry["status"] = "reactivated"
-            entry["reactivated_at"] = _now_iso()
-            entry["queued_task_id"] = queued_id
-            entry["blocked_reason"] = ""
-            entry["reactivation_evidence"] = react_evidence
-            mutated = True
-            reactivated_items.append(dict(entry))
+            pending_queue.append((entry_id, dict(entry), react_evidence))
 
         if mutated:
+            store["deferred"] = records
+            _save_store(eng_path, store)
+
+    # Queue PTT tasks outside lock_file(deferred_path) (still under outer workflow_lock)
+    # so deferred.json and ptt.md locks are never nested.
+    queued_updates: dict[str, tuple[str, list[str]]] = {}
+    for entry_id, entry_snapshot, react_evidence in pending_queue:
+        eff_phase = _resolve_target_phase(entry_snapshot).value
+        task_title = _build_queued_task_title(entry_snapshot)
+        task_note = _build_queued_task_note(entry_snapshot, react_evidence)
+        created = ptt.allocate_and_create_task(
+            ptt_path, f"PT-{entry_id}", task_title, eff_phase, task_note
+        )
+        queued_updates[entry_id] = (created.id, react_evidence)
+
+    if queued_updates:
+        now_iso = _now_iso()
+        with state.lock_file(deferred_path):
+            store = _load_store(eng_path)
+            records = list(store.get("deferred") or [])
+            by_id = {str(item["id"]): item for item in records}
+            for entry_id, (queued_id, react_evidence) in queued_updates.items():
+                entry = by_id.get(entry_id)
+                if entry is None:
+                    continue
+                entry["status"] = "reactivated"
+                entry["reactivated_at"] = now_iso
+                entry["queued_task_id"] = queued_id
+                entry["blocked_reason"] = ""
+                entry["reactivation_evidence"] = react_evidence
+                reactivated_items.append(dict(entry))
             store["deferred"] = records
             _save_store(eng_path, store)
 

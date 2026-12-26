@@ -25,6 +25,10 @@ from .scope_policy import (
 from .scope_policy import (
     action_key as _action_key,
 )
+from .scope_policy import (
+    has_declared_targets,
+    roe_action_sets,
+)
 
 
 @dataclass
@@ -67,23 +71,10 @@ def validate_scope(scope_path: Path) -> ScopeResult:
     targets = data.get("targets", {})
     if not isinstance(targets, dict):
         result.add_error("scope.targets must be a mapping")
-    else:
-        target_fields = ("ip_addresses", "cidrs", "domains", "hostnames", "urls", "in_scope_urls")
-        has_list_target = any(
-            isinstance(targets.get(field), list)
-            and any(str(item).strip() for item in targets.get(field, []))
-            for field in target_fields
+    elif not has_declared_targets(data):
+        result.add_error(
+            "scope.targets must contain at least one IP, CIDR, domain, hostname, URL, or role"
         )
-        roles = targets.get("roles")
-        has_role_target = isinstance(roles, dict) and any(
-            (isinstance(value, list) and any(str(item).strip() for item in value))
-            or (isinstance(value, str) and value.strip())
-            for value in roles.values()
-        )
-        if not has_list_target and not has_role_target:
-            result.add_error(
-                "scope.targets must contain at least one IP, CIDR, domain, hostname, URL, or role"
-            )
 
     assessment_hosts = data.get("assessment_hosts", {}) or {}
     if not isinstance(assessment_hosts, dict):
@@ -143,7 +134,7 @@ def check_scope_authorization(scope: dict[str, Any] | None, phase: Phase) -> Sco
         return result
     roe = scope.get("rules_of_engagement") or {}
     raw_allowed = roe.get("allowed_actions", []) or []
-    forbidden = {_action_key(item) for item in roe.get("forbidden_actions", []) or []}
+    _, forbidden = roe_action_sets(scope)
     actions = _PHASE_ACTIONS[phase]
     accepted = {_action_key(action) for action in actions}
     if forbidden & accepted:

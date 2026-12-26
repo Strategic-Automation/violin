@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,7 @@ from ..core.engagement.disposition_policy import (
 )
 from ..core.engagement.openapi_inventory import discover_schema_families
 from ..core.engagement.phases import canonical_phase_key
+from ..core.engagement.scope_policy import extract_scope_target_lists
 from ..core.engagement.service_inventory import credential_obligations
 from ..core.evidence import findings, history
 from ..core.evidence.redaction import redact_single_line
@@ -36,6 +39,53 @@ from ..gates import scope_gate
 # impact: one executed in an exploitation/later phase, or one executed under VULN_RESEARCH
 # with a trusting receipt (validation proof-of-concepts legitimately live there).
 _LATER_PROOF_PHASES = frozenset({"EXPLOITATION", "POST_EXPLOITATION", "PRIVESC", "FLAGS"})
+
+
+@dataclass(frozen=True)
+class _ReconEvidenceRule:
+    pattern: re.Pattern[str]
+    message: str
+    requires_http: bool = False
+    active_only: bool = False
+
+
+_HTTP_RECON_RULES: tuple[_ReconEvidenceRule, ...] = (
+    _ReconEvidenceRule(
+        re.compile(
+            r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive"
+        ),
+        "crawler/metadata/API-schema check (robots.txt, sitemap.xml, /.well-known/, openapi/graphql/docs, or archive leads)",
+        requires_http=True,
+    ),
+    _ReconEvidenceRule(
+        re.compile(r"mcp|jsonrpc|graphql|grpc|sse|websocket|ws[-_]?probe|agent[-_]?surface"),
+        "non-REST/RPC/agent surface probe (check /mcp/, /sse, /graphql, or JSON-RPC "
+        "endpoints — on any 406 mentioning text/event-stream, retry with "
+        "Accept: application/json, text/event-stream and POST initialize/tools/list — "
+        "save raw response or note absent under evidence/recon/)",
+        requires_http=True,
+        active_only=True,
+    ),
+    _ReconEvidenceRule(
+        re.compile(r"\.js$|bundle|script|asset|spa|frontend|source[-_]?map"),
+        "client-side JS bundle / source-map discovery (save bundle or note none present)",
+        requires_http=True,
+    ),
+    _ReconEvidenceRule(
+        re.compile(
+            r"options|verb|method|routes|ffuf|gobuster|ferox|dirsearch|kiterunner|arjun|wordlist|paths|param"
+        ),
+        "secondary HTTP methods / hidden params / non-obvious route check (OPTIONS/HEAD/PUT/PATCH/DELETE or route probe)",
+        requires_http=True,
+    ),
+)
+
+_DOMAIN_RECON_RE = re.compile(
+    r"dns|domain|subdomain|subfinder|dig|amass|crt|vhost|whois|rdap|asn|hosts"
+)
+_SERVICE_RECON_RE = re.compile(
+    r"nmap|masscan|naabu|rustscan|tls|ssl|cert|port|service|banner|testssl|openssl|waf"
+)
 
 
 def _redact_sensitive_note(note: str) -> str:
@@ -48,6 +98,14 @@ def _with_skill_token(note: str, skill: str, digest: str) -> str:
     token = f"[skill:{skill}@{digest}]"
     stripped = re.sub(r"\s*\[skill:[^\]]+\]", "", note).strip()
     return f"{stripped} {token}".strip()
+
+
+def _safe_load_yaml(path: Path, label: str) -> tuple[Any, str | None]:
+    """Read and parse a YAML file fail-closed, returning ``(data, error_message)``."""
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")), None
+    except (OSError, yaml.YAMLError) as exc:
+        return None, f"invalid {label}: {exc}"
 
 
 def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
@@ -73,23 +131,7 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
                 resolved_depth = resolve_assessment_depth(scope_data)
             except ValueError as exc:
                 return [f"invalid engagement.assessment_depth in scope.yaml: {exc}"]
-        targets_cfg = scope_data.get("targets")
-        raw_urls: list[str] = []
-        raw_domains: list[str] = []
-        raw_ips: list[str] = []
-        if isinstance(targets_cfg, dict):
-            for key in ("urls", "in_scope_urls", "include"):
-                vals = targets_cfg.get(key)
-                if isinstance(vals, list):
-                    raw_urls.extend(str(v) for v in vals)
-            for key in ("domains", "hosts"):
-                vals = targets_cfg.get(key)
-                if isinstance(vals, list):
-                    raw_domains.extend(str(v) for v in vals)
-            for key in ("ips", "ip_addresses", "cidrs", "networks"):
-                vals = targets_cfg.get(key)
-                if isinstance(vals, list):
-                    raw_ips.extend(str(v) for v in vals)
+        raw_urls, raw_domains, raw_ips = extract_scope_target_lists(scope_data)
         has_http_target = any(
             u.strip().lower().startswith(("http://", "https://")) for u in raw_urls
         )
@@ -124,79 +166,37 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
             "violin_record_ptt(id='PT-104', phase='RECON', status='[ ]', skill='pentest', "
             "technique='recon', title='...', note='...'))"
         )
-    if has_domain_or_host and not any(
-        re.search(
-            r"dns|domain|subdomain|subfinder|dig|amass|crt|vhost|whois|rdap|asn|hosts",
-            n,
-        )
-        for n in names_lower
-    ):
+    if has_domain_or_host and not any(_DOMAIN_RECON_RE.search(n) for n in names_lower):
         missing.append(
             "domain/DNS/host attribution (A/AAAA/CNAME/MX/TXT/NS, WHOIS/RDAP/CT, vhost or subdomain check)"
         )
     inv = engagement / "state" / "service-inventory.jsonl"
     has_service_inv = (inv.is_file() and inv.stat().st_size > 0) or any(
-        re.search(
-            r"nmap|masscan|naabu|rustscan|tls|ssl|cert|port|service|banner|testssl|openssl|waf",
-            n,
-        )
-        for n in names_lower
+        _SERVICE_RECON_RE.search(n) for n in names_lower
     )
     if not passive_only and not has_service_inv:
         missing.append(
             "port/service/TLS/protection discovery (state/service-inventory.jsonl or nmap/tls capture under evidence/recon/)"
         )
     if has_http_target:
-        if not any(
-            re.search(
-                r"robots|sitemap|security\.txt|well[-_]?known|openapi|swagger|graphql|wsdl|redoc|docs|schema|wayback|gau|archive",
-                n,
-            )
-            for n in names_lower
-        ):
-            missing.append(
-                "crawler/metadata/API-schema check (robots.txt, sitemap.xml, /.well-known/, openapi/graphql/docs, or archive leads)"
-            )
-        if not passive_only and not any(
-            re.search(r"mcp|jsonrpc|graphql|grpc|sse|websocket|ws[-_]?probe|agent[-_]?surface", n)
-            for n in names_lower
-        ):
-            missing.append(
-                "non-REST/RPC/agent surface probe (check /mcp/, /sse, /graphql, or JSON-RPC "
-                "endpoints — on any 406 mentioning text/event-stream, retry with "
-                "Accept: application/json, text/event-stream and POST initialize/tools/list — "
-                "save raw response or note absent under evidence/recon/)"
-            )
-        if not any(
-            re.search(r"\.js$|bundle|script|asset|spa|frontend|source[-_]?map", n)
-            for n in names_lower
-        ):
-            missing.append(
-                "client-side JS bundle / source-map discovery (save bundle or note none present)"
-            )
-        if not any(
-            re.search(
-                r"options|verb|method|routes|ffuf|gobuster|ferox|dirsearch|kiterunner|arjun|wordlist|paths|param",
-                n,
-            )
-            for n in names_lower
-        ):
-            missing.append(
-                "secondary HTTP methods / hidden params / non-obvious route check (OPTIONS/HEAD/PUT/PATCH/DELETE or route probe)"
-            )
+        for rule in _HTTP_RECON_RULES:
+            if rule.active_only and passive_only:
+                continue
+            if not any(rule.pattern.search(n) for n in names_lower):
+                missing.append(rule.message)
         comp_path = engagement / COMPONENT_INVENTORY_RELATIVE_PATH
         try:
             has_components = bool(read_component_inventory(comp_path))
         except (OSError, ValueError) as exc:
-            has_components = False
             missing.append(f"valid architectural component inventory ({exc})")
-        if not passive_only and not has_components:
-            missing.append(
-                f"architectural component inventory ({COMPONENT_INVENTORY_RELATIVE_PATH.as_posix()} "
-                'with JSONL rows {"layer": "<'
-                + "|".join(VALID_LAYERS)
-                + '>", "name": "<component>", "entrypoint": "<path or route>"})'
-            )
+        else:
+            if not passive_only and not has_components:
+                missing.append(
+                    f"architectural component inventory ({COMPONENT_INVENTORY_RELATIVE_PATH.as_posix()} "
+                    'with JSONL rows {"layer": "<'
+                    + "|".join(VALID_LAYERS)
+                    + '>", "name": "<component>", "entrypoint": "<path or route>"})'
+                )
     return missing
 
 
@@ -293,62 +293,51 @@ def pending_close_errors(engagement: Path, task_id: str) -> list[str]:
     return []
 
 
-def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
-    """Block phase completion while required evidence or dispositions are incomplete."""
-    if status != "[x]":
-        return
-    task = next(
-        (item for item in ptt.parse_ptt(engagement / "state" / "ptt.md") if item.id == task_id),
-        None,
+def _validate_recon_exit(engagement: Path, _board: list[Any]) -> None:
+    missing = recon_exit_missing(engagement)
+    if missing:
+        raise ValueError(
+            "RECON cannot close yet for this scope — "
+            "save evidence under evidence/recon/ (or state/service-inventory.jsonl) for: "
+            + "; ".join(missing)
+            + ". Consult references/recon-matrix.md and save a short note file if a category is genuinely absent, passive-only, or excluded by RoE."
+        )
+
+
+def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
+    scope_path = engagement / "scope" / "scope.yaml"
+    scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
+    close_errors: list[str] = []
+    expansion: DepthExpansionResult | None = None
+    if isinstance(scope_data, dict):
+        try:
+            resolve_assessment_depth(scope_data)
+        except ValueError as exc:
+            close_errors.append(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
+    audit_mode = isinstance(scope_data, dict) and (
+        (scope_data.get("engagement") or {}).get("audit_mode") is True
     )
-    if task is None:
-        raise ValueError(f"PTT task {task_id!r} is missing")
-    phase = ptt.normalize_phase(task.phase)
-    board = hypotheses.parse_hypotheses(engagement / "hypotheses.md")
-
-    if phase.value == "RECON":
-        missing = recon_exit_missing(engagement)
-        if missing:
-            raise ValueError(
-                "RECON cannot close yet for this scope — "
-                "save evidence under evidence/recon/ (or state/service-inventory.jsonl) for: "
-                + "; ".join(missing)
-                + ". Consult references/recon-matrix.md and save a short note file if a category is genuinely absent, passive-only, or excluded by RoE."
-            )
-
-    if phase.value == "VULN_RESEARCH":
-        scope_path = engagement / "scope" / "scope.yaml"
-        scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
-        close_errors: list[str] = []
-        expansion: DepthExpansionResult | None = None
-        if isinstance(scope_data, dict):
-            try:
-                resolve_assessment_depth(scope_data)
-            except ValueError as exc:
-                close_errors.append(f"invalid engagement.assessment_depth in scope.yaml: {exc}")
-        audit_mode = isinstance(scope_data, dict) and (
-            (scope_data.get("engagement") or {}).get("audit_mode") is True
+    cred_obligations = credential_obligations(scope_data if isinstance(scope_data, dict) else None)
+    if (audit_mode or cred_obligations) and not close_errors:
+        expansion = expand_coverage_obligations(engagement, scope_data)
+        gates_required = bool(
+            audit_mode
+            and (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
         )
-        cred_obligations = credential_obligations(
-            scope_data if isinstance(scope_data, dict) else None
-        )
-        if (audit_mode or cred_obligations) and not close_errors:
-            expansion = expand_coverage_obligations(engagement, scope_data)
-            gates_required = bool(
-                audit_mode
-                and (scope_data.get("engagement") or {}).get("require_methodology_gates") is True
+        if gates_required:
+            close_errors.extend(
+                _methodology_gate_errors(engagement, scope_data, expansion=expansion)
             )
-            if gates_required:
-                close_errors.extend(
-                    _methodology_gate_errors(engagement, scope_data, expansion=expansion)
-                )
-            matrix_path = engagement / "state" / "coverage-matrix.yaml"
-            if not matrix_path.is_file():
-                close_errors.append(
-                    "VULN_RESEARCH cannot close until state/coverage-matrix.yaml exists"
-                )
+        matrix_path = engagement / "state" / "coverage-matrix.yaml"
+        if not matrix_path.is_file():
+            close_errors.append(
+                "VULN_RESEARCH cannot close until state/coverage-matrix.yaml exists"
+            )
+        else:
+            matrix, matrix_err = _safe_load_yaml(matrix_path, "state/coverage-matrix.yaml")
+            if matrix_err is not None:
+                close_errors.append(matrix_err)
             else:
-                matrix = yaml.safe_load(matrix_path.read_text(encoding="utf-8"))
                 entries = matrix.get("coverage") if isinstance(matrix, dict) else None
                 if not isinstance(entries, dict) or not entries:
                     close_errors.append("coverage matrix must contain a non-empty coverage mapping")
@@ -383,13 +372,6 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                             "  - minimal cell: 'post /api/v1/auth/login': {status: tested,",
                             "    evidence_or_reason: 'evidence/...login.txt HTTP status line'}",
                         ]
-                        # Enumerate every key the engagement still owes. A bounded
-                        # sample plus "First missing" made the agent guess the rest
-                        # one failed close at a time; the keys are cheap (a name,
-                        # not a cell) and the guard's contract is to list the
-                        # outstanding work together so it can be resolved in one
-                        # pass. Cap it so a pathological matrix cannot bloat the
-                        # message without bound.
                         if absent_obligations:
                             listed = [str(obligation) for obligation in absent_obligations[:12]]
                             keys = ", ".join(listed)
@@ -408,180 +390,206 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                             )
                         close_errors.append(message + ". " + " ".join(hints))
 
-        deferred_hyps = deferred_hypothesis_ids(engagement)
-        unresolved = unresolved_hypotheses(engagement, board, deferred_hyps=deferred_hyps)
-        if unresolved:
-            close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
-        else:
-            untested_note = engagement / "evidence" / "vuln-research" / "untested-routes.md"
-            note_text = (
-                untested_note.read_text(encoding="utf-8", errors="replace").lower()
-                if untested_note.is_file()
-                else ""
+    deferred_hyps = deferred_hypothesis_ids(engagement)
+    unresolved = unresolved_hypotheses(engagement, board, deferred_hyps=deferred_hyps)
+    if unresolved:
+        close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
+    else:
+        untested_note = engagement / "evidence" / "vuln-research" / "untested-routes.md"
+        note_text = (
+            untested_note.read_text(encoding="utf-8", errors="replace").lower()
+            if untested_note.is_file()
+            else ""
+        )
+
+        untested_families = [
+            fam
+            for fam in discover_schema_families(engagement)
+            if fam["untested_ops"] and fam["family"].lower() not in note_text
+        ]
+        if untested_families:
+            summary = ", ".join(
+                f"{fam['family']}({len(fam['untested_ops'])})" for fam in untested_families
             )
-
-            untested_families = [
-                fam
-                for fam in discover_schema_families(engagement)
-                if fam["untested_ops"] and fam["family"].lower() not in note_text
-            ]
-            if untested_families:
-                summary = ", ".join(
-                    f"{fam['family']}({len(fam['untested_ops'])})" for fam in untested_families
-                )
-                total_untested = sum(len(fam["untested_ops"]) for fam in untested_families)
-                unmatched_ops = [op for fam in untested_families for op in fam["untested_ops"]]
-                listed = ", ".join(unmatched_ops[:25])
-                if len(unmatched_ops) > 25:
-                    listed += f", +{len(unmatched_ops) - 25} more"
-                close_errors.append(
-                    f"OWASP API9 inventory gap: {total_untested} discovered OpenAPI/Swagger "
-                    f"operation(s) have no matching method+path receipt across families: {summary} "
-                    f"unmatched: {listed}. Matching contract: per-segment curl/wget HTTP "
-                    "method + URL path in evidence/executions/*.json receipts. "
-                    "Dispatch untested families in parallel batches of "
-                    "up to 4 via native delegate_task under violin_guard (no canary needed), "
-                    "or justify each deferred family by name in evidence/vuln-research/untested-routes.md "
-                    "(note: low-privilege probes against admin PUT/DELETE routes test authorization safely "
-                    "without mutating state when enforced — test those rather than deferring as destructive)."
-                )
-            untested_disposals: list[str] = []
-            for item in board:
-                if item.canonical_status() != "Rejected":
-                    continue
-                if item.id.upper().removeprefix("H-") in deferred_hyps:
-                    continue
-                if hypotheses.is_untested_not_implemented_rejection(item):
-                    untested_disposals.append(
-                        f"H-{item.id} (cheapest test: {(item.cheapest_test or '?').strip()!r})"
-                    )
-            if untested_disposals:
-                close_errors.append(
-                    "rejections that never ran their cheapest discriminating test: "
-                    + ", ".join(untested_disposals)
-                    + ". Execute the test and record Test Command/Test Response/Runtime "
-                    "Evidence (or keep the hypothesis active) before closing."
-                )
-
-        unconfirmed_stored_xss: list[str] = []
+            total_untested = sum(len(fam["untested_ops"]) for fam in untested_families)
+            unmatched_ops = [op for fam in untested_families for op in fam["untested_ops"]]
+            listed = ", ".join(unmatched_ops[:25])
+            if len(unmatched_ops) > 25:
+                listed += f", +{len(unmatched_ops) - 25} more"
+            close_errors.append(
+                f"OWASP API9 inventory gap: {total_untested} discovered OpenAPI/Swagger "
+                f"operation(s) have no matching method+path receipt across families: {summary} "
+                f"unmatched: {listed}. Matching contract: per-segment curl/wget HTTP "
+                "method + URL path in evidence/executions/*.json receipts. "
+                "Dispatch untested families in parallel batches of "
+                "up to 4 via native delegate_task under violin_guard (no canary needed), "
+                "or justify each deferred family by name in evidence/vuln-research/untested-routes.md "
+                "(note: low-privilege probes against admin PUT/DELETE routes test authorization safely "
+                "without mutating state when enforced — test those rather than deferring as destructive)."
+            )
+        untested_disposals: list[str] = []
         for item in board:
             if item.canonical_status() != "Rejected":
                 continue
-            if hypotheses.stored_xss_rejection_errors(item.to_dict()):
-                unconfirmed_stored_xss.append(f"H-{item.id}")
-        if unconfirmed_stored_xss:
+            if item.id.upper().removeprefix("H-") in deferred_hyps:
+                continue
+            if hypotheses.is_untested_not_implemented_rejection(item):
+                untested_disposals.append(
+                    f"H-{item.id} (cheapest test: {(item.cheapest_test or '?').strip()!r})"
+                )
+        if untested_disposals:
             close_errors.append(
-                "stored-XSS rejections without rendered-sink confirmation: "
-                + ", ".join(unconfirmed_stored_xss)
-                + ". Confirm the rendered HTML/DOM sink as a viewing principal and record "
-                "the rendered-sink check before closing."
+                "rejections that never ran their cheapest discriminating test: "
+                + ", ".join(untested_disposals)
+                + ". Execute the test and record Test Command/Test Response/Runtime "
+                "Evidence (or keep the hypothesis active) before closing."
             )
 
-        if close_errors:
-            raise ValueError(
-                "VULN_RESEARCH cannot close — fix ALL of the following (they are listed "
-                "together so you can resolve them in one pass):\n  - " + "\n  - ".join(close_errors)
-            )
+    unconfirmed_stored_xss: list[str] = []
+    for item in board:
+        if item.canonical_status() != "Rejected":
+            continue
+        if hypotheses.stored_xss_rejection_errors(item.to_dict()):
+            unconfirmed_stored_xss.append(f"H-{item.id}")
+    if unconfirmed_stored_xss:
+        close_errors.append(
+            "stored-XSS rejections without rendered-sink confirmation: "
+            + ", ".join(unconfirmed_stored_xss)
+            + ". Confirm the rendered HTML/DOM sink as a viewing principal and record "
+            "the rendered-sink check before closing."
+        )
 
-    if phase.value == "REPORTING":
-        validated = [item for item in board if item.canonical_status() == "Validated"]
-        if validated:
-            reported_proofs: dict[str, set[Path]] = {}
-            for record in findings.load_findings(engagement):
-                finding_id = str(record.get("finding_id") or "<unknown>")
-                proof_paths: set[Path] = set()
-                for receipt_path in record["receipt_paths"]:
-                    try:
-                        _, evidence = findings._verified_receipt(engagement, receipt_path)
-                    except ValueError as exc:
-                        raise ValueError(
-                            f"finding {record['finding_id']} cites a receipt that does not "
-                            f"authenticate its evidence: {exc}"
-                        ) from exc
-                    proof_paths.add((engagement / receipt_path).resolve())
-                    proof_paths.update(evidence.authenticated)
-                reported_proofs[finding_id] = proof_paths
-            unreported = []
-            for item in validated:
-                evidence_paths = {
-                    (engagement / value.strip()).resolve()
-                    for value in item.runtime_evidence.split(",")
-                    if value.strip()
-                }
-                if not evidence_paths:
-                    unreported.append(f"H-{item.id} (no runtime evidence recorded)")
-                    continue
-                for proof_paths in reported_proofs.values():
-                    if evidence_paths & proof_paths:
-                        break  # a finding authenticates at least one runtime-evidence path
-                else:
-                    if reported_proofs:
-                        first_id, first_proof = next(iter(reported_proofs.items()))
-                        candidate = min(evidence_paths - first_proof)
-                        unreported.append(
-                            f"H-{item.id}: finding {first_id} cites none of its runtime "
-                            f"evidence; citing a receipt for {candidate.name} would satisfy it"
-                        )
-                    else:
-                        unreported.append(f"H-{item.id}: no receipt-backed findings submitted")
-            if unreported:
-                raise ValueError(
-                    "REPORTING cannot close: validated hypotheses without a receipt-backed "
-                    "finding: "
-                    + "; ".join(unreported)
-                    + ". Submit findings whose receipts authenticate at least one "
-                    "runtime-evidence path."
-                )
-            if len(reported_proofs) < len(validated):
-                raise ValueError(
-                    f"REPORTING cannot close: {len(validated)} Validated hypotheses but only "
-                    f"{len(reported_proofs)} finding(s) submitted in evidence/findings.jsonl. "
-                    "Submit one standalone finding per distinct validated flaw instead of "
-                    "sharing one finding's receipt across multiple hypotheses."
-                )
-        scope_path = engagement / "scope" / "scope.yaml"
-        scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
-        if isinstance(scope_data, dict) and (
-            (scope_data.get("engagement") or {}).get("audit_mode") is True
-        ):
-            proof_commands: list[str] = []
-            unreceipted: list[str] = []
-            for entry in history.load_history(engagement):
-                entry_phase = canonical_phase_key(entry.phase)
-                if entry_phase in _LATER_PROOF_PHASES or (
-                    entry_phase == "VULN_RESEARCH" and bool(entry.receipt)
-                ):
-                    proof_commands.append(entry.command)
-                elif entry_phase == "VULN_RESEARCH":
-                    unreceipted.append(entry.command)
-            if not proof_commands:
-                if unreceipted:
-                    command = unreceipted[-1]
-                    remedy = (
-                        f"Record a trusting receipt for validation command {command!r} "
-                        "(run it under VULN_RESEARCH) — its output is already cited by "
-                        "the findings."
+    if close_errors:
+        raise ValueError(
+            "VULN_RESEARCH cannot close — fix ALL of the following (they are listed "
+            "together so you can resolve them in one pass):\n  - " + "\n  - ".join(close_errors)
+        )
+
+
+def _validate_reporting_exit(engagement: Path, board: list[Any]) -> None:
+    validated = [item for item in board if item.canonical_status() == "Validated"]
+    if validated:
+        reported_proofs: dict[str, set[Path]] = {}
+        for record in findings.load_findings(engagement):
+            finding_id = str(record.get("finding_id") or "<unknown>")
+            proof_paths: set[Path] = set()
+            for receipt_path in record["receipt_paths"]:
+                try:
+                    _, evidence = findings.verify_finding_receipt(engagement, receipt_path)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"finding {record['finding_id']} cites a receipt that does not "
+                        f"authenticate its evidence: {exc}"
+                    ) from exc
+                proof_paths.add((engagement / receipt_path).resolve())
+                proof_paths.update(evidence.authenticated)
+            reported_proofs[finding_id] = proof_paths
+        unreported = []
+        for item in validated:
+            evidence_paths = {
+                (engagement / value.strip()).resolve()
+                for value in item.runtime_evidence.split(",")
+                if value.strip()
+            }
+            if not evidence_paths:
+                unreported.append(f"H-{item.id} (no runtime evidence recorded)")
+                continue
+            for proof_paths in reported_proofs.values():
+                if evidence_paths & proof_paths:
+                    break  # a finding authenticates at least one runtime-evidence path
+            else:
+                if reported_proofs:
+                    first_id, first_proof = next(iter(reported_proofs.items()))
+                    candidate = min(evidence_paths - first_proof)
+                    unreported.append(
+                        f"H-{item.id}: finding {first_id} cites none of its runtime "
+                        f"evidence; citing a receipt for {candidate.name} would satisfy it"
                     )
                 else:
-                    remedy = (
-                        "Run a proof-capture command under EXPLOITATION (or a later "
-                        "phase), or under VULN_RESEARCH with a trusting receipt."
-                    )
-                raise ValueError(
-                    "REPORTING cannot close: no receipt-backed proof command was executed in "
-                    f"VULN_RESEARCH, EXPLOITATION, or a later phase. {remedy}"
-                )
-        reactivated_deferred = [
-            str(item["id"])
-            for item in deferred.load_deferred_records(engagement)
-            if item.get("status") == "reactivated"
-        ]
-        if reactivated_deferred:
+                    unreported.append(f"H-{item.id}: no receipt-backed findings submitted")
+        if unreported:
             raise ValueError(
-                "REPORTING cannot close: reactivated deferred items remain unresolved: "
-                + ", ".join(reactivated_deferred)
-                + ". Complete their queued PTT tasks and resolve them via violin_manage_deferred."
+                "REPORTING cannot close: validated hypotheses without a receipt-backed "
+                "finding: "
+                + "; ".join(unreported)
+                + ". Submit findings whose receipts authenticate at least one "
+                "runtime-evidence path."
             )
+        if len(reported_proofs) < len(validated):
+            raise ValueError(
+                f"REPORTING cannot close: {len(validated)} Validated hypotheses but only "
+                f"{len(reported_proofs)} finding(s) submitted in evidence/findings.jsonl. "
+                "Submit one standalone finding per distinct validated flaw instead of "
+                "sharing one finding's receipt across multiple hypotheses."
+            )
+    scope_path = engagement / "scope" / "scope.yaml"
+    scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
+    if isinstance(scope_data, dict) and (
+        (scope_data.get("engagement") or {}).get("audit_mode") is True
+    ):
+        proof_commands: list[str] = []
+        unreceipted: list[str] = []
+        for entry in history.load_history(engagement):
+            entry_phase = canonical_phase_key(entry.phase)
+            if entry_phase in _LATER_PROOF_PHASES or (
+                entry_phase == "VULN_RESEARCH" and bool(entry.receipt)
+            ):
+                proof_commands.append(entry.command)
+            elif entry_phase == "VULN_RESEARCH":
+                unreceipted.append(entry.command)
+        if not proof_commands:
+            if unreceipted:
+                command = unreceipted[-1]
+                remedy = (
+                    f"Record a trusting receipt for validation command {command!r} "
+                    "(run it under VULN_RESEARCH) — its output is already cited by "
+                    "the findings."
+                )
+            else:
+                remedy = (
+                    "Run a proof-capture command under EXPLOITATION (or a later "
+                    "phase), or under VULN_RESEARCH with a trusting receipt."
+                )
+            raise ValueError(
+                "REPORTING cannot close: no receipt-backed proof command was executed in "
+                f"VULN_RESEARCH, EXPLOITATION, or a later phase. {remedy}"
+            )
+    reactivated_deferred = [
+        str(item["id"])
+        for item in deferred.load_deferred_records(engagement)
+        if item.get("status") == "reactivated"
+    ]
+    if reactivated_deferred:
+        raise ValueError(
+            "REPORTING cannot close: reactivated deferred items remain unresolved: "
+            + ", ".join(reactivated_deferred)
+            + ". Complete their queued PTT tasks and resolve them via violin_manage_deferred."
+        )
+
+
+_PHASE_EXIT_VALIDATORS: dict[str, Callable[[Path, list[Any]], None]] = {
+    "RECON": _validate_recon_exit,
+    "VULN_RESEARCH": _validate_vuln_research_exit,
+    "REPORTING": _validate_reporting_exit,
+}
+
+
+def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
+    """Block phase completion while required evidence or dispositions are incomplete."""
+    if status != "[x]":
+        return
+    task = next(
+        (item for item in ptt.parse_ptt(engagement / "state" / "ptt.md") if item.id == task_id),
+        None,
+    )
+    if task is None:
+        raise ValueError(f"PTT task {task_id!r} is missing")
+    phase = ptt.normalize_phase(task.phase)
+    validator = _PHASE_EXIT_VALIDATORS.get(phase.value)
+    if validator is None:
+        return
+    board = hypotheses.parse_hypotheses(engagement / "hypotheses.md")
+    validator(engagement, board)
 
 
 def _methodology_gate_errors(
@@ -590,11 +598,7 @@ def _methodology_gate_errors(
     *,
     expansion: DepthExpansionResult | None = None,
 ) -> list[str]:
-    """Return every methodology-gate close failure as a list (empty = pass).
-
-    Refactored from _validate_methodology_gates so the phase-exit gate can
-    surface ALL missing preconditions in one error instead of one at a time.
-    """
+    """Return every methodology-gate close failure as a list (empty = pass)."""
     resolved_expansion = (
         expansion
         if expansion is not None
@@ -622,7 +626,9 @@ def _methodology_gate_errors(
             "      status: blocked\n"
             "      evidence_or_reason: 'guard blocked referral param enumeration out of scope'"
         ]
-    gates = yaml.safe_load(gates_path.read_text(encoding="utf-8"))
+    gates, gates_err = _safe_load_yaml(gates_path, "state/methodology-gates.yaml")
+    if gates_err is not None:
+        return [gates_err]
     entries = gates.get("gates") if isinstance(gates, dict) else None
     if not isinstance(entries, dict) or not entries:
         return ["methodology gates must contain a non-empty 'gates:' mapping"]

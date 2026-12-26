@@ -407,6 +407,28 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
         return _create_task_unlocked(path, task_id, title, phase, note)
 
 
+def allocate_and_create_task(
+    path: Path, base_id: str, title: str, phase: str, note: str = ""
+) -> PttTask:
+    """Atomically allocate a free ``PT-`` task ID derived from ``base_id`` and insert it."""
+    if not _TASK_ID_RE.fullmatch(base_id):
+        raise ValueError("task id must use the PT- prefix")
+    normalize_phase(phase)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_file(path):
+        existing_ids = {task.id for task in _parse_ptt_unlocked(path)}
+        candidate = base_id
+        if candidate in existing_ids:
+            for suffix in range(2, len(existing_ids) + 3):
+                trial = f"{base_id}-{suffix}"
+                if trial not in existing_ids:
+                    candidate = trial
+                    break
+            else:
+                raise RuntimeError(f"unable to allocate unique PTT task ID for {base_id}")
+        return _create_task_unlocked(path, candidate, title, phase, note)
+
+
 _SUMMARY_BULLET_RE = re.compile(
     r"^(?P<prefix>\s*-\s*)(?P<status>\[[ x~!-]\])(?P<rest>\s+(?P<id>PT-[\w-]+)\b.*)"
 )
