@@ -643,7 +643,11 @@ def _dynamic_alg_none_bearer(command: str) -> bool:
     for segment in segments:
         assignments.update(segment.assignments)
     for token in bearer_tokens:
-        resolved = string.Template(token).safe_substitute(assignments).strip()
+        resolved = token.strip().strip("\"'")
+        # Resolve one level of indirection when a token variable wraps "$H.$P."
+        # without expanding $(...) expressions whose bodies contain dots.
+        if re.fullmatch(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?", resolved):
+            resolved = string.Template(resolved).safe_substitute(assignments).strip().strip("\"'")
         if resolved.startswith("$(") and resolved.endswith(")"):
             inner_segments = parse_bash_segments(resolved[2:-1])
             if any(
@@ -681,6 +685,12 @@ def _dynamic_alg_none_bearer(command: str) -> bool:
             if any(
                 python_builds_alg_none_jwt(code)[0]
                 for code in _inline_python_snippets(parse_bash_segments(header_src))
+            ):
+                return True
+            if re.search(
+                r"""\b(?:printf|echo)\b.*["']alg["']\s*:\s*["']none["'].*\|\s*base64\b""",
+                header_src,
+                re.I,
             ):
                 return True
     return False

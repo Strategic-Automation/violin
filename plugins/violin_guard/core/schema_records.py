@@ -100,9 +100,10 @@ class DispositionEntryInputModel(BaseModel):
     result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
         default=None,
         description=(
-            "Optional outcome classification ('positive', 'negative', 'inconclusive', or 'failed'). "
-            "'inconclusive' and 'failed' cannot close an obligation; 'negative' triggers "
-            "confidence-gate validation."
+            "Outcome classification ('positive', 'negative', 'inconclusive', or 'failed'). "
+            "Required when closing any 'component:*' coverage cell with status='tested'; "
+            "'inconclusive' and 'failed' cannot close an obligation; 'negative' requires "
+            "negative_confidence."
         ),
     )
     negative_confidence: NegativeConfidenceModel | None = Field(
