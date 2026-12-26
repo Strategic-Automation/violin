@@ -107,7 +107,7 @@ def test_execute_code_abandon_mid_prepare_never_registers_receipt(
     abandoned_reasons: list[tuple[str, str]] = []
     receipt_path = str(tmp_path / "mid-prepare-receipt.json")
 
-    def slow_prepare(_code):
+    def slow_prepare(_code, **_kwargs):
         assert not hooks._EXECUTE_CODE_RECEIPTS_LOCK.locked(), (
             "_EXECUTE_CODE_RECEIPTS_LOCK must not be held during prepare_execution"
         )
