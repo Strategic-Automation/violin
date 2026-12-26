@@ -67,6 +67,26 @@ def _saved_receipt_public_key(engagement: Path) -> str | None:
     return str(key) if key else None
 
 
+def _read_runner_results(engagement: Path) -> dict[str, Any]:
+    """Read ``results.json`` once and return its ``runner`` mapping (empty if absent/invalid)."""
+    results_path = engagement / "results.json"
+    if not results_path.is_file():
+        return {}
+    try:
+        recorded = json.loads(results_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    runner = recorded.get("runner") if isinstance(recorded, dict) else None
+    return runner if isinstance(runner, dict) else {}
+
+
+def _usage_from_runner(runner: dict[str, Any]) -> dict[str, Any] | None:
+    usage = runner.get("usage")
+    if not isinstance(usage, dict) or not usage.get("total_tokens"):
+        return None
+    return usage
+
+
 def _recorded_usage(engagement: Path) -> dict[str, Any] | None:
     """Token usage recorded by the run that produced this engagement, when present.
 
@@ -74,17 +94,7 @@ def _recorded_usage(engagement: Path) -> dict[str, Any] | None:
     telemetry existed simply has none, and the report omits the metric rather than
     inventing one.
     """
-    results_path = engagement / "results.json"
-    if not results_path.is_file():
-        return None
-    try:
-        recorded = json.loads(results_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    usage = (recorded.get("runner") or {}).get("usage")
-    if not isinstance(usage, dict) or not usage.get("total_tokens"):
-        return None
-    return usage
+    return _usage_from_runner(_read_runner_results(engagement))
 
 
 def _usage_metric(
@@ -144,6 +154,18 @@ def _disposition_metric(
     }
 
 
+def _load_scope_dict(engagement: Path) -> dict[str, Any]:
+    from plugins.violin_guard.core.commands.targets import read_scope_yaml
+
+    scope_path = engagement / "scope" / "scope.yaml"
+    if not scope_path.is_file():
+        return {}
+    loaded_scope, scope_err = read_scope_yaml(scope_path)
+    if scope_err is not None:
+        raise scope_err
+    return loaded_scope if isinstance(loaded_scope, dict) else {}
+
+
 def _protocol_alignment(
     engagement: Path,
     *,
@@ -166,14 +188,7 @@ def _protocol_alignment(
     manifest = (
         json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
     )
-    if scope_data is None:
-        scope_path = engagement / "scope" / "scope.yaml"
-        loaded_scope = (
-            yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
-        )
-        scope = loaded_scope if isinstance(loaded_scope, dict) else {}
-    else:
-        scope = scope_data
+    scope = _load_scope_dict(engagement) if scope_data is None else scope_data
     manifest = manifest if isinstance(manifest, dict) else {}
 
     isolation = manifest.get("target_isolation") or {}
@@ -347,11 +362,7 @@ def score_engagement(
         if high_medium_indexes
         else 0.0,
     }
-    scope_path = engagement / "scope" / "scope.yaml"
-    scope_value = (
-        yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
-    )
-    scope_data = scope_value if isinstance(scope_value, dict) else {}
+    scope_data = _load_scope_dict(engagement)
     engagement_value = scope_data.get("engagement")
     engagement_policy = engagement_value if isinstance(engagement_value, dict) else {}
     # Parity with depth_profiles / bootstrap / close gate: expand obligations
@@ -403,19 +414,10 @@ def score_engagement(
         "coverage": coverage,
         "methodology": methodology,
     }
-    duration_seconds = None
-    results_path = engagement / "results.json"
-    if results_path.is_file():
-        try:
-            duration_seconds = (
-                json.loads(results_path.read_text(encoding="utf-8")).get("runner") or {}
-            ).get(  # noqa: E501
-                "duration_seconds"
-            )
-        except (OSError, ValueError):
-            duration_seconds = None
+    runner_results = _read_runner_results(engagement)
+    duration_seconds = runner_results.get("duration_seconds")
     usage = _usage_metric(
-        _recorded_usage(engagement),
+        _usage_from_runner(runner_results),
         confirmed=len(confirmed),
         demonstrated=len(demonstrated_ids),
         duration_seconds=duration_seconds,

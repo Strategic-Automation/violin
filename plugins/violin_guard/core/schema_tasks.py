@@ -227,7 +227,7 @@ class HypothesisBatchItemModel(BaseModel):
 
     @field_validator("vuln_class", mode="after")
     @classmethod
-    def _normalise_vuln_class(cls, value: str) -> str:
+    def _normalize_vuln_class(cls, value: str) -> str:
         """Map a human-readable vuln_class to its canonical route key."""
         canonical = _normalize(value)
         if not canonical:

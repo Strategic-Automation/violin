@@ -166,7 +166,7 @@ def test_profile_provider_context_writes_only_selected_key_and_cleans_up(
     profile.mkdir(parents=True)
     calls: list[list[str]] = []
     monkeypatch.setattr(
-        "benchmark.run.subprocess.run",
+        "benchmark.runtime.subprocess.run",
         lambda cmd, **_kw: calls.append(cmd),
     )
     args = parse_args(["--provider", "openrouter", "--model", "deepseek/deepseek-v4.1-flash"])

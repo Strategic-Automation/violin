@@ -15,7 +15,7 @@ from ..core.commands.targets import (
     is_research_host,
     normalize_target,
 )
-from ..core.engagement import bootstrap, ptt, state
+from ..core.engagement import bootstrap, ptt, sessions, state
 from ..core.engagement.phases import Phase, normalize_phase, suppresses_heartbeat
 from ..core.evidence import history as history_mod
 from ..core.results import GuardResult
@@ -47,6 +47,8 @@ class CheckCommandArgs:
     scope: str = ""
     target: str | None = None
     session_id: str | None = None
+    trusted_session_id: str | None = None
+    lane_id: str = state.DEFAULT_LANE
     account_sync: bool = True
     hypothesis_id: str | None = None
     is_burst: bool = False
@@ -109,6 +111,7 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         args.command,
         args.target,
         allow_research_primary=research_primary,
+        scope_data=scope_result.scope_data if scope_result.scope_data is not None else None,
     )
     result.errors.extend(target_result.errors)
     result.warnings.extend(target_result.warnings)
@@ -138,10 +141,26 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
     # 3. Session identity gate — resolve the hook-recorded session identity only.
     # args.session_id is a transport echo the model can read from
     # violin_status.skill.session_id, so a caller-supplied value must not satisfy
-    # the binding gate on its own; the runtime hook records the authoritative id
-    # (state.resolve_session_id with no caller fallback).
-    session_id = state.resolve_session_id(eng_dir)
-    if not session_id:
+    # the binding gate on its own; only the runtime-recorded parent id or a
+    # runtime-supplied trusted_session_id verified against parent/child lineage
+    # is accepted.
+    parent_session_id = state.resolve_session_id(eng_dir)
+    lane_id = str(args.lane_id or state.DEFAULT_LANE).strip() or state.DEFAULT_LANE
+    candidate_trusted = str(args.trusted_session_id or "").strip()
+    if candidate_trusted:
+        if candidate_trusted == parent_session_id or sessions.is_child_session(
+            eng_dir, candidate_trusted
+        ):
+            session_id = candidate_trusted
+        else:
+            session_id = ""
+            result.add_error(
+                "session_id is not recognized for this engagement — invoke through the "
+                "Hermes lifecycle with the authoritative parent or registered child session_id."
+            )
+    else:
+        session_id = parent_session_id
+    if not session_id and not candidate_trusted:
         result.add_error(
             "session_id is required for the skill receipt gate — no runtime session "
             "identity is recorded; invoke through the Hermes lifecycle so the hook "
@@ -167,7 +186,7 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
                 "or create one with a new id, title, and phase before executing this command."
             )
         if active_task:
-            bound = get_binding(eng_dir, active_task.id) or {}
+            bound = get_binding(eng_dir, active_task.id, session_id or None) or {}
             bound_hyp = str(bound.get("hypothesis_id") or "").strip().upper()
             if bound_hyp:
                 active_task_hyp_id = bound_hyp if bound_hyp.startswith("H-") else f"H-{bound_hyp}"
@@ -183,14 +202,14 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         result.add_hint(
             "semantic anti-stuck lock active: five evidence-poor reviews suggest the "
             "current technique is not yielding fresh evidence. To clear it: record a "
-            "research attempt (violin_record_hypothesis ... research_attempted='true') "
+            "research attempt (violin_record_hypothesis ... research_attempted=true) "
             "whose next_technique differs from the current one, or pass non-empty new "
             "evidence_paths on your next violin_review_batch call. "
             "This is a hint — execution is still allowed."
         )
 
     # 5. History staleness (duplicate detection)
-    pending = state.get_pending_sync(str(eng_dir)) or {}
+    pending = state.get_pending_sync(str(eng_dir), lane_id=lane_id) or {}
     pending_commands = {str(item.get("command") or "") for item in pending.get("commands") or []}
     try:
         h_errors, h_warnings, h_infos = history_mod.check_history_staleness(
@@ -212,6 +231,7 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         match_command_target=not research_primary,
         is_burst=args.is_burst or bool(pending),
         task_id=active_task.id if active_task else None,
+        scope_data=scope_result.scope_data if scope_result.scope_data is not None else None,
     )
     result.errors.extend(hyp_result.errors)
     result.warnings.extend(hyp_result.warnings)
@@ -220,13 +240,13 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
 
     # 7-8. Target execution accounting.
     if args.account_sync:
-        if state.has_reserved_sync_credit(eng_dir):
+        if state.has_reserved_sync_credit(eng_dir, lane_id=lane_id):
             result.add_error(
                 "sync reservation still awaiting execution accounting; finish the burst or recover it with violin_exec_status"
             )
-        sync_pending = state.get_pending_sync(str(eng_dir))
+        sync_pending = state.get_pending_sync(str(eng_dir), lane_id=lane_id)
         if sync_pending:
-            credit = state.sync_credit_remaining(str(eng_dir), phase.value)
+            credit = state.sync_credit_remaining(str(eng_dir), phase.value, lane_id=lane_id)
             last_command = (sync_pending.get("commands") or [{}])[-1].get(
                 "command", sync_pending.get("command", "prior command")
             )
@@ -243,7 +263,7 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
                     f"(phase: {sync_pending.get('phase')}); {credit} credit(s) remain"
                 )
 
-        credit = state.sync_credit_remaining(str(eng_dir), phase.value)
+        credit = state.sync_credit_remaining(str(eng_dir), phase.value, lane_id=lane_id)
         credit_limit = int(
             (sync_pending or {}).get("credit_limit") or state.sync_credit_limit(phase.value)
         )

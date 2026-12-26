@@ -4,18 +4,26 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..core.engagement import ptt, state
+from ..core.engagement import ptt, sessions, state
 from ..core.evidence.history import history_contains
 from .base import _running_background_command
 
 
 def resolve_lane_id(args: dict[str, Any], kwargs: dict[str, Any]) -> str:
-    """Resolve the caller's lane, preferring trusted ``kwargs`` over request args."""
-    for source in (kwargs, args):
-        if isinstance(source, dict) and source.get("lane_id") is not None:
-            value = str(source.get("lane_id")).strip()
+    """Resolve the caller's lane strictly from trusted runtime ``kwargs``.
+
+    Never trusts model-controlled ``args["lane_id"]`` so a child session cannot
+    impersonate the default or another worker's lane.
+    """
+    if isinstance(kwargs, dict):
+        if kwargs.get("lane_id") is not None:
+            value = str(kwargs.get("lane_id")).strip()
             if value:
                 return value
+        trusted_session = str(kwargs.get("session_id") or "").strip()
+        eng_dir = str((args or {}).get("eng_dir") or "").strip()
+        if trusted_session and eng_dir:
+            return sessions.lane_for_session(eng_dir, trusted_session)
     return state.DEFAULT_LANE
 
 

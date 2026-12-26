@@ -87,7 +87,7 @@ def _require_lane_sync(runtime: RuntimeState, lane_id: str) -> SyncState:
     if sync is None:
         raise ValueError(
             f"lane {normalize_lane(lane_id)!r} is not registered; "
-            "register it with violin_lane_register before reserving sync credit"
+            "spawn it with violin_worker_spawn before reserving sync credit"
         )
     return sync
 

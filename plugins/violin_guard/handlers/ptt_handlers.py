@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
-from ..core.engagement.depth_profiles import load_assessment_depth
-from ..core.engagement.disposition_policy import (
-    _extract_evidence_tokens,
-    evaluate_negative_confidence,
-)
+from ..core.engagement.disposition_policy import _extract_evidence_tokens
+from ..core.engagement.openapi_inventory import schema_family_lanes
 from ..core.engagement.phases import requires_hypothesis
 from ..core.skills.skill_policy import routable_context
 from ..core.skills.skill_receipts import bind_task
@@ -27,6 +25,8 @@ from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
+    attach_deferred_surfacing,
+    check_negative_confidence_for_close,
     pending_close_errors,
     recon_exit_missing,
 )
@@ -36,6 +36,21 @@ from .ptt_rebind import (
 from .ptt_review import (
     handle_review_batch,
 )
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class _ValidatedPttInput(NamedTuple):
+    """Normalized inputs for ``violin_record_ptt`` (NamedTuple preserves 8-tuple unpacking)."""
+
+    task: str
+    note: str
+    skill: str
+    technique: str
+    phase: ptt.Phase
+    hypothesis_id: str
+    vulnerability_class: str
+    candidate_source: str
 
 
 def _start_ptt_task_payload(
@@ -173,7 +188,7 @@ def _validate_record_ptt_inputs(
     pending: dict[str, Any] | None,
     *,
     validate_phase_exit: bool = True,
-):
+) -> _ValidatedPttInput:
     """Validate preconditions and return normalized phase and hypothesis details.
 
     ``validate_phase_exit=False`` skips the supersession gate; the caller's pre-lock
@@ -230,15 +245,15 @@ def _validate_record_ptt_inputs(
             candidate_source=candidate_source,
             activate_child=(requested_status == "[~]"),
         )
-        return (
-            task,
-            note,
-            skill,
-            technique,
-            ptt.normalize_phase(plan.target_phase),
-            hypothesis_id,
-            plan.vulnerability_class,
-            plan.candidate_source,
+        return _ValidatedPttInput(
+            task=task,
+            note=note,
+            skill=skill,
+            technique=technique,
+            phase=ptt.normalize_phase(plan.target_phase),
+            hypothesis_id=hypothesis_id,
+            vulnerability_class=plan.vulnerability_class,
+            candidate_source=plan.candidate_source,
         )
 
     active = ptt.find_active_task(doc)
@@ -279,7 +294,16 @@ def _validate_record_ptt_inputs(
     if not skill:
         raise ValueError("skill and technique are required before a PTT update")
 
-    return task, note, skill, technique, phase, hypothesis_id, vulnerability_class, candidate_source
+    return _ValidatedPttInput(
+        task=task,
+        note=note,
+        skill=skill,
+        technique=technique,
+        phase=phase,
+        hypothesis_id=hypothesis_id,
+        vulnerability_class=vulnerability_class,
+        candidate_source=candidate_source,
+    )
 
 
 def _prepare_record_ptt_delivery(
@@ -350,7 +374,8 @@ def _attach_recommended_lanes(
         # Name the missing recon categories at activation, not at a failed close.
         try:
             missing = recon_exit_missing(Path(eng_dir))
-        except Exception:
+        except Exception as exc:
+            _LOGGER.warning("failed to compute recon exit hints for %s: %s", eng_dir, exc)
             return
         if missing:
             payload["exit_requirements"] = missing
@@ -364,7 +389,6 @@ def _attach_recommended_lanes(
         return
     try:
         from ..core.engagement.component_inventory import discover_component_lanes
-        from ..orchestrator import schema_family_lanes
 
         root = Path(eng_dir)
         lanes = schema_family_lanes(root)
@@ -373,7 +397,8 @@ def _attach_recommended_lanes(
             # OpenAPI apps already carry per-family api lanes; drop redundant generic api ones.
             component_lanes = [lane for lane in component_lanes if lane.get("layer") != "api"]
         lanes.extend(component_lanes)
-    except Exception:
+    except Exception as exc:
+        _LOGGER.warning("failed to compute recommended lanes for %s: %s", eng_dir, exc)
         return
     if lanes:
         payload["recommended_lanes"] = lanes
@@ -397,15 +422,7 @@ def _attach_deferred_surfacing(
     eval_result: dict[str, Any] | None = None,
 ) -> None:
     """Attach newly reactivated/blocked or pending-reactivated deferral notices to payload."""
-    reactivated = list((eval_result or {}).get("reactivated") or [])
-    blocked = list((eval_result or {}).get("blocked") or [])
-    summary = deferred.deferred_status_summary(eng_dir)
-    if reactivated or blocked or summary["reactivated_count"] > 0:
-        payload["deferred_reactivations"] = {
-            "newly_reactivated": reactivated,
-            "newly_blocked": blocked,
-            "summary": summary,
-        }
+    attach_deferred_surfacing(payload, eng_dir, eval_result)
 
 
 def _apply_ptt_task_transition(
@@ -466,13 +483,12 @@ def _apply_ptt_task_transition(
         if same_phase_queued:
             ptt.update_task(ptt_file, task, status, note)
             return {"task_id": task, "task_closed": True}
-        if status == "[x]" and (result_disposition is not None or negative_confidence is not None):
-            depth = load_assessment_depth(_eng_path(eng_dir))
-            conf_errors = evaluate_negative_confidence(
+        if status == "[x]":
+            conf_errors = check_negative_confidence_for_close(
+                _eng_path(eng_dir),
                 task,
                 result_disposition=result_disposition,
                 negative_confidence=negative_confidence,
-                require_corroboration=(depth == "deep"),
             )
             if conf_errors:
                 raise ValueError(

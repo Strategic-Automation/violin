@@ -205,9 +205,9 @@ def test_posix_ip_route_json_and_text_fallback_with_zero_sockets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _forbid_network_sockets(monkeypatch)
-    monkeypatch.setattr("plugins.violin_guard.core.commands.targets.os.name", "posix")
+    monkeypatch.setattr("plugins.violin_guard.core.commands.route_diagnostics.os.name", "posix")
     monkeypatch.setattr(
-        "plugins.violin_guard.core.commands.targets.shutil.which",
+        "plugins.violin_guard.core.commands.route_diagnostics.shutil.which",
         lambda exe: "/sbin/ip" if exe == "ip" else None,
     )
 
@@ -230,7 +230,9 @@ def test_posix_ip_route_json_and_text_fallback_with_zero_sockets(
             stderr="",
         )
 
-    monkeypatch.setattr("plugins.violin_guard.core.commands.targets.subprocess.run", _fake_json_run)
+    monkeypatch.setattr(
+        "plugins.violin_guard.core.commands.route_diagnostics.subprocess.run", _fake_json_run
+    )
     ipv6_route = lookup_local_route("https://[2001:db8::10]:443/api")
     assert commands_seen[-1] == ["/sbin/ip", "-j", "route", "get", "2001:db8::10"]
     assert ipv6_route["available"] is True
@@ -249,7 +251,8 @@ def test_posix_ip_route_json_and_text_fallback_with_zero_sockets(
         )
 
     monkeypatch.setattr(
-        "plugins.violin_guard.core.commands.targets.subprocess.run", _fake_text_fallback_run
+        "plugins.violin_guard.core.commands.route_diagnostics.subprocess.run",
+        _fake_text_fallback_run,
     )
     ipv4_route = lookup_local_route("10.10.10.10")
     assert ipv4_route["available"] is True
@@ -262,9 +265,9 @@ def test_windows_netroute_and_route_print_fallback_with_zero_sockets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _forbid_network_sockets(monkeypatch)
-    monkeypatch.setattr("plugins.violin_guard.core.commands.targets.os.name", "nt")
+    monkeypatch.setattr("plugins.violin_guard.core.commands.route_diagnostics.os.name", "nt")
     monkeypatch.setattr(
-        "plugins.violin_guard.core.commands.targets.shutil.which",
+        "plugins.violin_guard.core.commands.route_diagnostics.shutil.which",
         lambda exe: f"C:\\Windows\\System32\\{exe}.exe" if exe in {"powershell", "route"} else None,
     )
 
@@ -291,7 +294,7 @@ def test_windows_netroute_and_route_print_fallback_with_zero_sockets(
         )
 
     monkeypatch.setattr(
-        "plugins.violin_guard.core.commands.targets.subprocess.run", _fake_win_netroute
+        "plugins.violin_guard.core.commands.route_diagnostics.subprocess.run", _fake_win_netroute
     )
     ps_route = lookup_local_route("10.10.10.10")
     assert ps_route["available"] is True
@@ -315,7 +318,8 @@ def test_windows_netroute_and_route_print_fallback_with_zero_sockets(
         )
 
     monkeypatch.setattr(
-        "plugins.violin_guard.core.commands.targets.subprocess.run", _fake_route_print_fallback
+        "plugins.violin_guard.core.commands.route_diagnostics.subprocess.run",
+        _fake_route_print_fallback,
     )
     fallback_route = lookup_local_route("10.10.10.10")
     assert fallback_route["available"] is True
@@ -331,7 +335,9 @@ def test_hostname_lookup_skips_subprocess_to_avoid_dns_traffic(
     def _no_subprocess(*args, **kwargs):  # pragma: no cover - must never be called
         raise AssertionError("OS route command must not run on non-IP hostnames")
 
-    monkeypatch.setattr("plugins.violin_guard.core.commands.targets.subprocess.run", _no_subprocess)
+    monkeypatch.setattr(
+        "plugins.violin_guard.core.commands.route_diagnostics.subprocess.run", _no_subprocess
+    )
     result = lookup_local_route("target.internal.example")
     assert result["available"] is False
     assert result["address_family"] is None
@@ -359,7 +365,7 @@ def test_target_args_model_and_handlers_expose_callback_diagnostics(
         )
 
     monkeypatch.setattr(
-        "plugins.violin_guard.core.commands.targets.lookup_local_route",
+        "plugins.violin_guard.core.commands.route_diagnostics.lookup_local_route",
         lambda dest, **kwargs: {
             "available": True,
             "destination": dest,

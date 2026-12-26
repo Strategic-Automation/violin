@@ -1,0 +1,169 @@
+"""Scope YAML loading, structural validation, and ROE phase authorization.
+
+Placed under ``core/engagement/`` (re-exported by ``gates/scope_gate.py``) so
+core engagement modules such as ``deferred.py`` never import upward into
+``gates/``. ``scope_policy.py`` remains a pure leaf module with zero dependency
+on ``depth_profiles.py``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..commands.targets import read_scope_yaml
+from ..results import GuardResult
+from .depth_profiles import resolve_assessment_depth
+from .phases import Phase
+from .scope_policy import (
+    ACTION_PHASES as _ACTION_PHASES,
+)
+from .scope_policy import (
+    PHASE_ACTIONS as _PHASE_ACTIONS,
+)
+from .scope_policy import (
+    action_key as _action_key,
+)
+from .scope_policy import (
+    has_declared_targets,
+    roe_action_sets,
+)
+
+
+@dataclass
+class ScopeResult(GuardResult):
+    scope_data: dict[str, Any] | None = None
+
+
+def load_scope(scope_path: Path) -> dict[str, Any]:
+    """Read a scope mapping or raise a user-facing validation error."""
+    if not scope_path.exists():
+        raise ValueError(f"scope file not found: {scope_path}")
+    data, exc = read_scope_yaml(scope_path)
+    if exc is not None:
+        raise ValueError(f"scope.yaml parse error: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("scope.yaml root must be a mapping")
+    return data
+
+
+def validate_scope(scope_path: Path) -> ScopeResult:
+    """Validate scope.yaml structure and required fields."""
+    result = ScopeResult()
+    try:
+        data = load_scope(scope_path)
+    except ValueError as exc:
+        result.add_error(str(exc))
+        return result
+
+    for section in ("targets", "rules_of_engagement", "engagement"):
+        if section not in data:
+            result.add_error(f"scope.yaml missing required section: {section}")
+
+    parties = data.get("authorized_parties")
+    if not isinstance(parties, list) or not any(str(item).strip() for item in parties):
+        result.add_error("scope.authorized_parties must be a non-empty list")
+    authorisation = data.get("authorisation")
+    if not isinstance(authorisation, dict) or authorisation.get("confirmed") is not True:
+        result.add_error("scope.authorisation.confirmed must be true before target execution")
+
+    targets = data.get("targets", {})
+    if not isinstance(targets, dict):
+        result.add_error("scope.targets must be a mapping")
+    elif not has_declared_targets(data):
+        result.add_error(
+            "scope.targets must contain at least one IP, CIDR, domain, hostname, URL, or role"
+        )
+
+    assessment_hosts = data.get("assessment_hosts", {}) or {}
+    if not isinstance(assessment_hosts, dict):
+        result.add_error("scope.assessment_hosts must be a mapping when present")
+    else:
+        callback_hosts = assessment_hosts.get("callback_hosts", []) or []
+        if not isinstance(callback_hosts, list) or any(
+            not isinstance(item, str) or not item.strip() for item in callback_hosts
+        ):
+            result.add_error("scope.assessment_hosts.callback_hosts must be a list of hosts/IPs")
+
+    roe = data.get("rules_of_engagement", {})
+    allowed_actions = roe.get("allowed_actions") if isinstance(roe, dict) else None
+    if not isinstance(allowed_actions, list) or not any(
+        str(item).strip() for item in allowed_actions
+    ):
+        result.add_error("scope.rules_of_engagement.allowed_actions must be a non-empty list")
+
+    engagement = data.get("engagement", {})
+    if isinstance(engagement, dict) and "date" not in engagement:
+        result.add_warning("scope.engagement.date missing (will be set on init)")
+    try:
+        resolve_assessment_depth(data)
+    except ValueError as exc:
+        result.add_error(f"scope.engagement.assessment_depth invalid: {exc}")
+
+    result.scope_data = data
+    return result
+
+
+def accepted_action_aliases(phase: Phase) -> list[str]:
+    """Return the exact documented spellings accepted for one phase."""
+    return sorted(_PHASE_ACTIONS[phase])
+
+
+def map_scope_actions(items: Any) -> tuple[dict[str, str], list[str]]:
+    """Map exact scope actions to phases and retain unrecognized entries."""
+    recognized: dict[str, str] = {}
+    unknown: list[str] = []
+    for item in items if isinstance(items, list) else []:
+        mapped = _ACTION_PHASES.get(_action_key(item))
+        if mapped is None:
+            unknown.append(str(item))
+        else:
+            recognized[str(item)] = mapped.value
+    return recognized, unknown
+
+
+def _is_action_permitted(allowed_items: Any, accepted: set[str]) -> bool:
+    return any(_action_key(item) in accepted for item in allowed_items)
+
+
+def check_scope_authorization(scope: dict[str, Any] | None, phase: Phase) -> ScopeResult:
+    """Ensure the approved rules of engagement allow the requested phase."""
+    result = ScopeResult()
+    if not isinstance(scope, dict):
+        return result
+    roe = scope.get("rules_of_engagement") or {}
+    raw_allowed = roe.get("allowed_actions", []) or []
+    _, forbidden = roe_action_sets(scope)
+    actions = _PHASE_ACTIONS[phase]
+    accepted = {_action_key(action) for action in actions}
+    if forbidden & accepted:
+        result.add_error(
+            f"phase {phase.value} conflicts with scope.rules_of_engagement.forbidden_actions"
+        )
+    if not _is_action_permitted(raw_allowed, accepted):
+        allowed_options = accepted_action_aliases(phase)
+        formatted_options = ", ".join(f"'{act}'" for act in allowed_options)
+        current_str = ", ".join(f"'{item}'" for item in raw_allowed) or "none"
+        mapped, unknown = map_scope_actions(raw_allowed)
+        mapped_str = ", ".join(f"'{key}' -> {value}" for key, value in mapped.items()) or "none"
+        unknown_str = ", ".join(f"'{item}'" for item in unknown) or "none"
+        result.add_error(
+            f"phase {phase.value} is not permitted by scope.rules_of_engagement.allowed_actions "
+            f"(current allowed_actions: [{current_str}]). "
+            f"Recognized mappings: [{mapped_str}]. Unrecognized entries: [{unknown_str}]. "
+            f"Stop and request operator approval before changing scope/scope.yaml. "
+            f"An approved amendment to rules_of_engagement.allowed_actions must explicitly "
+            f"authorize {phase.value} (one of: [{formatted_options}]); do not widen your own scope."
+        )
+    return result
+
+
+__all__ = [
+    "ScopeResult",
+    "accepted_action_aliases",
+    "check_scope_authorization",
+    "load_scope",
+    "map_scope_actions",
+    "validate_scope",
+]

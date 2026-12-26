@@ -314,7 +314,10 @@ def test_a_background_byte_identical_rewrite_is_sealed(tmp_path):
     )
     deadline = time.monotonic() + 15
     current = receipt
-    while current.get("status") == "running" and time.monotonic() < deadline:
+    # The finalizer passes through "finalizing" before "completed"; only terminal
+    # states end the wait (CI 3.14 otherwise asserts mid-finalization).
+    terminal = {"completed", "failed"}
+    while current.get("status") not in terminal and time.monotonic() < deadline:
         time.sleep(0.05)
         current = execution.status(str(eng), receipt["execution_id"])
 

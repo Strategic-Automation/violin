@@ -5,11 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-import yaml
+from urllib.parse import urlsplit
 
 from ...core.evidence.redaction import redact_single_line, redact_text
 from ..schema_base import MAX_RECORD_BATCH_SIZE
@@ -107,10 +106,9 @@ def _derive_engagement_id(eng_dir: Path, existing: dict[str, Any] | None) -> str
     eng_date = ""
     scope_path = eng_dir / "scope" / "scope.yaml"
     if scope_path.is_file():
-        try:
-            scope_data = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError):
-            scope_data = None
+        from ..commands.targets import read_scope_yaml
+
+        scope_data, _err = read_scope_yaml(scope_path)
         if isinstance(scope_data, dict):
             targets = scope_data.get("targets") or {}
             if isinstance(targets, dict):
@@ -119,7 +117,8 @@ def _derive_engagement_id(eng_dir: Path, existing: dict[str, Any] | None) -> str
                 if isinstance(ips, list) and ips:
                     host = str(ips[0]).strip()
                 elif isinstance(urls, list) and urls:
-                    host = str(urls[0]).strip()
+                    raw_url = str(urls[0]).strip()
+                    host = (urlsplit(raw_url).hostname or raw_url).strip().lower()
             engagement = scope_data.get("engagement") or {}
             if isinstance(engagement, dict) and engagement.get("date"):
                 eng_date = str(engagement["date"]).strip()
@@ -128,7 +127,7 @@ def _derive_engagement_id(eng_dir: Path, existing: dict[str, Any] | None) -> str
         host = derive_host_from_name(eng_dir.name) or eng_dir.name
 
     if not eng_date or eng_date.startswith("<"):
-        eng_date = date.today().isoformat()
+        eng_date = datetime.now(UTC).date().isoformat()
 
     return f"{host}-{eng_date}" if host != eng_dir.name else eng_dir.name
 
@@ -378,28 +377,32 @@ def verify_phase_summary(eng_dir: str | Path) -> dict[str, Any]:
     checkpoint_path = resolved_dir / CHECKPOINT_REL
     summary_path = resolved_dir / SUMMARY_REL
 
-    checkpoint = _read_existing_checkpoint(checkpoint_path)
-    if checkpoint is None:
+    if not checkpoint_path.exists():
         return {"consistent": False, "reason": "missing state/checkpoint.json"}
-    if checkpoint.get("version") != 2:
-        return {
-            "consistent": False,
-            "reason": f"checkpoint version is {checkpoint.get('version')!r}, expected 2",
-        }
 
-    expected_revision = int(checkpoint["revision"])
-    expected_sha256 = str(checkpoint.get("summary_sha256") or "")
-    if not expected_sha256:
-        return {"consistent": False, "reason": "checkpoint missing summary_sha256"}
+    with lock_file(checkpoint_path):
+        checkpoint = _read_existing_checkpoint(checkpoint_path)
+        if checkpoint is None:
+            return {"consistent": False, "reason": "missing state/checkpoint.json"}
+        if checkpoint.get("version") != 2:
+            return {
+                "consistent": False,
+                "reason": f"checkpoint version is {checkpoint.get('version')!r}, expected 2",
+            }
 
-    if not summary_path.is_file():
-        return {
-            "consistent": False,
-            "reason": "missing state/phase-summary.md",
-            "checkpoint_revision": expected_revision,
-        }
+        expected_revision = int(checkpoint["revision"])
+        expected_sha256 = str(checkpoint.get("summary_sha256") or "")
+        if not expected_sha256:
+            return {"consistent": False, "reason": "checkpoint missing summary_sha256"}
 
-    content = summary_path.read_text(encoding="utf-8")
+        if not summary_path.is_file():
+            return {
+                "consistent": False,
+                "reason": "missing state/phase-summary.md",
+                "checkpoint_revision": expected_revision,
+            }
+        with lock_file(summary_path):
+            content = summary_path.read_text(encoding="utf-8")
     matches = list(_MARKER_RE.finditer(content))
     if len(matches) != 1:
         return {

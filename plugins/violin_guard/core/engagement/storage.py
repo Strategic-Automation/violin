@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import time
 import uuid
 from contextlib import contextmanager
@@ -16,6 +17,96 @@ from filelock import FileLock
 _STATE_DIR = "state"
 _SESSION_FILE = "session.json"
 
+CHILD_WRITE_TOOLS = frozenset(
+    {
+        "write_file",
+        "patch",
+        "edit_file",
+        "str_replace",
+        "multi_edit",
+        "write",
+    }
+)
+TASK_ID_RE = re.compile(r"PT-[\w-]+")
+
+
+def repo_root() -> Path:
+    """Return the Violin repository / plugin profile root."""
+    return Path(__file__).resolve().parents[4]
+
+
+class ConfinedPathError(ValueError):
+    """Raised when a relative engagement path violates confinement rules.
+
+    ``reason`` is one of ``"absolute"``, ``"escape"``, ``"symlink"``,
+    ``"missing"``, ``"not_file"``, or ``"empty"`` so callers can map errors
+    onto domain-specific messages without parsing prose.
+    """
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def _is_cross_platform_absolute(raw_text: str) -> bool:
+    normalized = raw_text.replace("\\", "/")
+    return (
+        Path(raw_text).is_absolute()
+        or Path(normalized).is_absolute()
+        or normalized.startswith("/")
+        or (len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha())
+    )
+
+
+def resolve_confined_path(
+    root: str | Path,
+    raw_path: str | Path,
+    *,
+    subdir: str | None = None,
+    reject_symlinks: bool = True,
+    require_regular_file: bool = False,
+    require_nonempty: bool = False,
+) -> Path:
+    """Resolve ``raw_path`` inside ``root`` (and optional ``subdir``) fail-closed.
+
+    Rejects cross-platform absolute paths (leading ``/``/``\\`` or drive
+    letters), path traversal escapes, and symlinks on the target or any
+    intermediate directory relative to ``root`` (never the process CWD).
+    """
+    raw_text = str(raw_path or "").strip()
+    if not raw_text:
+        raise ConfinedPathError("empty", "path must not be empty")
+    if _is_cross_platform_absolute(raw_text):
+        raise ConfinedPathError("absolute", f"path must be engagement-relative: {raw_text}")
+
+    eng_root = Path(root).resolve()
+    confined_root = (eng_root / subdir).resolve() if subdir else eng_root
+    relative = Path(raw_text.replace("\\", "/"))
+    raw_target = eng_root / relative
+
+    if reject_symlinks:
+        current = raw_target
+        while current != eng_root and current != current.parent:
+            if current.is_symlink():
+                raise ConfinedPathError("symlink", f"path must not traverse symlinks: {raw_text}")
+            current = current.parent
+
+    resolved = raw_target.resolve()
+    if not resolved.is_relative_to(eng_root) or not resolved.is_relative_to(confined_root):
+        raise ConfinedPathError("escape", f"path escapes {confined_root}: {raw_text}")
+
+    if require_regular_file:
+        if not resolved.exists():
+            raise ConfinedPathError("missing", f"path does not exist: {raw_text}")
+        if not resolved.is_file():
+            raise ConfinedPathError("not_file", f"path must be a regular file: {raw_text}")
+        if require_nonempty and resolved.stat().st_size == 0:
+            raise ConfinedPathError("empty", f"file must not be empty: {raw_text}")
+    elif require_nonempty and resolved.is_file() and resolved.stat().st_size == 0:
+        raise ConfinedPathError("empty", f"file must not be empty: {raw_text}")
+
+    return resolved
+
 
 def _eng_root() -> Path:
     """Return Violin's stable profile/repository root for relative paths."""
@@ -25,7 +116,7 @@ def _eng_root() -> Path:
     container_root = Path("/violin")
     if container_root.exists() and (container_root / "engagements").exists():
         return container_root.resolve()
-    return Path(__file__).resolve().parents[4]
+    return repo_root()
 
 
 def resolve_eng_dir(eng_dir: str | Path) -> Path:
@@ -130,16 +221,16 @@ def workflow_lock(eng_dir: str | Path):
 
 
 def read_json(path: Path) -> dict[str, Any]:
-    """Read a JSON document, returning an empty dict on missing file or non-dict root.
+    """Read a JSON object document, returning an empty dict only when the file is missing.
 
-    Raises OSError or json.JSONDecodeError on corrupt/locked file reads when the file exists,
-    preventing mutate_json from overwriting existing state with empty dictionaries.
+    Raises OSError, json.JSONDecodeError, or ValueError on corrupt/non-object/locked
+    reads when the file exists, preventing mutate_json from overwriting existing
+    state with empty dictionaries.
     """
     if not path.exists():
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
     except PermissionError:
         # Retry transient Windows sharing violations during atomic replaces.
         # Corrupt JSON (JSONDecodeError) fails immediately instead of sleeping.
@@ -147,10 +238,41 @@ def read_json(path: Path) -> dict[str, Any]:
             time.sleep(0.02 * (attempt + 1))
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                return data if isinstance(data, dict) else {}
+                break
             except PermissionError:
                 pass
-        raise
+        else:
+            raise
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name}: expected JSON object")
+    return data
+
+
+def load_validated_json(path: Path, model_cls: type[Any], default_factory: Any) -> dict[str, Any]:
+    """Load ``path`` validated against a Pydantic model, rejecting directories."""
+    if path.is_dir():
+        raise ValueError(f"{path.name} is a directory, expected a JSON file")
+    raw = read_json(path)
+    if not raw:
+        return default_factory()
+    return model_cls.model_validate(raw).model_dump()
+
+
+def save_validated_json(path: Path, model_cls: type[Any], data: dict[str, Any]) -> None:
+    """Validate ``data`` with ``model_cls`` and atomically persist it as JSON."""
+    atomic_json(path, model_cls.model_validate(data).model_dump())
+
+
+def next_prefixed_id(
+    records: list[dict[str, Any]], pattern: Any, prefix: str, width: int = 3
+) -> str:
+    """Return the next sequential ``<prefix><zero-padded int>`` id across ``records``."""
+    highest = 0
+    for entry in records:
+        match = pattern.fullmatch(str(entry.get("id") or "").strip())
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"{prefix}{highest + 1:0{width}d}"
 
 
 def _atomic_write(path: Path, content: str) -> None:

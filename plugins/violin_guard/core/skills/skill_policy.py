@@ -427,22 +427,12 @@ _TECHNIQUE_KEYWORD_ROUTES: dict[str, str] = {
     "arjun": "api-testing",
     "race-condition": "business-logic",
     "race": "business-logic",
-    "coupon": "business-logic",
     "quota": "business-logic",
-    "referral": "business-logic",
     "referral-credit": "business-logic",
-    "reward": "business-logic",
-    "rewards": "business-logic",
     "reward-credit": "business-logic",
-    "account-credit": "business-logic",
     "store-credit": "business-logic",
     "credit-balance": "business-logic",
-    "loyalty": "business-logic",
-    "gift-card": "business-logic",
     "giftcard": "business-logic",
-    "points": "business-logic",
-    "voucher": "business-logic",
-    "wallet": "business-logic",
     "promo-code": "business-logic",
     "promocode": "business-logic",
     "cashback": "business-logic",
@@ -473,7 +463,7 @@ _COMBINED_ADVISORY_ROUTES: tuple[tuple[str, str], ...] = tuple(
         {
             **_TECHNIQUE_KEYWORD_ROUTES,
             **_SOURCE_ROUTES,
-            **_VULNERABILITY_ROUTES,
+            **{k: v for k, v in _VULNERABILITY_ROUTES.items() if v != "pentest"},
         }.items(),
         key=lambda item: (-len(item[0]), item[0]),
     )
@@ -500,18 +490,18 @@ def _infer_skill_from_text(value: str) -> tuple[str | None, str]:
     return None, ""
 
 
-def _interactive_channel_advisory(technique: str, execution_channel: str) -> str:
-    """Return non-interactive tool guidance when an interactive-only tool is requested."""
+def _interactive_channel_advisory(technique: str, execution_channel: str) -> tuple[str, str]:
+    """Return ``(tool_name, guidance)`` when an interactive-only tool is requested."""
     if execution_channel != "non-interactive":
-        return ""
+        return "", ""
     normalized = _normalize(technique)
     if not normalized:
-        return ""
+        return "", ""
     bounded = f"-{normalized}-"
     for tool_name, guidance in _NON_INTERACTIVE_TOOL_ADVISORIES.items():
         if normalized == tool_name or f"-{tool_name}-" in bounded:
-            return guidance
-    return ""
+            return tool_name, guidance
+    return "", ""
 
 
 def compute_routing_advisory(
@@ -535,7 +525,8 @@ def compute_routing_advisory(
         return None
 
     routable_vuln, routable_source = routable_context(vuln_class, candidate_source)
-    decision = resolve_skill_route(
+    decision = validate_skill_selection(
+        current_binding,
         phase,
         routable_vuln or None,
         routable_source or None,
@@ -543,16 +534,10 @@ def compute_routing_advisory(
     if decision.selected is None:
         return None
 
-    selection_check = validate_skill_selection(
-        current_binding,
-        phase,
-        routable_vuln or None,
-        routable_source or None,
-    )
     raw_channel = _normalize(execution_channel) or "non-interactive"
-    channel_note = _interactive_channel_advisory(technique, raw_channel)
+    matched_tool, channel_note = _interactive_channel_advisory(technique, raw_channel)
 
-    if selection_check.mismatch_reasons:
+    if decision.mismatch_reasons:
         recommended_skill = decision.selected
         basis = route_basis(decision)
         advisory = (
@@ -605,7 +590,9 @@ def compute_routing_advisory(
         return {
             "current_binding": current_binding,
             "recommended_skill": current_binding,
-            "routing_basis": f"execution_channel {raw_channel!r} with interactive tool 'evil-winrm'",
+            "routing_basis": (
+                f"execution_channel {raw_channel!r} with interactive tool {matched_tool!r}"
+            ),
             "rebind_required": False,
             "advisory": channel_note,
         }

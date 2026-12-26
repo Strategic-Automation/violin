@@ -23,6 +23,7 @@ HTTP_METHODS = frozenset({"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTI
 # at the colon with no space in between, which distinguishes it from the
 # labeled probe output forms (`req 1 401`, `statuses: {401: 15}`).
 _HEADER_LINE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*:")
+_HTTP_STATUS_LINE_RE = re.compile(r"HTTP/\d(?:\.\d)?\s+(\d{3})")
 
 
 @dataclass(frozen=True)
@@ -156,8 +157,25 @@ def parse_http_statuses(content: str) -> tuple[int, ...]:
     return tuple(statuses)
 
 
+def parse_http_status_lines(content: str) -> tuple[int, ...]:
+    """Parse only literal ``HTTP/<ver> <code>`` response status lines (100-599).
+
+    Strict counterpart to :func:`parse_http_statuses` for verifiers that must not
+    match bare JSON numbers, ``code=200``, bracket forms, or response headers.
+    """
+    return tuple(
+        code for raw in _HTTP_STATUS_LINE_RE.findall(content) if 100 <= (code := int(raw)) <= 599
+    )
+
+
 def _is_status_code_token(token: str) -> bool:
     return len(token) == 3 and token.isdigit() and 100 <= int(token) <= 599
 
 
-__all__ = ["HTTP_METHODS", "HTTPObservation", "parse_http_observations", "parse_http_statuses"]
+__all__ = [
+    "HTTP_METHODS",
+    "HTTPObservation",
+    "parse_http_observations",
+    "parse_http_status_lines",
+    "parse_http_statuses",
+]

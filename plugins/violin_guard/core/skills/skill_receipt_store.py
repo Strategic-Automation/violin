@@ -20,7 +20,7 @@ _PREPARING_TTL_SECONDS = 300
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return state.timestamp()
 
 
 def _digest(value: str) -> str:
@@ -43,14 +43,14 @@ def _preparing_expired(entry: dict[str, Any]) -> bool:
     value = str(entry.get("expires_at") or "").strip()
     if value:
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")) <= datetime.now(UTC)
+            return datetime.fromisoformat(value) <= datetime.now(UTC)
         except ValueError:
             return True
     updated = str(entry.get("updated_at") or entry.get("created_at") or "").strip()
     if not updated:
         return True
     try:
-        started = datetime.fromisoformat(updated.replace("Z", "+00:00"))
+        started = datetime.fromisoformat(updated)
     except ValueError:
         return True
     return (datetime.now(UTC) - started).total_seconds() >= _PREPARING_TTL_SECONDS

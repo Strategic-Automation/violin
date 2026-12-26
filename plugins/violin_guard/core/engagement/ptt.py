@@ -19,12 +19,14 @@ from ...core.engagement.markdown_structure import (
     update_pipe_row,
 )
 from ...core.engagement.phases import Phase, canonical_phase_key, normalize_phase
-from ...core.engagement.state import atomic_text
 from ..results import GuardResult
+from .storage import atomic_text, lock_file
 
 __all__ = [
     "PttTask",
     "PttValidationResult",
+    "TASK_ID_RE",
+    "allocate_and_create_task",
     "parse_ptt",
     "parse_ptt_from_text",
     "validate_ptt",
@@ -37,8 +39,8 @@ __all__ = [
 ]
 
 
+TASK_ID_RE = re.compile(r"^PT-[\w-]+$")
 _PAREN_SPLIT_RE = re.compile(r"\s*\(")
-_TASK_ID_RE = re.compile(r"PT-[\w-]+")
 
 # Canonical status tokens accepted by the guard.
 _VALID_STATUSES = ("[ ]", "[~]", "[x]", "[!]", "[-]")
@@ -80,11 +82,16 @@ def parse_ptt_from_text(source: str) -> list[PttTask]:
     return [task for task, _line_index in _ptt_rows(source)]
 
 
-def parse_ptt(path: Path) -> list[PttTask]:
-    """Parse task rows from pipe tables inside recognized phase sections."""
+def _parse_ptt_unlocked(path: Path) -> list[PttTask]:
+    """Parse task rows without acquiring ``lock_file(path)``."""
     if not path.exists():
         return []
     return parse_ptt_from_text(read_markdown(path))
+
+
+def parse_ptt(path: Path) -> list[PttTask]:
+    """Parse task rows from pipe tables inside recognized phase sections."""
+    return _parse_ptt_unlocked(path)
 
 
 def _phase_from_heading(heading_text: str, level: int) -> str | None:
@@ -140,7 +147,7 @@ def _ptt_rows(source: str) -> list[tuple[PttTask, int]]:
     for phase, start, end in _phase_tables(blocks, lines):
         for line_index in range(start, min(end, len(lines))):
             cells = _pipe_cells(lines[line_index])
-            if len(cells) < 4 or not _TASK_ID_RE.fullmatch(cells[0]):
+            if len(cells) < 4 or not TASK_ID_RE.fullmatch(cells[0]):
                 continue
             rows.append(
                 (
@@ -252,35 +259,37 @@ def update_tasks(path: Path, updates: dict[str, tuple[str, str]]) -> dict[str, P
             raise ValueError("PTT note must be single-line")
         normalized[task_id] = (status, note.strip())
 
-    content = read_markdown(path) if path.exists() else ""
-    lines = content.splitlines(keepends=True)
-    row_indices: dict[str, int] = {}
-    for task, line_index in _ptt_rows(content):
-        if task.id in normalized:
-            if task.id in row_indices:
-                raise ValueError(f"PTT task {task.id!r} appears in more than one phase table")
-            row_indices[task.id] = line_index
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_file(path):
+        content = read_markdown(path) if path.exists() else ""
+        lines = content.splitlines(keepends=True)
+        row_indices: dict[str, int] = {}
+        for task, line_index in _ptt_rows(content):
+            if task.id in normalized:
+                if task.id in row_indices:
+                    raise ValueError(f"PTT task {task.id!r} appears in more than one phase table")
+                row_indices[task.id] = line_index
 
-    missing = sorted(set(normalized) - set(row_indices))
-    if missing:
-        raise ValueError(f"PTT task {missing[0]!r} not found; refusing to create it")
+        missing = sorted(set(normalized) - set(row_indices))
+        if missing:
+            raise ValueError(f"PTT task {missing[0]!r} not found; refusing to create it")
 
-    for task_id, target_idx in row_indices.items():
-        status, note = normalized[task_id]
-        lines[target_idx] = _replace_task_row(lines[target_idx], status, note)
+        for task_id, target_idx in row_indices.items():
+            status, note = normalized[task_id]
+            lines[target_idx] = _replace_task_row(lines[target_idx], status, note)
 
-    candidate = _sync_summary_bullets(
-        "".join(lines),
-        {task.id: task.status for task, _ in _ptt_rows("".join(lines))},
-    )
-    candidate_tasks = [task for task, _ in _ptt_rows(candidate) if task.id in normalized]
-    if len(candidate_tasks) != len(normalized) or any(
-        (task.status, task.note) != normalized[task.id] for task in candidate_tasks
-    ):
-        raise ValueError("PTT update would lose a task or note; refusing to write")
+        candidate = _sync_summary_bullets(
+            "".join(lines),
+            {task.id: task.status for task, _ in _ptt_rows("".join(lines))},
+        )
+        candidate_tasks = [task for task, _ in _ptt_rows(candidate) if task.id in normalized]
+        if len(candidate_tasks) != len(normalized) or any(
+            (task.status, task.note) != normalized[task.id] for task in candidate_tasks
+        ):
+            raise ValueError("PTT update would lose a task or note; refusing to write")
 
-    atomic_text(path, candidate)
-    tasks = parse_ptt(path)
+        atomic_text(path, candidate)
+        tasks = _parse_ptt_unlocked(path)
     result = {task.id: task for task in tasks if task.id in normalized}
     if len(result) != len(normalized):
         raise RuntimeError("internal error: updated PTT tasks were not found after rewrite")
@@ -312,12 +321,12 @@ def update_task(path: Path, task_id: str, status: str, note: str) -> PttTask:
     return update_tasks(path, {task_id: (status, note)})[task_id]
 
 
-def create_task(path: Path, task_id: str, title: str, phase: str, note: str = "") -> PttTask:
-    """Insert an explicitly requested untouched task into its canonical phase table."""
-    if not _TASK_ID_RE.fullmatch(task_id):
-        raise ValueError("task id must use the PT- prefix")
+def _create_task_unlocked(
+    path: Path, task_id: str, title: str, phase: str, note: str = ""
+) -> PttTask:
+    """Insert an explicitly requested untouched task without acquiring ``lock_file(path)``."""
     canonical_phase = normalize_phase(phase).value
-    tasks = parse_ptt(path)
+    tasks = _parse_ptt_unlocked(path)
     if any(task.id == task_id for task in tasks):
         raise ValueError(f"PTT task {task_id!r} already exists")
     content = read_markdown(path) if path.exists() else "# Pentesting Task Tree\n"
@@ -360,7 +369,7 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
             {task.id: task.status for task, _ in _ptt_rows(candidate)},
         )
         atomic_text(path, candidate)
-        return next(task for task in parse_ptt(path) if task.id == task_id)
+        return next(task for task in _parse_ptt_unlocked(path) if task.id == task_id)
     if len(tables) != 1:
         raise ValueError(f"phase {canonical_phase} must contain exactly one Markdown task table")
 
@@ -387,7 +396,39 @@ def create_task(path: Path, task_id: str, title: str, phase: str, note: str = ""
         {task.id: task.status for task, _ in _ptt_rows(candidate)},
     )
     atomic_text(path, candidate)
-    return next(task for task in parse_ptt(path) if task.id == task_id)
+    return next(task for task in _parse_ptt_unlocked(path) if task.id == task_id)
+
+
+def create_task(path: Path, task_id: str, title: str, phase: str, note: str = "") -> PttTask:
+    """Insert an explicitly requested untouched task into its canonical phase table."""
+    if not TASK_ID_RE.fullmatch(task_id):
+        raise ValueError("task id must use the PT- prefix")
+    normalize_phase(phase)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_file(path):
+        return _create_task_unlocked(path, task_id, title, phase, note)
+
+
+def allocate_and_create_task(
+    path: Path, base_id: str, title: str, phase: str, note: str = ""
+) -> PttTask:
+    """Atomically allocate a free ``PT-`` task ID derived from ``base_id`` and insert it."""
+    if not TASK_ID_RE.fullmatch(base_id):
+        raise ValueError("task id must use the PT- prefix")
+    normalize_phase(phase)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_file(path):
+        existing_ids = {task.id for task in _parse_ptt_unlocked(path)}
+        candidate = base_id
+        if candidate in existing_ids:
+            for suffix in range(2, len(existing_ids) + 3):
+                trial = f"{base_id}-{suffix}"
+                if trial not in existing_ids:
+                    candidate = trial
+                    break
+            else:
+                raise RuntimeError(f"unable to allocate unique PTT task ID for {base_id}")
+        return _create_task_unlocked(path, candidate, title, phase, note)
 
 
 _SUMMARY_BULLET_RE = re.compile(
@@ -425,12 +466,13 @@ def sync_ptt(path: Path) -> list[PttTask]:
     """Synchronize top-level summary checklist items (- [ ] PT-XXX) with table row statuses."""
     if not path.exists():
         return []
-    tasks = parse_ptt(path)
-    if not tasks:
-        return []
-    content = read_markdown(path)
-    updated = _sync_summary_bullets(content, {task.id: task.status for task in tasks})
-    if updated != content:
-        atomic_text(path, updated)
-        tasks = parse_ptt(path)
-    return tasks
+    with lock_file(path):
+        tasks = _parse_ptt_unlocked(path)
+        if not tasks:
+            return []
+        content = read_markdown(path)
+        updated = _sync_summary_bullets(content, {task.id: task.status for task in tasks})
+        if updated != content:
+            atomic_text(path, updated)
+            tasks = _parse_ptt_unlocked(path)
+        return tasks

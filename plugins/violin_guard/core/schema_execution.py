@@ -180,7 +180,14 @@ class ExecBurstArgsModel(BaseModel):
         description="Per-command maximum, clamped to Hermes' remaining foreground batch budget; exhausted budgets stop before the next command",
     )
     cwd: str = Field("", description="Engagement-relative working directory")
-    continue_on_error: bool = False
+    continue_on_error: bool = Field(
+        False,
+        description=(
+            "Continue executing remaining commands when a command returns a non-zero exit code "
+            "(set true for probe bursts where grep/401/404 non-zero exits are expected; default "
+            "false stops the burst on the first non-zero exit)."
+        ),
+    )
     evidence_outputs: list[str] = Field(
         default_factory=list,
         description=(

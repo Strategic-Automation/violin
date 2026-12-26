@@ -80,7 +80,7 @@ class _EvidenceOutputLocks:
 
 
 def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return state.timestamp()
 
 
 def _resolve_engagement(eng_dir: str) -> Path:
@@ -103,21 +103,23 @@ def _resolve_cwd(eng_dir: Path, cwd: str) -> Path:
 
 def _validate_evidence_outputs(engagement: Path, values: list[str] | None) -> list[str]:
     """Normalize explicit receipt-bound outputs without inspecting command text."""
-    evidence_root = (engagement / "evidence").resolve()
     normalized: list[str] = []
     for value in values or []:
-        relative = Path(value)
-        if relative.is_absolute():
-            raise ValueError("evidence_outputs paths must be engagement-relative")
-        candidate = (engagement / relative).resolve()
-        if not candidate.is_relative_to(evidence_root):
-            raise ValueError("evidence_outputs paths must stay beneath evidence/")
-        current = engagement / relative
-        while current != engagement:
-            if current.is_symlink():
-                raise ValueError("evidence_outputs paths must not traverse symlinks")
-            current = current.parent
-        canonical = candidate.relative_to(engagement).as_posix()
+        try:
+            candidate = state.resolve_confined_path(
+                engagement,
+                value,
+                subdir="evidence",
+                reject_symlinks=True,
+                require_regular_file=False,
+            )
+        except state.ConfinedPathError as exc:
+            if exc.reason == "absolute":
+                raise ValueError("evidence_outputs paths must be engagement-relative") from exc
+            if exc.reason == "symlink":
+                raise ValueError("evidence_outputs paths must not traverse symlinks") from exc
+            raise ValueError("evidence_outputs paths must stay beneath evidence/") from exc
+        canonical = candidate.relative_to(engagement.resolve()).as_posix()
         if canonical not in normalized:
             normalized.append(canonical)
     return normalized
@@ -242,6 +244,9 @@ def _terminate_process(proc: subprocess.Popen) -> None:
     _terminate_pid(proc.pid)
 
 
+PID_CREATE_TIME_TOLERANCE = 2.0
+
+
 def _process_create_time(proc: psutil.Process) -> float | None:
     with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return float(proc.create_time())
@@ -259,7 +264,7 @@ def _matching_process(record: dict[str, Any]) -> psutil.Process | None:
         actual = proc.create_time()
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return None
-    return proc if abs(float(actual) - float(expected)) <= 1.0 else None
+    return proc if abs(float(actual) - float(expected)) <= PID_CREATE_TIME_TOLERANCE else None
 
 
 def _terminate_tracked_process(proc: psutil.Process) -> None:
@@ -281,7 +286,7 @@ def _deadline_expired(record: dict[str, Any]) -> bool:
     if not isinstance(deadline, str):
         return False
     with contextlib.suppress(ValueError):
-        return datetime.now(UTC) >= datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+        return datetime.now(UTC) >= datetime.fromisoformat(deadline)
     return False
 
 

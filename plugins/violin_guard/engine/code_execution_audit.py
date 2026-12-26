@@ -289,6 +289,9 @@ def _audit_command_text(classification: str, digest: str, target: str) -> str:
 
 def _validate_source_and_classify(
     source: object,
+    *,
+    trusted_session_id: str | None = None,
+    lane_id: str = state.DEFAULT_LANE,
 ) -> tuple[dict[str, str] | None, str | None, str]:
     """Validate metadata and classify the source in a single parse pass."""
     metadata, error = parse_metadata(source)
@@ -309,6 +312,8 @@ def _validate_source_and_classify(
             scope=str(eng_dir / "scope" / "scope.yaml"),
             target=metadata["target"],
             session_id=metadata["session_id"],
+            trusted_session_id=trusted_session_id,
+            lane_id=lane_id or state.DEFAULT_LANE,
             account_sync=classification == "target_touching",
         )
     )
@@ -400,11 +405,32 @@ def source_digest(source: object) -> str:
     return hashlib.sha256(str(source).encode("utf-8")).hexdigest()
 
 
-def prepare_execution(source: object) -> tuple[dict[str, str], Path]:
+def prepare_execution(
+    source: object,
+    *,
+    trusted_session_id: str | None = None,
+    lane_id: str = state.DEFAULT_LANE,
+    pre_commit_check: Any = None,
+) -> tuple[dict[str, str], Path]:
     """Persist intent and account only for target-capable dispatches."""
-    metadata, error, classification = _validate_source_and_classify(source)
+    effective_lane = lane_id or state.DEFAULT_LANE
+    if trusted_session_id and effective_lane == state.DEFAULT_LANE:
+        parsed_meta, _parse_err = parse_metadata(source)
+        if parsed_meta and parsed_meta.get("eng_dir"):
+            from ..core.engagement import sessions
+
+            effective_lane = sessions.lane_for_session(parsed_meta["eng_dir"], trusted_session_id)
+    metadata, error, classification = _validate_source_and_classify(
+        source,
+        trusted_session_id=trusted_session_id,
+        lane_id=effective_lane,
+    )
     if error or metadata is None:
         raise ValueError(error or "execute_code validation failed")
+    if classification == "target_touching" and callable(pre_commit_check):
+        turn_block = pre_commit_check(metadata, classification)
+        if turn_block:
+            raise ValueError(str(turn_block))
     eng_dir = state.resolve_eng_dir(metadata["eng_dir"])
     digest = source_digest(source)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
@@ -413,12 +439,13 @@ def prepare_execution(source: object) -> tuple[dict[str, str], Path]:
     source_path = evidence_dir / f"{stamp}-{audit_id[:8]}-execute-code.py"
     receipt_path = evidence_dir / f"{stamp}-{audit_id[:8]}-execute-code.json"
     state.ensure_dir(evidence_dir)
-    source_path.write_text(str(source), encoding="utf-8")
+    state.atomic_text(source_path, str(source))
     command_text = _audit_command_text(classification, digest, metadata["target"])
     receipt = {
         "schema_version": 1,
         "audit_id": audit_id,
         "eng_dir": str(eng_dir),
+        "lane_id": effective_lane,
         "status": "starting",
         "command": command_text,
         "execution_class": classification,
@@ -427,7 +454,7 @@ def prepare_execution(source: object) -> tuple[dict[str, str], Path]:
         "phase": metadata["phase"],
         "target": metadata["target"],
         "session_id": metadata["session_id"],
-        "started_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "started_at": state.timestamp(),
         "evidence_paths": {
             "manifest": receipt_path.relative_to(eng_dir).as_posix(),
             "source": source_path.relative_to(eng_dir).as_posix(),
@@ -436,20 +463,27 @@ def prepare_execution(source: object) -> tuple[dict[str, str], Path]:
     state.atomic_json(receipt_path, receipt)
     if classification == "target_touching":
         try:
-            active = find_active_task(parse_ptt(eng_dir / "state" / "ptt.md"))
+            task_id = ""
+            if effective_lane != state.DEFAULT_LANE:
+                lane_info = state.get_lane(eng_dir, effective_lane) or {}
+                task_id = str(lane_info.get("task_id") or "").strip()
+            if not task_id:
+                active = find_active_task(parse_ptt(eng_dir / "state" / "ptt.md"))
+                task_id = active.id if active else ""
             remaining = state.commit_execution_start(
                 eng_dir,
                 command_text,
                 metadata["phase"],
-                active.id if active else "",
+                task_id,
                 audit_id,
+                lane_id=effective_lane,
             )[0]
         except Exception as exc:
             receipt.update(status="failed_to_dispatch", error=str(exc))
             state.atomic_json(receipt_path, receipt)
             raise
     else:
-        remaining = state.sync_credit_remaining(eng_dir, metadata["phase"])
+        remaining = state.sync_credit_remaining(eng_dir, metadata["phase"], lane_id=effective_lane)
     receipt["sync_credit_remaining"] = remaining
     state.atomic_json(receipt_path, receipt)
     return metadata, receipt_path
@@ -489,21 +523,21 @@ def record_completion(
         completed_receipt = {
             **receipt,
             "status": "completed" if summary["status"] == "ok" else "completed_with_error",
-            "completed_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "completed_at": state.timestamp(),
             "duration_ms": summary["duration_ms"],
             "exit_code": summary["exit_code"],
             "result": summary["result"],
         }
-        if not history.history_contains(eng_dir, command_text):
-            history.append_history(
-                eng_dir,
-                command_text,
-                metadata["phase"],
-                summary["exit_code"],
-                receipt_file.relative_to(eng_dir).as_posix(),
-                status=str(completed_receipt["status"]),
-                execution_id=str(receipt.get("audit_id") or "") or None,
-            )
+        receipt_rel = receipt_file.resolve().relative_to(eng_dir.resolve()).as_posix()
+        history.append_history(
+            eng_dir,
+            command_text,
+            metadata["phase"],
+            summary["exit_code"],
+            receipt_rel,
+            status=str(completed_receipt["status"]),
+            execution_id=str(receipt.get("audit_id") or ""),
+        )
         state.atomic_json(receipt_file, completed_receipt)
     return receipt_file
 
@@ -521,19 +555,20 @@ def abandon_execution(receipt_path: str | Path, reason: str) -> None:
         abandoned = {
             **receipt,
             "status": "abandoned",
-            "completed_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "completed_at": state.timestamp(),
             "exit_code": -1,
             "error": reason,
         }
-        if command_text and not history.history_contains(eng_dir, command_text):
+        if command_text:
+            receipt_rel = receipt_file.resolve().relative_to(eng_dir.resolve()).as_posix()
             history.append_history(
                 eng_dir,
                 command_text,
                 str(receipt.get("phase") or "RECON"),
                 -1,
-                receipt_file.relative_to(eng_dir).as_posix(),
+                receipt_rel,
                 status="abandoned",
-                execution_id=str(receipt.get("audit_id") or "") or None,
+                execution_id=str(receipt.get("audit_id") or ""),
             )
         state.atomic_json(receipt_file, abandoned)
 

@@ -42,6 +42,33 @@ FIELD_NAMES = {
 }
 
 
+_MARKDOWN_FIELDS: tuple[tuple[str, str], ...] = (
+    ("Confidence", "confidence"),
+    ("Timebox", "timebox"),
+    ("Cheapest test", "cheapest_test"),
+    ("Phase", "phase"),
+    ("Service", "service"),
+    ("Port", "port"),
+    ("Target", "target"),
+    ("Vuln Class", "vuln_class"),
+    ("Rationale", "rationale"),
+    ("Evidence", "evidence"),
+    ("CVE Research", "cve_research"),
+    ("Exploit Research", "exploit_research"),
+    ("Test Command", "test_command"),
+    ("Test Response", "test_response"),
+    ("Verification Status", "verification_status"),
+    ("Kill criteria", "kill_criteria"),
+    ("Rejection Reason", "rejection_reason"),
+    ("Next step", "next_step"),
+    ("Candidate Source", "candidate_source"),
+    ("Entry Point", "entry_point"),
+    ("Data Flow", "data_flow"),
+    ("Source Evidence", "source_evidence"),
+    ("Runtime Evidence", "runtime_evidence"),
+)
+
+
 @dataclass
 class Hypothesis:
     id: str
@@ -82,51 +109,9 @@ class Hypothesis:
 
     def to_markdown(self) -> str:
         now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
-        lines = [f"### H-{self.id}: {self.title}"]
-        lines.append(f"- **Status:** {self.canonical_status()}")
-        if self.confidence:
-            lines.append(f"- **Confidence:** {self.confidence}")
-        if self.timebox:
-            lines.append(f"- **Timebox:** {self.timebox}")
-        if self.cheapest_test:
-            lines.append(f"- **Cheapest test:** {self.cheapest_test}")
-        if self.phase:
-            lines.append(f"- **Phase:** {self.phase}")
-        if self.service:
-            lines.append(f"- **Service:** {self.service}")
-        if self.port:
-            lines.append(f"- **Port:** {self.port}")
-        if self.target:
-            lines.append(f"- **Target:** {self.target}")
-        if self.vuln_class:
-            lines.append(f"- **Vuln Class:** {self.vuln_class}")
-        if self.rationale:
-            lines.append(f"- **Rationale:** {self.rationale}")
-        if self.evidence:
-            lines.append(f"- **Evidence:** {self.evidence}")
-        if self.cve_research:
-            lines.append(f"- **CVE Research:** {self.cve_research}")
-        if self.exploit_research:
-            lines.append(f"- **Exploit Research:** {self.exploit_research}")
-        if self.test_command:
-            lines.append(f"- **Test Command:** {self.test_command}")
-        if self.test_response:
-            lines.append(f"- **Test Response:** {self.test_response}")
-        if self.verification_status:
-            lines.append(f"- **Verification Status:** {self.verification_status}")
-        if self.kill_criteria:
-            lines.append(f"- **Kill criteria:** {self.kill_criteria}")
-        if self.rejection_reason:
-            lines.append(f"- **Rejection Reason:** {self.rejection_reason}")
-        if self.next_step:
-            lines.append(f"- **Next step:** {self.next_step}")
-        for label, value in (
-            ("Candidate Source", self.candidate_source),
-            ("Entry Point", self.entry_point),
-            ("Data Flow", self.data_flow),
-            ("Source Evidence", self.source_evidence),
-            ("Runtime Evidence", self.runtime_evidence),
-        ):
+        lines = [f"### H-{self.id}: {self.title}", f"- **Status:** {self.canonical_status()}"]
+        for label, attr in _MARKDOWN_FIELDS:
+            value = getattr(self, attr)
             if value:
                 lines.append(f"- **{label}:** {value}")
         lines.append(f"- **Updated:** {self.updated or now}")

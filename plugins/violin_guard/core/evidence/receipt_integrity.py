@@ -120,7 +120,9 @@ def _native_profile_signing_key(profile_root: Path | None = None) -> bytes | Non
     a repo path (no ``profiles`` component) returns ``None`` and stays on the
     explicit-diagnostic path instead of silently minting a key.
     """
-    profile_root = profile_root or Path(__file__).resolve().parents[4]
+    from ..engagement.storage import repo_root
+
+    profile_root = profile_root or repo_root()
     if profile_root.parent.name.casefold() != "profiles":
         return None
     if not (profile_root / "config.yaml").is_file():

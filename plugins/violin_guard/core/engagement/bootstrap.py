@@ -10,7 +10,7 @@ import json
 import re
 import shutil
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -26,6 +26,7 @@ from ...core.engagement.state import (
     ensure_dir,
     lock_file,
     record_session_id,
+    repo_root,
     resolve_eng_dir,
     workflow_lock,
 )
@@ -34,9 +35,11 @@ from ..results import GuardResult
 from . import ptt
 
 __all__ = [
+    "ARTIFACT_DIRECTORIES",
     "init_engagement",
     "check_bootstrap",
     "derive_host_from_name",
+    "seed_coverage_matrix",
     "seed_guard_state",
     "BootstrapResult",
 ]
@@ -74,7 +77,7 @@ _GUARD_STATE_REL = (
 )
 
 
-_ARTIFACT_DIRECTORIES = (
+ARTIFACT_DIRECTORIES = (
     "exploits",
     "evidence/recon",
     "evidence/vuln-research",
@@ -88,6 +91,7 @@ _ARTIFACT_DIRECTORIES = (
     "reporting",
     "retrospective",
 )
+_ARTIFACT_DIRECTORIES = ARTIFACT_DIRECTORIES
 
 
 @dataclass
@@ -130,7 +134,7 @@ def _derive_host(eng_dir: Path) -> str:
 
 def _profile_root() -> Path:
     """Return the profile root containing the bundled skill templates."""
-    return Path(__file__).resolve().parents[4]
+    return repo_root()
 
 
 def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
@@ -148,7 +152,7 @@ def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
     if not isinstance(data, dict):
         data = {}
     data.setdefault("version", 1)
-    data["engagement_id"] = f"{host}-{date.today().isoformat()}"
+    data["engagement_id"] = f"{host}-{datetime.now(UTC).date().isoformat()}"
     data["eng_dir"] = str(eng_dir)
     data["last_checkpoint"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     for key, default in (
@@ -233,7 +237,7 @@ def _create_artifact(
         if rel == Path("scope/scope.yaml"):
             data = yaml.safe_load(content)
             data["targets"]["ip_addresses"] = [host or _derive_host(eng_dir)]
-            data["engagement"]["date"] = date.today().isoformat()
+            data["engagement"]["date"] = datetime.now(UTC).date().isoformat()
             content = yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
         if rel == Path("state/ptt.md"):
             content = re.sub(
@@ -256,7 +260,7 @@ def _create_artifact(
 
 
 def _ctf_ptt(host: str) -> str:
-    today = date.today().isoformat()
+    today = datetime.now(UTC).date().isoformat()
     return f"""# CTF Task Tree — {host} {today}
 
 *Last updated: {datetime.now(UTC).strftime("%Y-%m-%d %H:%M")}*
@@ -283,7 +287,7 @@ def _ctf_ptt(host: str) -> str:
 """
 
 
-def _seed_coverage_matrix(eng_dir: Path, scope_data: dict) -> None:
+def seed_coverage_matrix(eng_dir: Path, scope_data: dict) -> None:
     """Pre-key state/coverage-matrix.yaml with the engagement's depth-aware obligations.
 
     Seeds coverage with the shared engagement shape (lowercased obligation
@@ -307,6 +311,9 @@ def _seed_coverage_matrix(eng_dir: Path, scope_data: dict) -> None:
     target = eng_dir / "state" / "coverage-matrix.yaml"
     with lock_file(target):
         atomic_text(target, yaml.safe_dump(coverage, sort_keys=False))
+
+
+_seed_coverage_matrix = seed_coverage_matrix
 
 
 def _ctf_scope(host: str) -> dict:
@@ -335,7 +342,7 @@ def _ctf_scope(host: str) -> dict:
         "focus_areas": ["recon", "exploitation", "privilege-escalation", "flag-capture"],
         "engagement": {
             "name": f"CTF {host}",
-            "date": date.today().isoformat(),
+            "date": datetime.now(UTC).date().isoformat(),
             "type": "ctf",
         },
     }
@@ -396,15 +403,18 @@ def init_engagement(
             result.add_info("wrote CTF scope")
 
         if matrix_created_here:
+            from ..commands.targets import read_scope_yaml
+
             scope_path = eng_dir / "scope" / "scope.yaml"
             try:
-                scope_data = (
-                    yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-                    if scope_path.is_file()
-                    else {}
-                )
-                _seed_coverage_matrix(eng_dir, scope_data if isinstance(scope_data, dict) else {})
-            except (ValueError, yaml.YAMLError) as exc:
+                if scope_path.is_file():
+                    scope_data, scope_err = read_scope_yaml(scope_path)
+                    if scope_err is not None:
+                        raise scope_err
+                else:
+                    scope_data = {}
+                seed_coverage_matrix(eng_dir, scope_data if isinstance(scope_data, dict) else {})
+            except (OSError, ValueError, yaml.YAMLError) as exc:
                 result.add_error(f"invalid scope.yaml assessment_depth: {exc}")
 
     if result.errors or result.warnings:

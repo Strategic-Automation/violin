@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from benchmark.runtime import readonly_connection, table_columns
+
 COLUMNS = (
     "id",
     "model",
@@ -21,28 +23,6 @@ COLUMNS = (
     "cost_status",
     "cost_source",
 )
-
-
-def readonly_connection(path: Path) -> sqlite3.Connection | None:
-    """Open ``path`` read-only, or None when it is missing or unreadable.
-
-    ``uri=True`` with ``mode=ro`` is the only way to force a read-only handle: it
-    refuses to create the file or honour an inherited writable mode.
-    """
-    if not path.is_file():
-        return None
-    try:
-        return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return None
-
-
-def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
-    """Names of ``table``'s columns, or an empty set when the table does not exist."""
-    try:
-        return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
-    except sqlite3.Error:
-        return set()
 
 
 def collect_usage(home: Path, started_at: float) -> dict:

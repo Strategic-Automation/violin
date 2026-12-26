@@ -109,6 +109,8 @@ def _git_revision(root: Path | str = REPO_ROOT) -> str:
             cwd=Path(root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
     except (OSError, subprocess.CalledProcessError):

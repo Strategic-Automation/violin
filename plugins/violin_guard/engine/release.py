@@ -205,6 +205,7 @@ print(json.dumps({
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if proc.returncode != 0:
@@ -315,6 +316,8 @@ def _check_heavy_linter_and_tests(root: Path, result: ReleaseCheckResult) -> Non
             cwd=repo_root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if ruff.returncode != 0:
             result.add_error("ruff check failed:\n" + (ruff.stdout or ruff.stderr).strip()[:2000])
@@ -339,6 +342,8 @@ def _check_heavy_linter_and_tests(root: Path, result: ReleaseCheckResult) -> Non
             cwd=repo_root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if pytest.returncode != 0:
             result.add_error(

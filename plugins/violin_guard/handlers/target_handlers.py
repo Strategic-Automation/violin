@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from pathlib import Path
 
 from ..core.commands.targets import _callback_hosts, diagnose_callback_route, resolve_target
@@ -14,6 +15,7 @@ from ..core.engagement import (
     ptt,
     state,
 )
+from ..core.engagement.openapi_inventory import discover_schema_families, schema_family_lanes
 from ..core.engagement.phases import (
     Phase,
     requires_hypothesis,
@@ -35,6 +37,10 @@ from .base import (
     _resolve_and_record_routing_advisory,
     _serialize_errors,
 )
+from .ptt_gates import recon_exit_missing
+from .ptt_pending import resolve_lane_id
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @_serialize_errors
@@ -87,14 +93,8 @@ def _build_lane_summary(
     credit: int,
 ) -> dict:
     """Summarize the caller's lane (default when none is requested/present)."""
-    requested = ""
-    for source in (kwargs, args):
-        if isinstance(source, dict) and source.get("lane_id") is not None:
-            value = str(source.get("lane_id")).strip()
-            if value:
-                requested = value
-                break
-    if requested and requested != state.DEFAULT_LANE:
+    requested = resolve_lane_id(args, kwargs)
+    if requested != state.DEFAULT_LANE:
         lane = state.get_lane(eng_dir, requested)
         if lane is not None:
             sync_obj = lane.get("sync")
@@ -196,12 +196,17 @@ def _evaluate_status_blockers(
                 }
             )
     if depth_error:
+        is_inventory_err = (
+            "component-inventory" in depth_error or "component inventory" in depth_error
+        )
         blockers.append(
             {
-                "code": "invalid_assessment_depth",
+                "code": "component_inventory" if is_inventory_err else "invalid_assessment_depth",
                 "reason": depth_error,
                 "next_action": (
-                    "Set engagement.assessment_depth in scope/scope.yaml to "
+                    "Repair state/component-inventory.jsonl so every line is valid JSONL"
+                    if is_inventory_err
+                    else "Set engagement.assessment_depth in scope/scope.yaml to "
                     "quick, standard, or deep"
                 ),
             }
@@ -257,8 +262,6 @@ def _build_status_skill_summary(
 
 def _untested_schema_operations(eng_dir: Path) -> dict[str, object] | None:
     """Read-only OpenAPI operations with no matching request, projected from schema families."""
-    from ..orchestrator import discover_schema_families
-
     families = discover_schema_families(eng_dir)
     untested = [op for fam in families for op in fam["untested_ops"]]
     if not untested:
@@ -347,12 +350,11 @@ def handle_status(args, **kwargs):
     depth_error: str | None = None
     coverage_obligation_keys: list[str] = []
     try:
-        depth_summary = depth_profiles.summarize_depth_profile(eng_dir)
+        expansion = depth_profiles.expand_coverage_obligations(eng_dir)
+        depth_summary = depth_profiles.summarize_depth_profile(eng_dir, expansion=expansion)
         assessment_depth: str | None = str(depth_summary["assessment_depth"])
-        coverage_obligation_keys = list(
-            depth_profiles.expand_coverage_obligations(eng_dir).obligation_keys
-        )
-    except ValueError as exc:
+        coverage_obligation_keys = list(expansion.obligation_keys)
+    except (OSError, ValueError) as exc:
         depth_error = str(exc)
         assessment_depth = None
         depth_summary = {"error": depth_error}
@@ -406,19 +408,19 @@ def handle_status(args, **kwargs):
     recon_checklist_missing: list[str] = []
     untested_schema_ops: dict[str, object] | None = None
     if current_phase == "RECON":
-        from .ptt_gates import recon_exit_missing
-
-        with contextlib.suppress(Exception):
+        try:
             recon_checklist_missing = recon_exit_missing(Path(eng_dir), force=True)
+        except Exception as exc:
+            _LOGGER.warning("failed to compute recon checklist for %s: %s", eng_dir, exc)
     elif current_phase == "VULN_RESEARCH":
-        with contextlib.suppress(Exception):
+        try:
             untested_schema_ops = _untested_schema_operations(Path(eng_dir))
             if untested_schema_ops:
-                from ..orchestrator import schema_family_lanes
-
                 lanes = schema_family_lanes(Path(eng_dir))
                 if lanes:
                     untested_schema_ops["recommended_lanes"] = lanes
+        except Exception as exc:
+            _LOGGER.warning("failed to compute untested schema operations for %s: %s", eng_dir, exc)
     payload: dict[str, object] = {
         "engagement": str(eng_dir),
         "assessment_depth": assessment_depth,
@@ -476,10 +478,12 @@ def handle_status(args, **kwargs):
         payload["business_logic_work_items"] = [item.to_dict() for item in work_items]
 
     engagement_state = ""
-    with contextlib.suppress(OSError, ValueError, TypeError):
+    try:
         ckpt = state.read_json(Path(eng_dir) / "state" / "checkpoint.json")
         if isinstance(ckpt, dict):
             engagement_state = str(ckpt.get("engagement_state") or "").strip().lower()
+    except (OSError, ValueError, TypeError) as exc:
+        _LOGGER.warning("failed to read checkpoint.json for %s: %s", eng_dir, exc)
     if engagement_state == "completed" and not active and not pending:
         payload["blockers"] = [b for b in blockers if b.get("code") != "ptt"]
         payload["engagement_state"] = "completed"

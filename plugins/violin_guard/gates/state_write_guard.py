@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.engagement import hypotheses, ptt
+from ..core.engagement.storage import CHILD_WRITE_TOOLS
 
 __all__ = [
     "check_child_write_protection",
@@ -75,14 +76,7 @@ def check_child_write_protection(
     lane_id: str = "default",
 ) -> str | None:
     """Block delegated children from editing orchestrator files or another lane's evidence."""
-    if not is_child or tool_name not in {
-        "write_file",
-        "patch",
-        "edit_file",
-        "str_replace",
-        "multi_edit",
-        "write",
-    }:
+    if not is_child or tool_name not in CHILD_WRITE_TOOLS:
         return None
     if not isinstance(args, dict):
         return "delegated child write blocked: malformed tool arguments"

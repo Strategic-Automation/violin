@@ -12,17 +12,18 @@ pending-spawn TTL so a crashed launcher cannot permanently wedge a slot.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import psutil
-import yaml
 
 from ..core.engagement import state
+from .execution_support import PID_CREATE_TIME_TOLERANCE, _process_create_time
 
 _FILE_NAME = "target-slots.json"
 _SCHEMA_VERSION = 1
@@ -31,7 +32,8 @@ DEFAULT_MAX_CONCURRENT_TARGET_EXECS = 3
 MAX_ALLOWED_CONCURRENT_TARGET_EXECS = 32
 
 _PENDING_SPAWN_TTL_SECONDS = 60.0
-_PID_CREATE_TIME_TOLERANCE = 2.0
+_PID_CREATE_TIME_TOLERANCE = PID_CREATE_TIME_TOLERANCE
+_LOGGER = logging.getLogger(__name__)
 
 __all__ = [
     "DEFAULT_MAX_CONCURRENT_TARGET_EXECS",
@@ -62,7 +64,7 @@ class SlotLimitError(RuntimeError):
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return state.timestamp()
 
 
 def _path(eng_dir: str | Path) -> Path:
@@ -95,9 +97,10 @@ def read_max_concurrent_target_execs(eng_dir: str | Path) -> int:
     scope_path = state.resolve_eng_dir(eng_dir) / "scope" / "scope.yaml"
     if not scope_path.is_file():
         return DEFAULT_MAX_CONCURRENT_TARGET_EXECS
-    try:
-        loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    from ..core.commands.targets import read_scope_yaml
+
+    loaded, exc = read_scope_yaml(scope_path)
+    if exc is not None:
         raise ValueError(f"invalid scope.yaml: {exc}") from exc
     if loaded is None:
         return DEFAULT_MAX_CONCURRENT_TARGET_EXECS
@@ -163,7 +166,7 @@ def _parse_iso(value: Any) -> float | None:
     if not text:
         return None
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+        return datetime.fromisoformat(text).timestamp()
     except ValueError:
         return None
 
@@ -184,7 +187,7 @@ def _create_time(pid: int | None) -> float | None:
     if not pid:
         return None
     try:
-        return float(psutil.Process(int(pid)).create_time())
+        return _process_create_time(psutil.Process(int(pid)))
     except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
         return None
 
@@ -222,6 +225,7 @@ def _mutate(eng_dir: str | Path, mutation: Callable[[dict[str, Any]], Any]) -> A
     with state.lock_file(path):
         data, recovered = _load(path, _empty(), "slots")
         if recovered:
+            _LOGGER.warning("recovered corrupt target-slots state at %s", path)
             data["recovered_at"] = _now()
         result = mutation(data)
         state.atomic_json(path, data)

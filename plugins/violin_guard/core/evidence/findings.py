@@ -7,7 +7,7 @@ import re
 from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -105,9 +105,10 @@ def bundling_warnings(title: str) -> list[str]:
     return found
 
 
-def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
-    """Load one canonical record per vulnerability for an engagement."""
-    engagement = state.resolve_eng_dir(eng_dir)
+def _load_findings_unlocked(
+    engagement: Path, *, include_retracted: bool = False
+) -> list[dict[str, Any]]:
+    """Load canonical finding records without acquiring the store lock."""
     path = _store_path(engagement)
     if not path.is_file():
         return []
@@ -124,6 +125,10 @@ def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
             record = _ReadableFindingRecord.model_validate(value).model_dump()
         except ValueError as exc:
             raise ValueError(f"{FINDINGS_PATH}:{line_number}: invalid finding record") from exc
+        if record.get("status") == "retracted":
+            if include_retracted:
+                records.append(record)
+            continue
         identity = _identity(str(record.get("title") or ""))
         fp = _record_fingerprint(
             str(record.get("title") or ""),
@@ -137,6 +142,16 @@ def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
             seen.add(fp)
         records.append(record)
     return records
+
+
+def load_findings(eng_dir: str | Path, *, include_retracted: bool = False) -> list[dict[str, Any]]:
+    """Load one canonical record per active vulnerability (or all with ``include_retracted``)."""
+    engagement = state.resolve_eng_dir(eng_dir)
+    path = _store_path(engagement)
+    if not path.is_file():
+        return []
+    with state.lock_file(path):
+        return _load_findings_unlocked(engagement, include_retracted=include_retracted)
 
 
 def _next_finding_id(records: list[dict[str, Any]]) -> str:
@@ -168,26 +183,27 @@ def _resolve_receipt(
     beneath ``evidence/executions``; read/verify errors from a valid-looking
     path propagate to the caller.
     """
-    relative = Path(receipt_path)
-    expected_root = (engagement / "evidence" / "executions").resolve()
-    raw = engagement / relative
-    candidate = raw.resolve()
-    if (
-        relative.is_absolute()
-        or raw.is_symlink()
-        or not candidate.is_relative_to(expected_root)
-        or candidate.suffix.lower() != ".json"
-        or not candidate.is_file()
-    ):
+    try:
+        candidate = state.resolve_confined_path(
+            engagement,
+            receipt_path,
+            subdir="evidence/executions",
+            reject_symlinks=True,
+            require_regular_file=True,
+        )
+    except state.ConfinedPathError:
+        return None
+    if candidate.suffix.lower() != ".json":
         return None
     receipt = state.read_json(candidate)
     evidence = receipt_integrity.verify_runtime_receipt(receipt, engagement)
     return receipt, evidence
 
 
-def _verified_receipt(
+def verify_finding_receipt(
     engagement: Path, receipt_path: str
 ) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
+    """Verify a finding's execution receipt is confined, reviewable, and authentic."""
     resolved = _resolve_receipt(engagement, receipt_path)
     if resolved is None:
         raise ValueError("receipt_paths must name execution JSON files beneath evidence/executions")
@@ -201,6 +217,9 @@ def _verified_receipt(
             raise _stale_evidence_error(evidence.stale)
         raise ValueError(f"receipt contains no authenticated evidence: {receipt_path}")
     return receipt, evidence
+
+
+_verified_receipt = verify_finding_receipt
 
 
 def _find_sealing_receipts(engagement: Path, normalized: str, limit: int = 3) -> list[str]:
@@ -237,18 +256,17 @@ def _verified_evidence_files(
     evidence_root = (engagement / "evidence").resolve()
     receipt_root = (evidence_root / "executions").resolve()
     for value in dict.fromkeys(evidence_paths):
-        relative = Path(str(value).strip())
-        raw = engagement / relative
-        candidate = raw.resolve()
-        if (
-            not str(value).strip()
-            or relative.is_absolute()
-            or raw.is_symlink()
-            or not candidate.is_relative_to(evidence_root)
-            or not candidate.is_file()
-            or candidate.stat().st_size == 0
-        ):
-            raise ValueError("evidence_paths must name non-empty files beneath evidence/")
+        try:
+            candidate = state.resolve_confined_path(
+                engagement,
+                value,
+                subdir="evidence",
+                reject_symlinks=True,
+                require_regular_file=True,
+                require_nonempty=True,
+            )
+        except state.ConfinedPathError as exc:
+            raise ValueError("evidence_paths must name non-empty files beneath evidence/") from exc
         if candidate.is_relative_to(receipt_root) and candidate.suffix.lower() == ".json":
             raise ValueError(
                 "execution receipts are not decisive evidence; cite them via receipt_paths"
@@ -259,7 +277,7 @@ def _verified_evidence_files(
                 raise _stale_evidence_error([normalized])
             sealers = _find_sealing_receipts(engagement, normalized)
             hint = (
-                f" (sealed by: {', '.join(sealers)})"
+                f" (sealed by: {', '.join(sealers)} — add the sealing receipt path to receipt_paths)"
                 if sealers
                 else " (include the receipt that sealed this file)"
             )
@@ -346,14 +364,20 @@ def submit_finding(
     receipt_paths: list[str],
     evidence_paths: list[str] | None = None,
     supersedes: str | None = None,
+    status: Literal["validated", "retracted"] = "validated",
 ) -> dict[str, Any]:
-    """Persist one engagement finding with authenticated execution evidence."""
-    bundling = bundling_warnings(title)
-    if bundling:
-        raise ValueError(
-            "Bundled finding rejected — submit one standalone violin_submit_finding call "
-            "per distinct endpoint, HTTP method, parameter, or root cause: " + "; ".join(bundling)
-        )
+    """Persist one engagement finding (or receipt-backed retraction) with authenticated evidence."""
+    retracting = status == "retracted"
+    if retracting and not supersedes:
+        raise ValueError("status='retracted' requires supersedes='FIND-NNN'")
+    if not retracting:
+        bundling = bundling_warnings(title)
+        if bundling:
+            raise ValueError(
+                "Bundled finding rejected — submit one standalone violin_submit_finding call "
+                "per distinct endpoint, HTTP method, parameter, or root cause: "
+                + "; ".join(bundling)
+            )
     engagement = state.resolve_eng_dir(eng_dir)
     normalized_receipts = list(
         dict.fromkeys(value.strip() for value in receipt_paths if value.strip())
@@ -362,7 +386,7 @@ def submit_finding(
     stale_paths: set[str] = set()
     execution_ids: list[str] = []
     for receipt_path in normalized_receipts:
-        receipt, evidence = _verified_receipt(engagement, receipt_path)
+        receipt, evidence = verify_finding_receipt(engagement, receipt_path)
         execution_ids.append(str(receipt.get("execution_id") or ""))
         verified_paths.extend(
             path.relative_to(engagement).as_posix() for path in evidence.authenticated
@@ -382,7 +406,7 @@ def submit_finding(
 
     store = _store_path(engagement)
     with state.workflow_lock(engagement), state.lock_file(store):
-        records = load_findings(engagement)
+        records = _load_findings_unlocked(engagement, include_retracted=True)
         fingerprint = compute_finding_fingerprint(title=title, summary=summary)
         match_basis = ""
         index = None
@@ -396,8 +420,30 @@ def submit_finding(
                     f"supersedes target {supersedes!r} was not found "
                     "(check evidence/findings.jsonl; identical or matching-fingerprint entries are merged on load)"
                 )
+            if retracting and records[index].get("status") == "retracted":
+                raise ValueError(f"finding {supersedes!r} is already retracted")
+            if not retracting:
+                for position, stored in enumerate(records):
+                    if position == index or stored.get("status") == "retracted":
+                        continue
+                    stored_title = str(stored.get("title") or "")
+                    stored_fp = _record_fingerprint(
+                        stored_title,
+                        str(stored.get("summary") or ""),
+                        str(stored.get("fingerprint") or ""),
+                    )
+                    if _identity(stored_title) == _identity(title) or (
+                        fingerprint and stored_fp == fingerprint
+                    ):
+                        other_id = str(stored.get("finding_id") or "")
+                        raise ValueError(
+                            f"cannot supersede {supersedes!r}: title/fingerprint conflicts with "
+                            f"existing finding {other_id!r}"
+                        )
         if index is None:
             for position, stored in enumerate(records):
+                if stored.get("status") == "retracted":
+                    continue
                 if _identity(str(stored.get("title") or "")) == _identity(title):
                     index, match_basis = position, "title"
                     break
@@ -417,7 +463,7 @@ def submit_finding(
             "title": title.strip(),
             "severity": severity,
             "summary": summary.strip(),
-            "status": "validated",
+            "status": status,
             "receipt_paths": (
                 normalized_receipts
                 if replacing
@@ -481,7 +527,7 @@ def generate_report_md(eng_dir: str | Path, *, target: str, force: bool = False)
 
 
 def _collect_stale_evidence(engagement: Path, records: list[dict[str, Any]]) -> list[str]:
-    """Return sorted stale sealed paths across cited receipts when runtime verification is active."""
+    """Verify cited receipts when signing is active and return sorted stale sealed paths."""
     if receipt_integrity.receipt_signing_diagnostic() is not None:
         return []
     seen_receipts: set[str] = set()
@@ -492,10 +538,7 @@ def _collect_stale_evidence(engagement: Path, records: list[dict[str, Any]]) -> 
             if not normalized or normalized in seen_receipts:
                 continue
             seen_receipts.add(normalized)
-            try:
-                resolved = _resolve_receipt(engagement, normalized)
-            except (OSError, ValueError):
-                continue
+            resolved = _resolve_receipt(engagement, normalized)
             if resolved is None:
                 continue
             _, evidence = resolved
@@ -509,16 +552,17 @@ def generate_closeout(eng_dir: str | Path, *, target: str, force: bool = False) 
     try:
         engagement = state.resolve_eng_dir(eng_dir)
         records = load_findings(engagement)
+        # Verify active runtime receipts before writing closeout outputs.
+        stale_paths = _collect_stale_evidence(engagement, records)
         yaml_path = finding_reports.generate_findings_yaml(engagement, records, force=force)
         report_path = finding_reports.generate_report_md(
             engagement, records, target=target, force=force
         )
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         result.add_error(str(exc))
         return result
     result.add_info(f"wrote {yaml_path}")
     result.add_info(f"wrote {report_path}")
-    stale_paths = _collect_stale_evidence(engagement, records)
     if stale_paths:
         result.add_info(f"stale_evidence_count={len(stale_paths)} ({', '.join(stale_paths)})")
     return result
@@ -531,4 +575,5 @@ __all__ = [
     "generate_report_md",
     "load_findings",
     "submit_finding",
+    "verify_finding_receipt",
 ]

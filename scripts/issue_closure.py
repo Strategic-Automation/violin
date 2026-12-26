@@ -178,6 +178,8 @@ class GitHubClient:
             input=json.dumps(payload) if payload is not None else None,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if completed.returncode != 0:
@@ -195,14 +197,11 @@ def commit_subjects(base: str, head: str) -> list[str]:
 def latest_release_tag(head: str) -> str | None:
     """Return the most recent tag reachable from ``head``, if any."""
 
-    completed = subprocess.run(
-        ["git", "describe", "--tags", "--abbrev=0", head],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    tag = completed.stdout.strip()
-    return tag if completed.returncode == 0 and tag else None
+    output = git_output(["describe", "--tags", "--abbrev=0", head])
+    if output is None:
+        return None
+    tag = output.decode("utf-8", "replace").strip()
+    return tag or None
 
 
 def default_release_base(head: str) -> str:
@@ -352,7 +351,9 @@ def _closure_comment(pull_request_number: int, pull_request: dict[str, Any]) -> 
 
 def _issue_state(api: GitHubClient, number: int) -> str:
     issue = api.get(f"issues/{number}")
-    return issue.get("state", "") if isinstance(issue, dict) else ""
+    if not isinstance(issue, dict) or "pull_request" in issue:
+        return ""
+    return issue.get("state", "")
 
 
 def _resolve_repository() -> str:
@@ -360,6 +361,8 @@ def _resolve_repository() -> str:
         ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     repository = completed.stdout.strip()
@@ -491,8 +494,8 @@ def main(
     """Run the requested command and return its exit code."""
 
     arguments = _build_parser().parse_args(argv)
-    client = api or GitHubClient(arguments.repo or _resolve_repository())
     try:
+        client = api or GitHubClient(arguments.repo or _resolve_repository())
         if arguments.command == "close-merged":
             return _run_close_merged(arguments, client)
         if arguments.command == "close-push":

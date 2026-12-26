@@ -37,6 +37,7 @@ import re
 import stat
 import sys
 import zipfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -47,8 +48,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from _util import forbidden_reason  # noqa: E402
+from _util import is_unsafe_archive_member as _name_is_unsafe  # noqa: E402
+from _util import sha256_bytes as _sha256_bytes  # noqa: E402
+from _util import sha256_file as _sha256_file  # noqa: E402
 
-from plugins.violin_guard.core.evidence.receipt_integrity import file_digest  # noqa: E402
 from plugins.violin_guard.core.evidence.redaction import redact_text  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -97,15 +100,9 @@ _ABSOLUTE_PATH_RE = re.compile(
     r"|(?:/Users/|/home/|/root/)(?:[^\s\"'<>|,;)\]]+/?)+"
 )
 
-_TRUTHY_TRAVERSAL = re.compile(r"(^|[\\/])\.\.([\\/]|$)")
-
 
 class ExportError(Exception):
     """A refusal that names exactly why the package was rejected."""
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def sanitize_text(value: str) -> str:
@@ -123,19 +120,6 @@ def _is_reparse_or_symlink(path: Path) -> bool:
     attributes = getattr(info, "st_file_attributes", 0)
     reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
     return bool(attributes & reparse)
-
-
-def _name_is_unsafe(name: str) -> bool:
-    if not name or name in {"", ".", ".."}:
-        return True
-    if name != name.strip():
-        return True
-    if "\x00" in name:
-        return True
-    normalized = name.replace("\\", "/")
-    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
-        return True
-    return bool(_TRUTHY_TRAVERSAL.search(normalized))
 
 
 def _assert_safe_source(path: Path, *, label: str) -> None:
@@ -199,13 +183,13 @@ def _build_package_files(
 
     if link_map:
         report_text = report_bytes.decode("utf-8", "surrogateescape")
-        for old, new in sorted(link_map.items(), key=lambda item: len(item[0]), reverse=True):
-            pointer = new.replace("\\", "/")
-            report_text = re.sub(
-                rf"(?:[^\s\"'()\[\]<>]*[/\\])?{re.escape(old)}(?![A-Za-z0-9_.-])",
-                pointer,
-                report_text,
-            )
+        ordered_names = sorted(link_map, key=len, reverse=True)
+        alternation = "|".join(re.escape(name) for name in ordered_names)
+        pattern = re.compile(
+            rf"(?<![A-Za-z0-9_.-])(?:[^\s\"'()\[\]<>]*[/\\])?(?P<base>{alternation})(?![A-Za-z0-9_.-])"
+        )
+        normalized_map = {k: v.replace("\\", "/") for k, v in link_map.items()}
+        report_text = pattern.sub(lambda m: normalized_map[m.group("base")], report_text)
         report_bytes = report_text.encode("utf-8", "surrogateescape")
 
     files = {report_archive_path: report_bytes, **files}
@@ -315,6 +299,32 @@ def _reject_zip64(blob: bytes) -> None:
         raise ExportError("archive uses ZIP64 structures; rejected by safety policy")
 
 
+def _read_member_bounded(
+    archive: zipfile.ZipFile, name: str, *, max_bytes: int, digest_only: bool = False
+) -> tuple[bytes, int, str]:
+    """Stream one ZIP member enforcing ``max_bytes`` against actual decompressed size."""
+    hasher = hashlib.sha256()
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with archive.open(name, "r") as member:
+            while True:
+                chunk = member.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ExportError(
+                        f"member {name!r} exceeds byte safety limit ({max_bytes} bytes)"
+                    )
+                hasher.update(chunk)
+                if not digest_only:
+                    chunks.append(chunk)
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, OSError) as exc:
+        raise ExportError(f"failed reading ZIP member {name!r}: {exc}") from exc
+    return (b"" if digest_only else b"".join(chunks)), total, hasher.hexdigest()
+
+
 def _inspect_archive(path: Path) -> dict[str, Any]:
     archive_size = path.stat().st_size
     if archive_size > MAX_ARCHIVE_BYTES:
@@ -323,82 +333,100 @@ def _inspect_archive(path: Path) -> dict[str, Any]:
         )
 
     with path.open("rb") as handle:
+        handle.seek(max(0, archive_size - 65557))
         tail = handle.read()
-    _reject_zip64(tail[-65557:])
+    _reject_zip64(tail)
 
     issues: dict[str, list[str]] = {"missing": [], "altered": [], "extra": []}
     try:
         with zipfile.ZipFile(path) as archive:
             infos = archive.infolist()
-    except zipfile.BadZipFile as exc:
+            if len(infos) > MAX_ENTRIES:
+                raise ExportError(f"archive has {len(infos)} entries, over the {MAX_ENTRIES} limit")
+
+            names: list[str] = []
+            expanded = 0
+            for info in infos:
+                name = info.filename
+                if _name_is_unsafe(name):
+                    raise ExportError(f"unsafe or path-traversing member name: {name!r}")
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode == stat.S_IFLNK:
+                    raise ExportError(f"symlink member rejected: {name!r}")
+                if info.is_dir():
+                    continue
+                expanded += info.file_size
+                if expanded > MAX_EXPANDED_BYTES:
+                    raise ExportError(f"expanded size exceeds {MAX_EXPANDED_BYTES} bytes")
+                names.append(name)
+
+            if len(names) != len(set(names)):
+                raise ExportError("archive contains duplicate member names")
+
+            if MANIFEST_NAME not in names:
+                raise ExportError(f"archive is missing {MANIFEST_NAME}")
+
+            manifest_bytes, _, _ = _read_member_bounded(
+                archive, MANIFEST_NAME, max_bytes=MAX_MANIFEST_BYTES
+            )
+            try:
+                manifest = json.loads(manifest_bytes)
+            except json.JSONDecodeError as exc:
+                raise ExportError(f"manifest is not valid JSON: {exc}") from exc
+            if _json_depth(manifest) > MAX_JSON_DEPTH:
+                raise ExportError(f"manifest JSON exceeds depth {MAX_JSON_DEPTH}")
+            schema_version = manifest.get("schema_version") if isinstance(manifest, dict) else None
+            if (
+                not isinstance(manifest, dict)
+                or isinstance(schema_version, bool)
+                or schema_version != SCHEMA_VERSION
+            ):
+                raise ExportError("manifest schema_version is not 1")
+            declared = manifest.get("files")
+            if not isinstance(declared, list):
+                raise ExportError("manifest 'files' must be a list")
+
+            declared_paths: set[str] = set()
+            for entry in declared:
+                if not isinstance(entry, dict):
+                    raise ExportError("manifest file entry is not an object")
+                archive_path = entry.get("archive_path")
+                if not isinstance(archive_path, str) or _name_is_unsafe(archive_path):
+                    raise ExportError(f"manifest lists an unsafe path: {archive_path!r}")
+                if archive_path in declared_paths:
+                    raise ExportError(f"manifest contains duplicate archive_path: {archive_path!r}")
+                size_val = entry.get("size_bytes")
+                if isinstance(size_val, bool) or not isinstance(size_val, int) or size_val < 0:
+                    raise ExportError(
+                        f"manifest entry {archive_path!r} has invalid size_bytes: {size_val!r}"
+                    )
+                declared_paths.add(archive_path)
+
+            present = {name for name in names if name != MANIFEST_NAME}
+            issues["missing"] = sorted(declared_paths - present)
+            issues["extra"] = sorted(present - declared_paths)
+
+            remaining_budget = MAX_EXPANDED_BYTES - len(manifest_bytes)
+            for entry in declared:
+                archive_path = entry["archive_path"]
+                if archive_path not in present:
+                    continue
+                _, actual_size, actual_sha256 = _read_member_bounded(
+                    archive,
+                    archive_path,
+                    max_bytes=remaining_budget,
+                    digest_only=True,
+                )
+                remaining_budget -= actual_size
+                if actual_size != entry["size_bytes"] or actual_sha256 != entry.get("sha256"):
+                    issues["altered"].append(archive_path)
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, OSError) as exc:
         raise ExportError(f"not a readable ZIP archive: {exc}") from exc
-
-    if len(infos) > MAX_ENTRIES:
-        raise ExportError(f"archive has {len(infos)} entries, over the {MAX_ENTRIES} limit")
-
-    names: list[str] = []
-    expanded = 0
-    for info in infos:
-        name = info.filename
-        if _name_is_unsafe(name):
-            raise ExportError(f"unsafe or path-traversing member name: {name!r}")
-        mode = (info.external_attr >> 16) & 0o170000
-        if mode == stat.S_IFLNK:
-            raise ExportError(f"symlink member rejected: {name!r}")
-        if info.is_dir():
-            continue
-        expanded += info.file_size
-        if expanded > MAX_EXPANDED_BYTES:
-            raise ExportError(f"expanded size exceeds {MAX_EXPANDED_BYTES} bytes")
-        names.append(name)
-
-    if len(names) != len(set(names)):
-        raise ExportError("archive contains duplicate member names")
-
-    if MANIFEST_NAME not in names:
-        raise ExportError(f"archive is missing {MANIFEST_NAME}")
-
-    with zipfile.ZipFile(path) as archive:
-        manifest_bytes = archive.read(MANIFEST_NAME)
-        if len(manifest_bytes) > MAX_MANIFEST_BYTES:
-            raise ExportError(f"manifest exceeds {MAX_MANIFEST_BYTES} bytes")
-        try:
-            manifest = json.loads(manifest_bytes)
-        except json.JSONDecodeError as exc:
-            raise ExportError(f"manifest is not valid JSON: {exc}") from exc
-        if _json_depth(manifest) > MAX_JSON_DEPTH:
-            raise ExportError(f"manifest JSON exceeds depth {MAX_JSON_DEPTH}")
-        if not isinstance(manifest, dict) or manifest.get("schema_version") != SCHEMA_VERSION:
-            raise ExportError("manifest schema_version is not 1")
-        declared = manifest.get("files")
-        if not isinstance(declared, list):
-            raise ExportError("manifest 'files' must be a list")
-
-        declared_paths: set[str] = set()
-        for entry in declared:
-            if not isinstance(entry, dict):
-                raise ExportError("manifest file entry is not an object")
-            archive_path = entry.get("archive_path")
-            if not isinstance(archive_path, str) or _name_is_unsafe(archive_path):
-                raise ExportError(f"manifest lists an unsafe path: {archive_path!r}")
-            declared_paths.add(archive_path)
-
-        present = {name for name in names if name != MANIFEST_NAME}
-        issues["missing"] = sorted(declared_paths - present)
-        issues["extra"] = sorted(present - declared_paths)
-
-        for entry in declared:
-            archive_path = entry["archive_path"]
-            if archive_path not in present:
-                continue
-            data = archive.read(archive_path)
-            if len(data) != entry.get("size_bytes") or _sha256_bytes(data) != entry.get("sha256"):
-                issues["altered"].append(archive_path)
 
     consistent = not any(issues.values())
     return {
         "archive": str(path),
-        "archive_sha256": file_digest(path),
+        "archive_sha256": _sha256_file(path),
         "archive_size_bytes": archive_size,
         "entry_count": len(names),
         "schema_version": manifest.get("schema_version"),

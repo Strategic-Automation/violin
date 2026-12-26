@@ -93,7 +93,7 @@ COPY plugins /violin/plugins/
 COPY skills /violin/skills/
 COPY scripts /violin/scripts/
 COPY assets /violin/assets/
-COPY benchmark/run.py benchmark/engagement.py /violin/benchmark/
+COPY benchmark/run.py benchmark/runtime.py benchmark/engagement.py /violin/benchmark/
 COPY benchmark/photoview/__init__.py benchmark/photoview/run.py benchmark/photoview/usage.py /violin/benchmark/photoview/
 COPY benchmark/targets/duck-store/scope.yaml benchmark/targets/duck-store/engage.md /violin/benchmark/targets/duck-store/
 

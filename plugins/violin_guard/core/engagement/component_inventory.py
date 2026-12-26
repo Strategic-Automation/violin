@@ -89,10 +89,7 @@ def read_component_inventory(path: Path) -> list[ComponentObservation]:
 def discover_component_obligations(engagement: str | Path) -> tuple[str, ...]:
     """Return canonical ``component:<layer>:<slug>`` obligations for an engagement."""
     path = Path(engagement) / COMPONENT_INVENTORY_RELATIVE_PATH
-    try:
-        items = read_component_inventory(path)
-    except (OSError, ValueError):
-        return ()
+    items = read_component_inventory(path)
     return tuple(component_obligation_key(item) for item in items)
 
 
@@ -119,10 +116,7 @@ def discover_component_lanes(engagement: str | Path) -> list[dict[str, str]]:
     """Return untested component investigation lanes with routed generic skills."""
     root = Path(engagement)
     path = root / COMPONENT_INVENTORY_RELATIVE_PATH
-    try:
-        items = read_component_inventory(path)
-    except (OSError, ValueError):
-        return []
+    items = read_component_inventory(path)
     done = _dispositioned_keys(root)
     lanes: list[dict[str, str]] = []
     for item in items:

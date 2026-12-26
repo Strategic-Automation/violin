@@ -5,7 +5,7 @@ import ipaddress
 import json
 import shutil
 import tempfile
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -13,9 +13,6 @@ import yaml
 from yarl import URL
 
 from plugins.violin_guard.core.engagement import bootstrap
-from plugins.violin_guard.core.engagement.disposition_policy import (
-    collect_coverage_obligations,
-)
 from plugins.violin_guard.gates.command import validate_scope
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -65,7 +62,7 @@ def _scope_for_target(target: str, assessment_depth: str | None = None) -> dict:
         addresses = []
         domains = [host]
     base_url = str(parsed.with_path("").with_query(None).with_fragment(None)).rstrip("/")
-    scope["engagement"]["date"] = date.today().isoformat()
+    scope["engagement"]["date"] = datetime.now(UTC).date().isoformat()
     scope["targets"] = {
         "ip_addresses": addresses,
         "domains": domains,
@@ -141,25 +138,13 @@ def init_benchmark_engagement(
     eng_dir.mkdir(parents=True, exist_ok=True)
     (eng_dir / "scope").mkdir(parents=True, exist_ok=True)
     (eng_dir / "state").mkdir(parents=True, exist_ok=True)
-    (eng_dir / "evidence").mkdir(parents=True, exist_ok=True)
-    for phase_dir in (
-        "recon",
-        "recon/active",
-        "recon/passive",
-        "recon/tech",
-        "vuln-research",
-        "exploitation",
-        "post-exploitation",
-        "privesc",
-        "flags",
-        "reporting",
-        "retrospective",
-        "executions",
+    for rel_dir in (
+        *bootstrap.ARTIFACT_DIRECTORIES,
+        "evidence/recon/active",
+        "evidence/recon/passive",
+        "evidence/recon/tech",
     ):
-        (eng_dir / "evidence" / phase_dir).mkdir(parents=True, exist_ok=True)
-    (eng_dir / "exploits").mkdir(parents=True, exist_ok=True)
-    (eng_dir / "reporting").mkdir(parents=True, exist_ok=True)
-    (eng_dir / "retrospective").mkdir(parents=True, exist_ok=True)
+        (eng_dir / rel_dir).mkdir(parents=True, exist_ok=True)
 
     scope_yaml = eng_dir / "scope" / "scope.yaml"
     scope_yaml.write_text(
@@ -241,16 +226,7 @@ CRITICAL: Whenever you inspect or read the guard codebase (e.g. plugins/violin_g
     # nested WSTG category placeholders make every initialized engagement fail
     # schema validation before the agent can begin testing.
     scope = yaml.safe_load(scope_yaml.read_text(encoding="utf-8")) or {}
-    obligations = collect_coverage_obligations(scope)
-    coverage = {
-        "coverage": {
-            obligation: {"status": "pending", "evidence_or_reason": ""}
-            for obligation in obligations
-        }
-    }
-    (eng_dir / "state" / "coverage-matrix.yaml").write_text(
-        yaml.safe_dump(coverage, sort_keys=False), encoding="utf-8"
-    )
+    bootstrap.seed_coverage_matrix(eng_dir, scope if isinstance(scope, dict) else {})
 
     hist_md = eng_dir / "state" / "history.md"
     hist_md.write_text(

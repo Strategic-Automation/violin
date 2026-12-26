@@ -117,6 +117,89 @@ def infer_reducer_spec(command: str, evidence_outputs: list[str]) -> tuple[str, 
     return None
 
 
+def _parse_nmap_port(
+    port_el: ET.Element,
+    primary_host: str,
+    host_state: str,
+    services_counter: Counter[str],
+    anomalies: list[dict[str, Any]],
+) -> tuple[dict[str, Any], str]:
+    """Parse one Nmap ``<port>`` element, updating service counts and anomalies."""
+    protocol = port_el.get("protocol", "")
+    raw_port = port_el.get("portid", "")
+    port_val: int | str = int(raw_port) if raw_port.isdigit() else raw_port
+
+    pstate_el = port_el.find("state")
+    port_state = pstate_el.get("state", "unknown") if pstate_el is not None else "unknown"
+
+    svc_el = port_el.find("service")
+    svc_name = svc_el.get("name", "") if svc_el is not None else ""
+    product = svc_el.get("product", "") if svc_el is not None else ""
+    version = svc_el.get("version", "") if svc_el is not None else ""
+    extrainfo = svc_el.get("extrainfo", "") if svc_el is not None else ""
+    method = svc_el.get("method", "") if svc_el is not None else ""
+    conf_raw = svc_el.get("conf", "") if svc_el is not None else ""
+    conf_val: int | str = int(conf_raw) if conf_raw.isdigit() else conf_raw
+    cpes = (
+        [
+            _clip_str(c.text.strip(), 256)
+            for c in svc_el.findall("cpe")
+            if c.text and c.text.strip()
+        ][:_MAX_LIST_ELEMENTS]
+        if svc_el is not None
+        else []
+    )
+
+    if svc_name:
+        services_counter[svc_name] += 1
+    if svc_name == "tcpwrapped":
+        anomalies.append(
+            {
+                "type": "tcpwrapped",
+                "host": primary_host,
+                "port": port_val,
+                "protocol": protocol,
+            }
+        )
+    if port_state == "open" and isinstance(conf_val, int) and conf_val < 5:
+        anomalies.append(
+            {
+                "type": "low_confidence_service",
+                "host": primary_host,
+                "port": port_val,
+                "protocol": protocol,
+                "service": svc_name,
+                "conf": conf_val,
+            }
+        )
+    if "filtered" in port_state:
+        anomalies.append(
+            {
+                "type": "filtered_port_state",
+                "host": primary_host,
+                "port": port_val,
+                "protocol": protocol,
+                "state": port_state,
+            }
+        )
+
+    item = {
+        "host": primary_host,
+        "host_state": host_state,
+        "port": port_val,
+        "protocol": protocol,
+        "state": port_state,
+        "service": svc_name,
+        "product": _clip_str(product),
+        "version": _clip_str(version),
+        "extrainfo": _clip_str(extrainfo),
+        "method": method,
+        "conf": conf_val,
+        "cpe": cpes,
+    }
+    return item, port_state
+
+
 def _parse_nmap_xml(raw_text: str) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """Parse Nmap XML fail-closed against entity-expansion declarations."""
     _reject_unsafe_xml_declarations(raw_text)
@@ -188,82 +271,11 @@ def _parse_nmap_xml(raw_text: str) -> tuple[list[dict[str, Any]], dict[str, Any]
 
         for port_el in port_els:
             total_ports += 1
-            protocol = port_el.get("protocol", "")
-            raw_port = port_el.get("portid", "")
-            port_val: int | str = int(raw_port) if raw_port.isdigit() else raw_port
-
-            pstate_el = port_el.find("state")
-            port_state = pstate_el.get("state", "unknown") if pstate_el is not None else "unknown"
+            item, port_state = _parse_nmap_port(
+                port_el, primary_host, host_state, services_counter, anomalies
+            )
             ports_by_state[port_state] += 1
-
-            svc_el = port_el.find("service")
-            svc_name = svc_el.get("name", "") if svc_el is not None else ""
-            product = svc_el.get("product", "") if svc_el is not None else ""
-            version = svc_el.get("version", "") if svc_el is not None else ""
-            extrainfo = svc_el.get("extrainfo", "") if svc_el is not None else ""
-            method = svc_el.get("method", "") if svc_el is not None else ""
-            conf_raw = svc_el.get("conf", "") if svc_el is not None else ""
-            conf_val: int | str = int(conf_raw) if conf_raw.isdigit() else conf_raw
-            cpes = (
-                [
-                    _clip_str(c.text.strip(), 256)
-                    for c in svc_el.findall("cpe")
-                    if c.text and c.text.strip()
-                ][:_MAX_LIST_ELEMENTS]
-                if svc_el is not None
-                else []
-            )
-
-            if svc_name:
-                services_counter[svc_name] += 1
-
-            if svc_name == "tcpwrapped":
-                anomalies.append(
-                    {
-                        "type": "tcpwrapped",
-                        "host": primary_host,
-                        "port": port_val,
-                        "protocol": protocol,
-                    }
-                )
-            if port_state == "open" and isinstance(conf_val, int) and conf_val < 5:
-                anomalies.append(
-                    {
-                        "type": "low_confidence_service",
-                        "host": primary_host,
-                        "port": port_val,
-                        "protocol": protocol,
-                        "service": svc_name,
-                        "conf": conf_val,
-                    }
-                )
-            if "filtered" in port_state:
-                anomalies.append(
-                    {
-                        "type": "filtered_port_state",
-                        "host": primary_host,
-                        "port": port_val,
-                        "protocol": protocol,
-                        "state": port_state,
-                    }
-                )
-
-            items.append(
-                {
-                    "host": primary_host,
-                    "host_state": host_state,
-                    "port": port_val,
-                    "protocol": protocol,
-                    "state": port_state,
-                    "service": svc_name,
-                    "product": _clip_str(product),
-                    "version": _clip_str(version),
-                    "extrainfo": _clip_str(extrainfo),
-                    "method": method,
-                    "conf": conf_val,
-                    "cpe": cpes,
-                }
-            )
+            items.append(item)
 
     counts: dict[str, Any] = {
         "hosts_total": len(hosts),
@@ -412,11 +424,10 @@ def _parse_ffuf_json(
         if status_val is not None:
             by_status[str(status_val)] += 1
 
-        content_type = str(
-            entry.get("content-type")
-            if "content-type" in entry
-            else entry.get("content_type") or ""
+        raw_content_type = (
+            entry.get("content-type") if "content-type" in entry else entry.get("content_type")
         )
+        content_type = str(raw_content_type) if raw_content_type is not None else ""
         if content_type:
             by_content_type[content_type] += 1
 
@@ -446,8 +457,35 @@ def _parse_ffuf_json(
     return items, counts, summary
 
 
+def _bisect_max_fit(upper: int, apply_size: Any, payload: dict[str, Any], max_bytes: int) -> int:
+    """Binary-search the largest prefix size in ``[0, upper]`` fitting ``max_bytes``."""
+    low, high, best = 0, upper, 0
+    while low <= high:
+        mid = (low + high) // 2
+        apply_size(mid)
+        if _encoded_size(payload) <= max_bytes:
+            best = mid
+            low = mid + 1
+        else:
+            high = mid - 1
+    apply_size(best)
+    return best
+
+
+def _truncate_str_field(payload: dict[str, Any], field: str, max_bytes: int) -> None:
+    """Binary-search ``payload[field]`` so JSON-escaped UTF-8 output fits ``max_bytes``."""
+    raw = str(payload.get(field) or "")
+    if not raw or _encoded_size(payload) <= max_bytes:
+        return
+
+    def _apply(length: int) -> None:
+        payload[field] = (raw[:length] + "...") if length > 0 else ""
+
+    _bisect_max_fit(len(raw), _apply, payload, max_bytes)
+
+
 def _trim_counts_to_fit(payload: dict[str, Any], max_bytes: int) -> None:
-    """Trim large nested count maps/lists if counts alone exceed ``max_bytes``."""
+    """Binary-search trim nested count maps/lists if counts alone exceed ``max_bytes``."""
     counts = payload.get("counts")
     if not isinstance(counts, dict):
         return
@@ -457,14 +495,23 @@ def _trim_counts_to_fit(payload: dict[str, Any], max_bytes: int) -> None:
             return
         value = counts.get(key)
         if isinstance(value, list) and value:
-            while value and _encoded_size(payload) > max_bytes:
-                value.pop()
             counts["counts_truncated"] = True
+            items = list(value)
+            _bisect_max_fit(
+                len(items),
+                lambda n, k=key, seq=items: counts.__setitem__(k, seq[:n]),
+                payload,
+                max_bytes,
+            )
         elif isinstance(value, dict) and value:
-            keys = list(value.keys())
-            while keys and _encoded_size(payload) > max_bytes:
-                value.pop(keys.pop())
             counts["counts_truncated"] = True
+            entries = list(value.items())
+            _bisect_max_fit(
+                len(entries),
+                lambda n, k=key, seq=entries: counts.__setitem__(k, dict(seq[:n])),
+                payload,
+                max_bytes,
+            )
 
 
 def _enforce_max_bytes(payload: dict[str, Any], max_bytes: int) -> dict[str, Any]:
@@ -495,23 +542,53 @@ def _enforce_max_bytes(payload: dict[str, Any], max_bytes: int) -> dict[str, Any
     if _encoded_size(payload) <= max_bytes:
         return payload
 
-    summary = str(payload.get("summary") or "")
-    if summary:
-        overflow = _encoded_size(payload) - max_bytes
-        if overflow > 0:
-            keep = max(0, len(summary.encode("utf-8")) - overflow - 3)
-            trimmed = summary.encode("utf-8")[:keep].decode("utf-8", errors="ignore")
-            payload["summary"] = (trimmed + "...") if keep > 0 else ""
-
-    if "reducer_error" in payload and _encoded_size(payload) > max_bytes:
-        err = str(payload.get("reducer_error") or "")
-        overflow = _encoded_size(payload) - max_bytes
-        if overflow > 0:
-            keep = max(0, len(err.encode("utf-8")) - overflow - 3)
-            trimmed = err.encode("utf-8")[:keep].decode("utf-8", errors="ignore")
-            payload["reducer_error"] = (trimmed + "...") if keep > 0 else ""
-
+    _truncate_str_field(payload, "summary", max_bytes)
+    if "reducer_error" in payload:
+        _truncate_str_field(payload, "reducer_error", max_bytes)
     return payload
+
+
+_REDUCER_REGISTRY: dict[tuple[str, str], Any] = {
+    ("nmap", "xml"): _parse_nmap_xml,
+    ("nuclei", "jsonl"): _parse_nuclei_jsonl,
+    ("ffuf", "json"): lambda raw_text: _parse_ffuf_json(raw_text, fmt="json"),
+    ("ffuf", "ejson"): lambda raw_text: _parse_ffuf_json(raw_text, fmt="ejson"),
+}
+
+
+def _build_reduction_payload(
+    *,
+    status: str,
+    reducer_available: bool,
+    tool: str,
+    fmt: str,
+    evidence_path: str,
+    receipt_path: str,
+    summary: str,
+    counts: dict[str, Any] | None = None,
+    items: list[dict[str, Any]] | None = None,
+    total_items: int = 0,
+    truncated: bool = False,
+    reducer_error: str | None = None,
+    max_bytes: int,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "status": status,
+        "reducer_available": reducer_available,
+        "tool": tool,
+        "format": fmt,
+        "evidence_path": evidence_path,
+        "receipt_path": receipt_path,
+        "advisory": ADVISORY,
+        "summary": summary,
+        "counts": {} if counts is None else counts,
+        "items": [] if items is None else items,
+        "total_items": total_items,
+        "truncated": truncated,
+    }
+    if reducer_error is not None:
+        payload["reducer_error"] = reducer_error
+    return _enforce_max_bytes(payload, max_bytes)
 
 
 def _failed_payload(
@@ -523,26 +600,22 @@ def _failed_payload(
     error: str,
     max_bytes: int,
 ) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "status": "reducer_failed",
-        "reducer_available": True,
-        "reducer_error": error,
-        "tool": tool,
-        "format": fmt,
-        "evidence_path": evidence_path,
-        "receipt_path": receipt_path,
-        "advisory": ADVISORY,
-        "summary": (
-            f"Reducer failed for {tool or 'unknown'} ({fmt or 'unknown'}): {error}. "
-            f"Inspect raw evidence at {evidence_path}"
-            + (f" and receipt at {receipt_path}." if receipt_path else ".")
-        ),
-        "counts": {},
-        "items": [],
-        "total_items": 0,
-        "truncated": False,
-    }
-    return _enforce_max_bytes(payload, max_bytes)
+    summary = (
+        f"Reducer failed for {tool or 'unknown'} ({fmt or 'unknown'}): {error}. "
+        f"Inspect raw evidence at {evidence_path}"
+        + (f" and receipt at {receipt_path}." if receipt_path else ".")
+    )
+    return _build_reduction_payload(
+        status="reducer_failed",
+        reducer_available=True,
+        reducer_error=error,
+        tool=tool,
+        fmt=fmt,
+        evidence_path=evidence_path,
+        receipt_path=receipt_path,
+        summary=summary,
+        max_bytes=max_bytes,
+    )
 
 
 def reduce_evidence(
@@ -569,27 +642,23 @@ def reduce_evidence(
     items_cap = max(0, int(max_items))
     bytes_cap = max(1, int(max_bytes))
 
-    supported = (tool_norm, fmt_norm) in _TOOL_EXTENSION_SPECS.values()
-    if not supported:
-        fallback: dict[str, Any] = {
-            "status": "ok",
-            "reducer_available": False,
-            "tool": tool_norm,
-            "format": fmt_norm,
-            "evidence_path": evidence_path_str,
-            "receipt_path": receipt_str,
-            "advisory": ADVISORY,
-            "summary": (
-                f"No deterministic reducer available for tool={tool_norm or 'unknown'} "
-                f"format={fmt_norm or 'unknown'}; inspect raw evidence at {evidence_path_str}"
-                + (f" and receipt at {receipt_str}." if receipt_str else ".")
-            ),
-            "counts": {},
-            "items": [],
-            "total_items": 0,
-            "truncated": False,
-        }
-        return _enforce_max_bytes(fallback, bytes_cap)
+    parser = _REDUCER_REGISTRY.get((tool_norm, fmt_norm))
+    if parser is None:
+        summary = (
+            f"No deterministic reducer available for tool={tool_norm or 'unknown'} "
+            f"format={fmt_norm or 'unknown'}; inspect raw evidence at {evidence_path_str}"
+            + (f" and receipt at {receipt_str}." if receipt_str else ".")
+        )
+        return _build_reduction_payload(
+            status="ok",
+            reducer_available=False,
+            tool=tool_norm,
+            fmt=fmt_norm,
+            evidence_path=evidence_path_str,
+            receipt_path=receipt_str,
+            summary=summary,
+            max_bytes=bytes_cap,
+        )
 
     file_path = Path(path)
     try:
@@ -607,12 +676,7 @@ def reduce_evidence(
         )
 
     try:
-        if (tool_norm, fmt_norm) == ("nmap", "xml"):
-            all_items, counts, summary = _parse_nmap_xml(raw_text)
-        elif (tool_norm, fmt_norm) == ("nuclei", "jsonl"):
-            all_items, counts, summary = _parse_nuclei_jsonl(raw_text)
-        else:
-            all_items, counts, summary = _parse_ffuf_json(raw_text, fmt=fmt_norm)
+        all_items, counts, summary = parser(raw_text)
     except (ET.ParseError, ValueError, json.JSONDecodeError) as exc:
         return _failed_payload(
             tool=tool_norm,
@@ -625,21 +689,20 @@ def reduce_evidence(
 
     total_items = len(all_items)
     bounded_items = list(all_items[:items_cap])
-    payload: dict[str, Any] = {
-        "status": "ok",
-        "reducer_available": True,
-        "tool": tool_norm,
-        "format": fmt_norm,
-        "evidence_path": evidence_path_str,
-        "receipt_path": receipt_str,
-        "advisory": ADVISORY,
-        "summary": summary,
-        "counts": counts,
-        "items": bounded_items,
-        "total_items": total_items,
-        "truncated": total_items > len(bounded_items),
-    }
-    return _enforce_max_bytes(payload, bytes_cap)
+    return _build_reduction_payload(
+        status="ok",
+        reducer_available=True,
+        tool=tool_norm,
+        fmt=fmt_norm,
+        evidence_path=evidence_path_str,
+        receipt_path=receipt_str,
+        summary=summary,
+        counts=counts,
+        items=bounded_items,
+        total_items=total_items,
+        truncated=total_items > len(bounded_items),
+        max_bytes=bytes_cap,
+    )
 
 
 __all__ = [

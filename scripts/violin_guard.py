@@ -90,19 +90,19 @@ def cmd_record_ptt(args: argparse.Namespace) -> int:
 
 
 def cmd_review_batch(args: argparse.Namespace) -> int:
-    out = json.loads(
-        handlers.handle_review_batch(
-            {
-                "eng_dir": args.eng_dir,
-                "id": args.id,
-                "status": args.status,
-                "note": args.note,
-                "skill": args.skill,
-                "hypothesis_id": args.hypothesis_id,
-                "technique": args.technique,
-            }
-        )
-    )
+    payload = {
+        "eng_dir": args.eng_dir,
+        "id": args.id,
+        "status": args.status,
+        "note": args.note,
+        "skill": args.skill,
+        "hypothesis_id": args.hypothesis_id,
+    }
+    if args.next_technique:
+        payload["next_technique"] = args.next_technique
+    if args.technique:
+        payload["technique"] = args.technique
+    out = json.loads(handlers.handle_review_batch(payload))
     print(json.dumps(out, indent=2))
     return 0 if out["status"] == "ok" else 1
 
@@ -264,7 +264,16 @@ def main() -> int:
     p.add_argument("--note", required=True)
     p.add_argument("--skill", default="")
     p.add_argument("--hypothesis-id", default="")
-    p.add_argument("--technique", default="")
+    p.add_argument(
+        "--next-technique",
+        default="",
+        help="Distinct technique to pivot to when clearing a semantic anti-stuck lock",
+    )
+    p.add_argument(
+        "--technique",
+        default="",
+        help="Deprecated alias for the current reviewed technique; use --next-technique to pivot",
+    )
     p.set_defaults(func=cmd_review_batch)
 
     p = sub.add_parser("rebind-pending-batch", help="Explicitly rebind a completed pending batch")

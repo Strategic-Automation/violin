@@ -15,14 +15,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import state
 from .component_inventory import discover_component_obligations
-from .disposition_policy import EXPECTED_METHODOLOGY_GATES
 from .phases import Phase
-from .scope_policy import PHASE_ACTIONS
+from .scope_policy import (
+    PHASE_ACTIONS,
+    has_declared_targets,
+    roe_action_sets,
+)
 from .scope_policy import action_key as _normalize_action
 from .service_inventory import (
     AUTHENTICATION,
@@ -40,6 +42,21 @@ from .service_inventory import (
     obligation_key,
     read_service_inventory,
     service_checks,
+)
+
+EXPECTED_METHODOLOGY_GATES = frozenset(
+    {
+        "information-gathering",
+        "configuration-deployment",
+        "authentication-session",
+        "authorization",
+        "input-validation",
+        "error-handling",
+        "cryptography",
+        "business-logic",
+        "client-side",
+        "api-testing",
+    }
 )
 
 AssessmentDepth = Literal["quick", "standard", "deep"]
@@ -311,12 +328,13 @@ def resolve_assessment_depth(scope_data: Mapping[str, Any] | None) -> Assessment
 
 def _read_scope_mapping(eng_dir: str | Path) -> dict[str, Any]:
     """Load ``scope/scope.yaml`` as a mapping, returning ``{}`` when absent."""
+    from ..commands.targets import read_scope_yaml
+
     scope_path = Path(eng_dir) / "scope" / "scope.yaml"
     if not scope_path.is_file():
         return {}
-    try:
-        loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    loaded, exc = read_scope_yaml(scope_path)
+    if exc is not None:
         raise ValueError(f"invalid scope.yaml: {exc}") from exc
     if loaded is None:
         return {}
@@ -354,37 +372,12 @@ def _has_declared_scope_surface(scope_data: Mapping[str, Any]) -> bool:
         str(item).strip() for item in (engagement.get("coverage_obligations") or [])
     ):
         return True
-    targets = scope_data.get("targets")
-    if not isinstance(targets, Mapping):
-        return False
-    for field in ("ip_addresses", "cidrs", "domains", "hostnames", "urls", "in_scope_urls"):
-        values = targets.get(field)
-        if isinstance(values, list) and any(str(item).strip() for item in values):
-            return True
-    roles = targets.get("roles")
-    if isinstance(roles, Mapping):
-        return any(
-            (isinstance(v, list) and any(str(x).strip() for x in v))
-            or (isinstance(v, str) and v.strip())
-            for v in roles.values()
-        )
-    return False
+    return has_declared_targets(scope_data)
 
 
 def _roe_context(scope_data: Mapping[str, Any]) -> tuple[str, set[str], set[str], set[int]]:
     mode = str(scope_data.get("mode") or "").strip().lower()
-    roe = scope_data.get("rules_of_engagement")
-    roe_map = roe if isinstance(roe, Mapping) else {}
-    allowed = {
-        _normalize_action(item)
-        for item in (roe_map.get("allowed_actions") or [])
-        if _normalize_action(item)
-    }
-    forbidden = {
-        _normalize_action(item)
-        for item in (roe_map.get("forbidden_actions") or [])
-        if _normalize_action(item)
-    }
+    allowed, forbidden = roe_action_sets(scope_data)
     exclusions = scope_data.get("exclusions")
     excl_map = exclusions if isinstance(exclusions, Mapping) else {}
     excluded_ports: set[int] = set()
@@ -396,9 +389,14 @@ def _roe_context(scope_data: Mapping[str, Any]) -> tuple[str, set[str], set[str]
     return mode, allowed, forbidden, excluded_ports
 
 
-def _deep_obligation_block_reason(key: str, scope_data: Mapping[str, Any]) -> str:
+def _deep_obligation_block_reason(
+    key: str,
+    scope_data: Mapping[str, Any],
+    *,
+    roe_ctx: tuple[str, set[str], set[str], set[int]] | None = None,
+) -> str:
     """Return a guard-referencing block reason when scope/ROE prohibits a deep obligation."""
-    mode, allowed, forbidden, _ = _roe_context(scope_data)
+    mode, allowed, forbidden, _ = roe_ctx if roe_ctx is not None else _roe_context(scope_data)
     if mode == "passive-recon":
         return "blocked by scope/ROE guard: mode 'passive-recon' prohibits active probing"
 
@@ -430,10 +428,16 @@ def _deep_obligation_block_reason(key: str, scope_data: Mapping[str, Any]) -> st
 
 
 def _deep_service_block_reason(
-    instance: ServiceInstance, check: str, scope_data: Mapping[str, Any]
+    instance: ServiceInstance,
+    check: str,
+    scope_data: Mapping[str, Any],
+    *,
+    roe_ctx: tuple[str, set[str], set[str], set[int]] | None = None,
 ) -> str:
     """Return a guard-referencing block reason when scope/ROE prohibits a service check."""
-    mode, allowed, forbidden, excluded_ports = _roe_context(scope_data)
+    mode, allowed, forbidden, excluded_ports = (
+        roe_ctx if roe_ctx is not None else _roe_context(scope_data)
+    )
     if instance.port in excluded_ports:
         return (
             f"blocked by scope/ROE guard: port {instance.port} is listed in scope.exclusions.ports"
@@ -522,6 +526,7 @@ def expand_coverage_obligations(
         resolved_scope = {}
 
     depth = resolve_assessment_depth(resolved_scope)
+    roe_ctx = _roe_context(resolved_scope) if depth == "deep" else None
     gates = required_methodology_gates(depth)
     methodology_obligations = tuple(
         ObligationSpec(key=gate, provenance="baseline_methodology") for gate in sorted(gates)
@@ -559,7 +564,7 @@ def expand_coverage_obligations(
                 if key in obligations_by_key:
                     continue
                 block_reason = (
-                    _deep_service_block_reason(instance, check, resolved_scope)
+                    _deep_service_block_reason(instance, check, resolved_scope, roe_ctx=roe_ctx)
                     if depth == "deep"
                     else ""
                 )
@@ -587,7 +592,7 @@ def expand_coverage_obligations(
         for key, description in _DEEP_DEPTH_OBLIGATIONS:
             if key in obligations_by_key:
                 continue
-            block_reason = _deep_obligation_block_reason(key, resolved_scope)
+            block_reason = _deep_obligation_block_reason(key, resolved_scope, roe_ctx=roe_ctx)
             obligations_by_key[key] = ObligationSpec(
                 key=key,
                 provenance="depth_profile",
@@ -665,14 +670,20 @@ def read_depth_changes(eng_dir: str | Path) -> list[dict[str, Any]]:
     return entries
 
 
-def summarize_depth_profile(eng_dir: str | Path) -> dict[str, Any]:
+def summarize_depth_profile(
+    eng_dir: str | Path,
+    *,
+    expansion: DepthExpansionResult | None = None,
+) -> dict[str, Any]:
     """Build a read-only summary of depth profile, provenance, and depth-change history."""
     eng_path = Path(eng_dir)
-    expansion = expand_coverage_obligations(eng_path)
+    resolved_expansion = (
+        expansion if expansion is not None else expand_coverage_obligations(eng_path)
+    )
     changes = read_depth_changes(eng_path)
     return {
-        **expansion.provenance_summary(),
-        "limitations": list(expansion.limitations),
+        **resolved_expansion.provenance_summary(),
+        "limitations": list(resolved_expansion.limitations),
         "depth_changes_count": len(changes),
         "latest_depth_change": changes[-1] if changes else None,
     }

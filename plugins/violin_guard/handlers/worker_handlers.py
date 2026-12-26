@@ -16,10 +16,9 @@ trust boundary fail-closed:
 
 from __future__ import annotations
 
-import contextlib
+import logging
 import re
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +33,7 @@ from ..core.schema_workers import (
 from ..gates.scope_gate import validate_scope
 from .base import _json, _serialize_errors
 
+_LOGGER = logging.getLogger(__name__)
 _LANE_SCHEMA_VERSION = 1
 
 _lifecycle_resolver: Callable[[], Any] | None = None
@@ -63,7 +63,7 @@ def _get_lifecycle_service(kwargs: Mapping[str, Any]) -> Any | None:
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return state.timestamp()
 
 
 def _state_value(value: Any) -> str:
@@ -72,13 +72,7 @@ def _state_value(value: Any) -> str:
     return str(raw or "UNKNOWN")
 
 
-def _eng_root_dir(eng_dir: str) -> Path:
-    if not str(eng_dir or "").strip():
-        raise ValueError("eng_dir is required")
-    resolved = state.resolve_eng_dir(eng_dir)
-    if not resolved.is_dir():
-        raise ValueError(f"engagement directory does not exist: {resolved}")
-    return resolved
+_eng_root_dir = state.require_existing_eng_dir
 
 
 def _lanes_dir(eng: Path) -> Path:
@@ -216,8 +210,10 @@ def _mark_lane_stopped(eng_dir: str, lane: Mapping[str, Any], reason: str) -> di
     if child_session_id:
         sessions.mark_session_stopped(eng_dir, child_session_id, reason=reason)
     if hasattr(state, "stop_lane"):
-        with contextlib.suppress(ValueError):
+        try:
             state.stop_lane(eng_dir, lane_id)
+        except ValueError as exc:
+            _LOGGER.warning("failed to mark lane %s stopped in state store: %s", lane_id, exc)
     return data
 
 
@@ -360,12 +356,18 @@ def handle_worker_spawn(args: dict, **kwargs: Any):
             try:
                 state.atomic_json(_lane_path(eng, lane_id), record)
             except Exception:
-                with contextlib.suppress(Exception):
+                try:
                     service.cancel(handle, reason="lane record persistence failed")
+                except Exception as cancel_exc:
+                    _LOGGER.warning(
+                        "failed to cancel worker lane %s after persistence error: %s",
+                        lane_id,
+                        cancel_exc,
+                    )
                 raise
 
             if child_session_id and parent_session_id:
-                with contextlib.suppress(ValueError):
+                try:
                     sessions.register_child_session(
                         str(eng),
                         parent_session_id=parent_session_id,
@@ -374,8 +376,15 @@ def handle_worker_spawn(args: dict, **kwargs: Any):
                         role=role,
                         child_subagent_id=subagent_id or None,
                     )
+                except ValueError as exc:
+                    _LOGGER.warning(
+                        "failed to register child session %s for lane %s: %s",
+                        child_session_id,
+                        lane_id,
+                        exc,
+                    )
             if hasattr(state, "register_lane"):
-                with contextlib.suppress(ValueError):
+                try:
                     state.register_lane(
                         str(eng),
                         lane_id=lane_id,
@@ -383,6 +392,8 @@ def handle_worker_spawn(args: dict, **kwargs: Any):
                         task_id=task_id,
                         role=role,
                     )
+                except ValueError as exc:
+                    _LOGGER.warning("failed to register lane %s in state store: %s", lane_id, exc)
     except ValueError as exc:
         return _json("denied", error=str(exc))
 

@@ -22,6 +22,7 @@ def handle_submit_finding(args: dict, **kwargs) -> str:
         receipt_paths=args["receipt_paths"],
         evidence_paths=args.get("evidence_paths") or [],
         supersedes=args.get("supersedes"),
+        status=args.get("status", "validated"),
     )
     warnings = list(result.get("warnings") or [])
     # Sealed files a cited receipt no longer authenticates. Per-file semantics
