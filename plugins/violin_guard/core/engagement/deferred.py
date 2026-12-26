@@ -715,7 +715,7 @@ def evaluate_reactivations_locked(
                 eff_phase = _resolve_target_phase(entry).value
                 task_title = _build_queued_task_title(entry)
                 task_note = _build_queued_task_note(entry, react_evidence)
-                ptt.create_task(ptt_path, queued_id, task_title, eff_phase, task_note)
+                ptt._create_task_unlocked(ptt_path, queued_id, task_title, eff_phase, task_note)
 
             entry["status"] = "reactivated"
             entry["reactivated_at"] = _now_iso()

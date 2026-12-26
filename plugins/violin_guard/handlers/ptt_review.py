@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
+import logging
 import re
 from pathlib import Path
 from typing import Any
 
 from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
-from ..core.engagement.depth_profiles import load_assessment_depth
-from ..core.engagement.disposition_policy import evaluate_negative_confidence
+from ..core.engagement.openapi_inventory import schema_family_lanes
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence import findings
 from ..core.skills.skill_receipts import get_binding
@@ -24,7 +23,11 @@ from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
+    attach_deferred_surfacing,
+    check_negative_confidence_for_close,
     pending_close_errors,
+    recon_exit_missing,
+    unresolved_hypotheses,
 )
 from .ptt_pending import (
     owned_active_tasks as _owned_active_tasks,
@@ -36,6 +39,8 @@ from .ptt_pending import (
     validate_pending_history,
     validate_pending_phases,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _task_row_contains(path: Path, task_id: str, marker: str) -> bool:
@@ -171,8 +176,6 @@ def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | N
     """Summarize remaining close-gate items proactively so models avoid blind close errors."""
     root = Path(eng_dir)
     if phase_value == "RECON":
-        from .ptt_gates import recon_exit_missing
-
         missing = recon_exit_missing(root, force=True)
         return {
             "phase": "RECON",
@@ -180,18 +183,11 @@ def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | N
             "missing_recon": missing,
         }
     if phase_value == "VULN_RESEARCH":
-        from ..core.engagement import hypotheses as hyp_mod
-        from ..orchestrator import schema_family_lanes
-
         untested = [
             {"family": lane["family"], "skill": lane["skill"], "count": lane["op_count"]}
             for lane in schema_family_lanes(root)
         ]
-        unresolved = [
-            f"H-{item.id}"
-            for item in hyp_mod.parse_hypotheses(root / "hypotheses.md")
-            if item.canonical_status() in {"Candidate", "Likely"}
-        ]
+        unresolved = unresolved_hypotheses(root)
         return {
             "phase": "VULN_RESEARCH",
             "ready_to_close": not untested and not unresolved,
@@ -219,15 +215,12 @@ def _execute_batch_review(
     context = _validate_review_batch(args, pending, lane_id=lane_id)
     result_disposition = args.get("result_disposition")
     negative_confidence = args.get("negative_confidence")
-    conf_errors: tuple[str, ...] = ()
-    if result_disposition is not None or negative_confidence is not None:
-        depth = load_assessment_depth(engagement)
-        conf_errors = evaluate_negative_confidence(
-            context["task_id"],
-            result_disposition=result_disposition,
-            negative_confidence=negative_confidence,
-            require_corroboration=(depth == "deep"),
-        )
+    conf_errors = check_negative_confidence_for_close(
+        engagement,
+        context["task_id"],
+        result_disposition=result_disposition,
+        negative_confidence=negative_confidence,
+    )
     recovery_action = ""
     if conf_errors:
         recovery_action = (
@@ -290,7 +283,8 @@ def _execute_batch_review(
     evidence_paths = sorted(set(supplied_evidence))
     try:
         recorded_findings_count: int | None = len(findings.load_findings(engagement))
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError) as exc:
+        _LOGGER.warning("failed to count recorded findings for %s: %s", engagement, exc)
         recorded_findings_count = None
     semantic = state.record_semantic_review(
         engagement,
@@ -360,15 +354,14 @@ def _execute_batch_review(
             )
             newly_reactivated.extend(ev_res["reactivated"])
             newly_blocked.extend(ev_res["blocked"])
-    deferred_summary = deferred.deferred_status_summary(engagement)
-    if newly_reactivated or newly_blocked or deferred_summary["reactivated_count"] > 0:
-        payload["deferred_reactivations"] = {
-            "newly_reactivated": newly_reactivated,
-            "newly_blocked": newly_blocked,
-            "summary": deferred_summary,
-        }
+    attach_deferred_surfacing(
+        payload,
+        engagement,
+        newly_reactivated=newly_reactivated,
+        newly_blocked=newly_blocked,
+    )
     if context["status"] == "[~]":
-        with contextlib.suppress(Exception):
+        try:
             review_phase = (
                 ptt.normalize_phase(reviewed_task.phase).value
                 if (
@@ -382,6 +375,8 @@ def _execute_batch_review(
             readiness = _build_close_readiness(str(engagement), review_phase)
             if readiness is not None:
                 payload["close_readiness"] = readiness
+        except Exception as exc:
+            _LOGGER.warning("failed to build close readiness for %s: %s", engagement, exc)
     return _json("ok", **payload)
 
 

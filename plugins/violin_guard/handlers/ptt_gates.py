@@ -17,12 +17,15 @@ from ..core.engagement.component_inventory import (
 from ..core.engagement.depth_profiles import (
     DepthExpansionResult,
     expand_coverage_obligations,
+    load_assessment_depth,
     resolve_assessment_depth,
 )
 from ..core.engagement.disposition_policy import (
     EXPECTED_METHODOLOGY_GATES,
     evaluate_dispositions,
+    evaluate_negative_confidence,
 )
+from ..core.engagement.openapi_inventory import discover_schema_families
 from ..core.engagement.phases import canonical_phase_key
 from ..core.engagement.service_inventory import credential_obligations
 from ..core.evidence import findings, history
@@ -197,6 +200,90 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     return missing
 
 
+def deferred_hypothesis_ids(engagement: Path) -> set[str]:
+    """Return normalized hypothesis IDs currently held in non-resolved deferred entries."""
+    return {
+        str(entry.get("hypothesis_id") or "").strip().upper().removeprefix("H-")
+        for entry in deferred.list_deferred(engagement)
+        if entry.get("hypothesis_id")
+        and str(entry.get("status") or "waiting").strip().lower() != "resolved"
+    }
+
+
+def unresolved_hypotheses(
+    engagement: Path,
+    board: list[Any] | None = None,
+    *,
+    deferred_hyps: set[str] | None = None,
+) -> list[str]:
+    """Return H-IDs that block VULN_RESEARCH closure under the authoritative rule."""
+    resolved_board = (
+        board if board is not None else hypotheses.parse_hypotheses(engagement / "hypotheses.md")
+    )
+    resolved_deferred = (
+        deferred_hyps if deferred_hyps is not None else deferred_hypothesis_ids(engagement)
+    )
+    return [
+        f"H-{item.id}"
+        for item in resolved_board
+        if item.id.upper().removeprefix("H-") not in resolved_deferred
+        and (
+            item.canonical_status() == "Candidate"
+            or (
+                item.canonical_status() == "Likely"
+                and not (item.cve_research.strip() and item.exploit_research.strip())
+            )
+        )
+    ]
+
+
+def attach_deferred_surfacing(
+    payload: dict[str, Any],
+    eng_dir: str | Path,
+    eval_result: dict[str, Any] | None = None,
+    *,
+    newly_reactivated: list[dict[str, Any]] | None = None,
+    newly_blocked: list[dict[str, Any]] | None = None,
+) -> None:
+    """Attach newly reactivated/blocked or pending-reactivated deferral notices to payload."""
+    reactivated = (
+        list(newly_reactivated)
+        if newly_reactivated is not None
+        else list((eval_result or {}).get("reactivated") or [])
+    )
+    blocked = (
+        list(newly_blocked)
+        if newly_blocked is not None
+        else list((eval_result or {}).get("blocked") or [])
+    )
+    summary = deferred.deferred_status_summary(eng_dir)
+    if reactivated or blocked or summary["reactivated_count"] > 0:
+        payload["deferred_reactivations"] = {
+            "newly_reactivated": reactivated,
+            "newly_blocked": blocked,
+            "summary": summary,
+        }
+
+
+def check_negative_confidence_for_close(
+    eng_dir: str | Path,
+    task_id: str,
+    *,
+    result_disposition: Any,
+    negative_confidence: Any,
+) -> tuple[str, ...]:
+    """Evaluate negative-confidence requirements when disposition/confidence fields are given."""
+    if result_disposition is None and negative_confidence is None:
+        return ()
+    depth = load_assessment_depth(Path(eng_dir))
+    return evaluate_negative_confidence(
+        task_id,
+        result_disposition=result_disposition,
+        negative_confidence=negative_confidence,
+        require_corroboration=(depth == "deep"),
+    )
+
+
 def pending_close_errors(engagement: Path, task_id: str) -> list[str]:
     """Return what a close of ``task_id`` would refuse on, without raising."""
     try:
@@ -321,24 +408,8 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                             )
                         close_errors.append(message + ". " + " ".join(hints))
 
-        deferred_hyps = {
-            str(entry.get("hypothesis_id") or "").strip().upper().removeprefix("H-")
-            for entry in deferred.list_deferred(engagement)
-            if entry.get("hypothesis_id")
-            and str(entry.get("status") or "waiting").strip().lower() != "resolved"
-        }
-        unresolved = [
-            f"H-{item.id}"
-            for item in board
-            if item.id.upper().removeprefix("H-") not in deferred_hyps
-            and (
-                item.canonical_status() == "Candidate"
-                or (
-                    item.canonical_status() == "Likely"
-                    and not (item.cve_research.strip() and item.exploit_research.strip())
-                )
-            )
-        ]
+        deferred_hyps = deferred_hypothesis_ids(engagement)
+        unresolved = unresolved_hypotheses(engagement, board, deferred_hyps=deferred_hyps)
         if unresolved:
             close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
         else:
@@ -348,7 +419,6 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 if untested_note.is_file()
                 else ""
             )
-            from ..orchestrator import discover_schema_families
 
             untested_families = [
                 fam
@@ -580,4 +650,10 @@ __all__ = [
     "_redact_sensitive_note",
     "_validate_phase_exit",
     "_with_skill_token",
+    "attach_deferred_surfacing",
+    "check_negative_confidence_for_close",
+    "deferred_hypothesis_ids",
+    "pending_close_errors",
+    "recon_exit_missing",
+    "unresolved_hypotheses",
 ]

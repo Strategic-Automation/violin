@@ -74,9 +74,12 @@ def _history_md_path(eng_dir: str | Path) -> Path:
     return resolve_eng_dir(eng_dir) / "state" / "history.md"
 
 
-def load_history(eng_dir: str | Path) -> list[HistoryEntry]:
-    """Load structured execution history records from ``state/history.jsonl``."""
-    path = _history_jsonl_path(eng_dir)
+def _load_history_unlocked(path: Path) -> list[HistoryEntry]:
+    """Parse ``state/history.jsonl`` without acquiring the file lock.
+
+    Callers holding ``lock_file(path)`` must use this helper because ``FileLock``
+    instances created per ``lock_file(...)`` call are not re-entrant.
+    """
     if not path.exists():
         return []
     entries: list[HistoryEntry] = []
@@ -107,6 +110,15 @@ def load_history(eng_dir: str | Path) -> list[HistoryEntry]:
     return entries
 
 
+def load_history(eng_dir: str | Path) -> list[HistoryEntry]:
+    """Load structured execution history records from ``state/history.jsonl``."""
+    path = _history_jsonl_path(eng_dir)
+    if not path.exists():
+        return []
+    with lock_file(path):
+        return _load_history_unlocked(path)
+
+
 def append_history(
     eng_dir: str | Path,
     command: str,
@@ -132,7 +144,7 @@ def append_history(
     )
     with lock_file(jsonl_path):
         if execution_id and any(
-            item.execution_id == execution_id for item in load_history(eng_dir)
+            item.execution_id == execution_id for item in _load_history_unlocked(jsonl_path)
         ):
             return
         with jsonl_path.open("a", encoding="utf-8", newline="\n") as handle:

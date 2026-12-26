@@ -691,14 +691,20 @@ def read_depth_changes(eng_dir: str | Path) -> list[dict[str, Any]]:
     return entries
 
 
-def summarize_depth_profile(eng_dir: str | Path) -> dict[str, Any]:
+def summarize_depth_profile(
+    eng_dir: str | Path,
+    *,
+    expansion: DepthExpansionResult | None = None,
+) -> dict[str, Any]:
     """Build a read-only summary of depth profile, provenance, and depth-change history."""
     eng_path = Path(eng_dir)
-    expansion = expand_coverage_obligations(eng_path)
+    resolved_expansion = (
+        expansion if expansion is not None else expand_coverage_obligations(eng_path)
+    )
     changes = read_depth_changes(eng_path)
     return {
-        **expansion.provenance_summary(),
-        "limitations": list(expansion.limitations),
+        **resolved_expansion.provenance_summary(),
+        "limitations": list(resolved_expansion.limitations),
         "depth_changes_count": len(changes),
         "latest_depth_change": changes[-1] if changes else None,
     }

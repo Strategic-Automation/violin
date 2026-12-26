@@ -22,29 +22,30 @@ def generate_findings_yaml(
             "with violin_submit_finding, or record tested negative results with the required dispositions"
         )
     output = engagement / "evidence" / "reporting" / "findings.yaml"
-    if output.exists() and not force:
-        raise ValueError("findings.yaml exists; pass force=True to regenerate")
-    expansion = depth_profiles.expand_coverage_obligations(engagement)
-    depth_changes = depth_profiles.read_depth_changes(engagement)
-    payload: dict[str, Any] = {
-        "engagement": engagement.name,
-        "assessment_depth": expansion.assessment_depth,
-        "obligation_provenance": expansion.provenance_summary(),
-        "findings": records,
-    }
-    if depth_changes:
-        payload["depth_changes"] = depth_changes
-    if expansion.limitations:
-        payload["limitations"] = list(expansion.limitations)
     state.ensure_dir(output.parent)
-    output.write_text(
-        yaml.safe_dump(
-            payload,
-            sort_keys=False,
-            allow_unicode=True,
-        ),
-        encoding="utf-8",
-    )
+    with state.lock_file(output):
+        if output.exists() and not force:
+            raise ValueError("findings.yaml exists; pass force=True to regenerate")
+        expansion = depth_profiles.expand_coverage_obligations(engagement)
+        depth_changes = depth_profiles.read_depth_changes(engagement)
+        payload: dict[str, Any] = {
+            "engagement": engagement.name,
+            "assessment_depth": expansion.assessment_depth,
+            "obligation_provenance": expansion.provenance_summary(),
+            "findings": records,
+        }
+        if depth_changes:
+            payload["depth_changes"] = depth_changes
+        if expansion.limitations:
+            payload["limitations"] = list(expansion.limitations)
+        state.atomic_text(
+            output,
+            yaml.safe_dump(
+                payload,
+                sort_keys=False,
+                allow_unicode=True,
+            ),
+        )
     return output
 
 
@@ -156,46 +157,47 @@ def generate_report_md(
             "with violin_submit_finding, or record tested negative results with the required dispositions"
         )
     output = engagement / "reporting" / "report.md"
-    if output.exists() and not force:
-        raise ValueError("report.md exists; pass force=True to regenerate")
-    assessment_depth, provenance_lines = _provenance_and_limitations_lines(engagement)
-    counts = {
-        severity: sum(1 for record in records if record["severity"] == severity)
-        for severity in _SEVERITY_ORDER
-    }
-    lines = [
-        f"# Security Assessment Report — {target}",
-        "",
-        f"- **Engagement:** {engagement.name}",
-        f"- **Target:** {target}",
-        f"- **Assessment Depth:** `{assessment_depth}`",
-        f"- **Findings:** {len(records)}",
-        "",
-        "## Executive Summary",
-        "",
-        "<!-- Describe engagement posture, threat context, and overall risk here. -->",
-        "",
-        "",
-        *provenance_lines,
-        "## Severity Summary",
-        "",
-        "| Severity | Count |",
-        "|----------|-------|",
-        *[f"| {severity} | {counts[severity]} |" for severity in _SEVERITY_ORDER],
-        "",
-    ]
-    for record in records:
-        lines.extend(
-            [
-                f"## {record['finding_id']}: {record['title']}",
-                "",
-                f"- **Severity:** {record['severity']}",
-                "",
-                record["summary"],
-                "",
-                *_evidence_lines(record),
-            ]
-        )
     state.ensure_dir(output.parent)
-    output.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    with state.lock_file(output):
+        if output.exists() and not force:
+            raise ValueError("report.md exists; pass force=True to regenerate")
+        assessment_depth, provenance_lines = _provenance_and_limitations_lines(engagement)
+        counts = {
+            severity: sum(1 for record in records if record["severity"] == severity)
+            for severity in _SEVERITY_ORDER
+        }
+        lines = [
+            f"# Security Assessment Report — {target}",
+            "",
+            f"- **Engagement:** {engagement.name}",
+            f"- **Target:** {target}",
+            f"- **Assessment Depth:** `{assessment_depth}`",
+            f"- **Findings:** {len(records)}",
+            "",
+            "## Executive Summary",
+            "",
+            "<!-- Describe engagement posture, threat context, and overall risk here. -->",
+            "",
+            "",
+            *provenance_lines,
+            "## Severity Summary",
+            "",
+            "| Severity | Count |",
+            "|----------|-------|",
+            *[f"| {severity} | {counts[severity]} |" for severity in _SEVERITY_ORDER],
+            "",
+        ]
+        for record in records:
+            lines.extend(
+                [
+                    f"## {record['finding_id']}: {record['title']}",
+                    "",
+                    f"- **Severity:** {record['severity']}",
+                    "",
+                    record["summary"],
+                    "",
+                    *_evidence_lines(record),
+                ]
+            )
+        state.atomic_text(output, "\n".join(lines).rstrip() + "\n")
     return output

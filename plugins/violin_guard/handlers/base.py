@@ -322,19 +322,20 @@ def _log_guard_friction(eng_dir: Path, result, command: str) -> None:
             )
         if not lines:
             return
-        with guard_file.open("a", encoding="utf-8") as fh:
-            if not existing:
-                fh.write(
-                    "# Violin Guard Friction Log\n"
-                    "\n"
-                    "Automated guard block/review records. This file is distinct from the "
-                    "agent-maintained state/framework_feedback.md table by design: the guard "
-                    "never writes into the file the agent patches.\n"
-                    "\n"
-                    "| Timestamp | Category | Issue | Impact | Prevention |\n"
-                    "|---|---|---|---|---|\n"
-                )
-            fh.write("\n".join(lines) + "\n")
+        header = (
+            "# Violin Guard Friction Log\n"
+            "\n"
+            "Automated guard block/review records. This file is distinct from the "
+            "agent-maintained state/framework_feedback.md table by design: the guard "
+            "never writes into the file the agent patches.\n"
+            "\n"
+            "| Timestamp | Category | Issue | Impact | Prevention |\n"
+            "|---|---|---|---|---|\n"
+        )
+        prefix = existing if existing else header
+        if prefix and not prefix.endswith("\n"):
+            prefix += "\n"
+        state.atomic_text(guard_file, prefix + "\n".join(lines) + "\n")
 
 
 def _check_command_internal(
