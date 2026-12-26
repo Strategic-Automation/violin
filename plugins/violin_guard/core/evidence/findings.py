@@ -7,7 +7,7 @@ import re
 from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -105,7 +105,9 @@ def bundling_warnings(title: str) -> list[str]:
     return found
 
 
-def _load_findings_unlocked(engagement: Path) -> list[dict[str, Any]]:
+def _load_findings_unlocked(
+    engagement: Path, *, include_retracted: bool = False
+) -> list[dict[str, Any]]:
     """Load canonical finding records without acquiring the store lock."""
     path = _store_path(engagement)
     if not path.is_file():
@@ -123,6 +125,10 @@ def _load_findings_unlocked(engagement: Path) -> list[dict[str, Any]]:
             record = _ReadableFindingRecord.model_validate(value).model_dump()
         except ValueError as exc:
             raise ValueError(f"{FINDINGS_PATH}:{line_number}: invalid finding record") from exc
+        if record.get("status") == "retracted":
+            if include_retracted:
+                records.append(record)
+            continue
         identity = _identity(str(record.get("title") or ""))
         fp = _record_fingerprint(
             str(record.get("title") or ""),
@@ -138,14 +144,14 @@ def _load_findings_unlocked(engagement: Path) -> list[dict[str, Any]]:
     return records
 
 
-def load_findings(eng_dir: str | Path) -> list[dict[str, Any]]:
-    """Load one canonical record per vulnerability for an engagement."""
+def load_findings(eng_dir: str | Path, *, include_retracted: bool = False) -> list[dict[str, Any]]:
+    """Load one canonical record per active vulnerability (or all with ``include_retracted``)."""
     engagement = state.resolve_eng_dir(eng_dir)
     path = _store_path(engagement)
     if not path.is_file():
         return []
     with state.lock_file(path):
-        return _load_findings_unlocked(engagement)
+        return _load_findings_unlocked(engagement, include_retracted=include_retracted)
 
 
 def _next_finding_id(records: list[dict[str, Any]]) -> str:
@@ -271,7 +277,7 @@ def _verified_evidence_files(
                 raise _stale_evidence_error([normalized])
             sealers = _find_sealing_receipts(engagement, normalized)
             hint = (
-                f" (sealed by: {', '.join(sealers)})"
+                f" (sealed by: {', '.join(sealers)} — add the sealing receipt path to receipt_paths)"
                 if sealers
                 else " (include the receipt that sealed this file)"
             )
@@ -358,14 +364,20 @@ def submit_finding(
     receipt_paths: list[str],
     evidence_paths: list[str] | None = None,
     supersedes: str | None = None,
+    status: Literal["validated", "retracted"] = "validated",
 ) -> dict[str, Any]:
-    """Persist one engagement finding with authenticated execution evidence."""
-    bundling = bundling_warnings(title)
-    if bundling:
-        raise ValueError(
-            "Bundled finding rejected — submit one standalone violin_submit_finding call "
-            "per distinct endpoint, HTTP method, parameter, or root cause: " + "; ".join(bundling)
-        )
+    """Persist one engagement finding (or receipt-backed retraction) with authenticated evidence."""
+    retracting = status == "retracted"
+    if retracting and not supersedes:
+        raise ValueError("status='retracted' requires supersedes='FIND-NNN'")
+    if not retracting:
+        bundling = bundling_warnings(title)
+        if bundling:
+            raise ValueError(
+                "Bundled finding rejected — submit one standalone violin_submit_finding call "
+                "per distinct endpoint, HTTP method, parameter, or root cause: "
+                + "; ".join(bundling)
+            )
     engagement = state.resolve_eng_dir(eng_dir)
     normalized_receipts = list(
         dict.fromkeys(value.strip() for value in receipt_paths if value.strip())
@@ -394,7 +406,7 @@ def submit_finding(
 
     store = _store_path(engagement)
     with state.workflow_lock(engagement), state.lock_file(store):
-        records = _load_findings_unlocked(engagement)
+        records = _load_findings_unlocked(engagement, include_retracted=True)
         fingerprint = compute_finding_fingerprint(title=title, summary=summary)
         match_basis = ""
         index = None
@@ -408,25 +420,30 @@ def submit_finding(
                     f"supersedes target {supersedes!r} was not found "
                     "(check evidence/findings.jsonl; identical or matching-fingerprint entries are merged on load)"
                 )
-            for position, stored in enumerate(records):
-                if position == index:
-                    continue
-                stored_title = str(stored.get("title") or "")
-                stored_fp = _record_fingerprint(
-                    stored_title,
-                    str(stored.get("summary") or ""),
-                    str(stored.get("fingerprint") or ""),
-                )
-                if _identity(stored_title) == _identity(title) or (
-                    fingerprint and stored_fp == fingerprint
-                ):
-                    other_id = str(stored.get("finding_id") or "")
-                    raise ValueError(
-                        f"cannot supersede {supersedes!r}: title/fingerprint conflicts with "
-                        f"existing finding {other_id!r}"
+            if retracting and records[index].get("status") == "retracted":
+                raise ValueError(f"finding {supersedes!r} is already retracted")
+            if not retracting:
+                for position, stored in enumerate(records):
+                    if position == index or stored.get("status") == "retracted":
+                        continue
+                    stored_title = str(stored.get("title") or "")
+                    stored_fp = _record_fingerprint(
+                        stored_title,
+                        str(stored.get("summary") or ""),
+                        str(stored.get("fingerprint") or ""),
                     )
+                    if _identity(stored_title) == _identity(title) or (
+                        fingerprint and stored_fp == fingerprint
+                    ):
+                        other_id = str(stored.get("finding_id") or "")
+                        raise ValueError(
+                            f"cannot supersede {supersedes!r}: title/fingerprint conflicts with "
+                            f"existing finding {other_id!r}"
+                        )
         if index is None:
             for position, stored in enumerate(records):
+                if stored.get("status") == "retracted":
+                    continue
                 if _identity(str(stored.get("title") or "")) == _identity(title):
                     index, match_basis = position, "title"
                     break
@@ -446,7 +463,7 @@ def submit_finding(
             "title": title.strip(),
             "severity": severity,
             "summary": summary.strip(),
-            "status": "validated",
+            "status": status,
             "receipt_paths": (
                 normalized_receipts
                 if replacing
