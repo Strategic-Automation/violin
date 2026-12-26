@@ -25,13 +25,29 @@ _CLIENT_TOKEN_RE = {
 _INJECTED_CAPTURE_FLAG = {"curl": "-i", "wget": "-S"}
 
 
+def _segment_targets_http(raw_text: str, url_vars: set[str]) -> bool:
+    """Return True when ``raw_text`` contains an HTTP URL literal or references a URL-bearing var."""
+    if _HTTP_URL_RE.search(raw_text):
+        return True
+    return any(
+        re.search(rf"\$(?:{{{re.escape(name)}}}|{re.escape(name)}\b)", raw_text)
+        for name in url_vars
+    )
+
+
 def normalize_http_proof_flags(command: str) -> str:
     """Inject the client-specific flag into an HTTP probe missing status capture."""
     segments = parse_bash_segments(command)
+    url_vars = {
+        name
+        for segment in segments
+        for name, value in segment.assignments
+        if _HTTP_URL_RE.search(value)
+    }
     insertions: list[tuple[int, str]] = []
     for segment in segments:
         client = segment.executable.casefold().removesuffix(".exe")
-        if client not in _CLIENT_TOKEN_RE or not _HTTP_URL_RE.search(segment.raw_text):
+        if client not in _CLIENT_TOKEN_RE or not _segment_targets_http(segment.raw_text, url_vars):
             continue
         if has_capture_flag(segment.raw_text, client):
             continue

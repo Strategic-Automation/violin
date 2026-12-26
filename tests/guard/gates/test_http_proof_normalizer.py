@@ -208,3 +208,18 @@ def test_nested_command_substitution_does_not_corrupt_later_curl_with_output_and
     assert "-w '%{stderr}HTTP/%{http_version} %{http_code}\\n'" in first
     assert "-i" not in second
     assert second.startswith("curl -sS -X POST https://example.test/api/login")
+
+
+def test_injects_i_when_curl_references_url_variable_from_earlier_segment():
+    cmd_plain = "B=https://target.example; curl -sS $B/api/v1/users -o evidence/out.txt"
+    out_plain = normalize_http_proof_flags(cmd_plain)
+    assert "curl -i -sS $B/api/v1/users" in out_plain
+
+    cmd_braced = "B=https://target.example; curl -sS ${B}/api/v1/orders -o evidence/orders.txt"
+    out_braced = normalize_http_proof_flags(cmd_braced)
+    assert "curl -i -sS ${B}/api/v1/orders" in out_braced
+
+
+def test_url_variable_match_respects_identifier_boundary():
+    cmd = "B=https://target.example; curl -sS $BASE/local"
+    assert normalize_http_proof_flags(cmd) == cmd

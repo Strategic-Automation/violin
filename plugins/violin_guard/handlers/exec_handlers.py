@@ -306,12 +306,57 @@ def handle_exec_status(args: dict, **kwargs):
     return _json("ok", execution_status=execution_status, **extra, **res)
 
 
+def _path_mentioned_in_commands(rel_path: str, commands: list[str]) -> bool:
+    """Return True when ``rel_path`` or its basename appears in any command string."""
+    basename = Path(rel_path).name
+    return any(rel_path in cmd or (basename and basename in cmd) for cmd in commands)
+
+
+def _skipped_command_entries(
+    preflight: list[dict[str, Any]], *, executed_indices: set[int]
+) -> list[dict[str, Any]]:
+    """Return ``[{"index": i, "command": cmd}, ...]`` for unexecuted burst items."""
+    return [
+        {"index": int(item["index"]), "command": str(item["command"])}
+        for item in preflight
+        if int(item["index"]) not in executed_indices
+    ]
+
+
+def _burst_stop_reason(
+    ctx: _BurstContext, results: list[dict[str, Any]], stopped_after_index: int
+) -> str:
+    """Return a clear operator-facing explanation for why a burst stopped early."""
+    entry = next((item for item in results if item.get("index") == stopped_after_index), None)
+    if entry is None:
+        return f"burst stopped after command [{stopped_after_index}]"
+    if entry.get("execution_status") == "concurrency_limit_reached":
+        return str(entry.get("error") or "concurrency limit reached")
+    if entry.get("finalization_error"):
+        return f"command [{stopped_after_index}] failed to finalize: {entry['finalization_error']}"
+    if entry.get("accounting_pending"):
+        detail = str(entry.get("accounting_error") or "accounting write failed")
+        return f"command [{stopped_after_index}] left accounting pending: {detail}"
+    if entry.get("executed") is False:
+        return f"command [{stopped_after_index}] did not execute"
+    exit_code = entry.get("exit_code")
+    if exit_code not in (None, 0) and not ctx.continue_on_error:
+        return (
+            f"command [{stopped_after_index}] exited with code {exit_code} while "
+            "continue_on_error=false; pass continue_on_error=true for probe bursts where "
+            "non-zero exits (e.g. grep/401/404) are expected"
+        )
+    return f"burst stopped after command [{stopped_after_index}]"
+
+
 def _reconcile_burst_evidence_diagnostics(
     eng_dir: str,
     burst_evidence_outputs: list[str],
     results: list[dict[str, Any]],
+    *,
+    skipped_commands: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
-    """Suppress per-command false warnings for batch-produced files and emit burst diagnostics."""
+    """Suppress per-command false warnings for batch-produced or skipped-only files."""
     completed_entries = [
         entry
         for entry in results
@@ -339,13 +384,29 @@ def _reconcile_burst_evidence_diagnostics(
         for path in (entry.get("declared_evidence_outputs") or [])
     }
 
+    skipped_only: set[str] = set()
+    if skipped_commands:
+        skipped_texts = [str(item.get("command") or "") for item in skipped_commands]
+        executed_texts = [
+            str(entry.get("command") or "")
+            for entry in results
+            if entry.get("executed") is not False and entry.get("execution_status") != "skipped"
+        ]
+        skipped_only = {
+            path
+            for path in requested
+            if _path_mentioned_in_commands(path, skipped_texts)
+            and not _path_mentioned_in_commands(path, executed_texts)
+        }
+    suppressed = produced_in_burst | skipped_only
+
     for entry in results:
         if "unproduced_evidence_outputs" not in entry and "evidence_warning" not in entry:
             continue
         remaining_unproduced = [
             str(path)
             for path in (entry.get("unproduced_evidence_outputs") or [])
-            if str(path) not in produced_in_burst
+            if str(path) not in suppressed
         ]
         if remaining_unproduced:
             entry["unproduced_evidence_outputs"] = remaining_unproduced
@@ -354,7 +415,7 @@ def _reconcile_burst_evidence_diagnostics(
             entry.pop("unproduced_evidence_outputs", None)
             entry.pop("evidence_warning", None)
 
-    burst_unproduced = [path for path in requested if path not in produced_in_burst]
+    burst_unproduced = [path for path in requested if path not in suppressed]
     if not burst_unproduced:
         return {}
     warning = _unproduced_evidence_warning(burst_unproduced)
@@ -532,14 +593,19 @@ def _finalize_burst(
     *,
     stopped_after_index: int | None,
     skipped_count: int,
+    skipped_commands: list[dict[str, Any]] | None = None,
     status_override: str | None = None,
     extra: dict[str, Any] | None = None,
     review_required_extra: bool = False,
     diag_results: list[dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
+    resolved_skipped = list(skipped_commands or [])
     pending = _get_pending_sync(ctx.eng_dir, ctx.lane_id)
     evidence_diag = _reconcile_burst_evidence_diagnostics(
-        ctx.eng_dir, ctx.burst_evidence_outputs, results if diag_results is None else diag_results
+        ctx.eng_dir,
+        ctx.burst_evidence_outputs,
+        results if diag_results is None else diag_results,
+        skipped_commands=resolved_skipped,
     )
     payload: dict[str, Any] = {
         "executed": ctx.executed,
@@ -555,6 +621,9 @@ def _finalize_burst(
     if stopped_after_index is not None:
         payload["stopped_after_index"] = stopped_after_index
         payload["skipped"] = skipped_count
+        payload["skipped_commands"] = resolved_skipped
+        if not extra or "reason" not in extra:
+            payload["reason"] = _burst_stop_reason(ctx, results, stopped_after_index)
     if extra:
         payload.update(extra)
     status_name = status_override or (
@@ -610,11 +679,15 @@ def _run_burst(
                 idx = item["index"]
                 remaining = ctx.remaining_seconds()
                 if remaining <= 0:
+                    skipped = _skipped_command_entries(
+                        preflight, executed_indices={int(r["index"]) for r in results}
+                    )
                     return _finalize_burst(
                         ctx,
                         results,
                         stopped_after_index=idx - 1,
                         skipped_count=len(preflight) - len(results),
+                        skipped_commands=skipped,
                         extra={
                             "reason": (
                                 "Hermes foreground budget exhausted; use tracked background "
@@ -625,14 +698,22 @@ def _run_burst(
                 entry, failed, exc = _execute_burst_item(ctx, item, remaining)
                 if exc is not None:
                     if not continue_on_error or not item["local"]:
+                        skipped = _skipped_command_entries(
+                            preflight,
+                            executed_indices={*(int(r["index"]) for r in results), int(idx)},
+                        )
                         return _finalize_burst(
                             ctx,
                             results
                             + [{"index": idx, "command": item["command"], "error": str(exc)}],
                             stopped_after_index=idx,
                             skipped_count=len(preflight) - idx,
+                            skipped_commands=skipped,
                             status_override="execution_failed",
-                            extra={"error": str(exc)},
+                            extra={
+                                "error": str(exc),
+                                "reason": f"command [{idx}] raised an error: {exc}",
+                            },
                             review_required_extra=not item["local"],
                             diag_results=results,
                         )
@@ -642,11 +723,19 @@ def _run_burst(
                 if failed:
                     stopped_after_index = idx
                     break
+            skipped = (
+                _skipped_command_entries(
+                    preflight, executed_indices={int(r["index"]) for r in results}
+                )
+                if stopped_after_index is not None
+                else []
+            )
             return _finalize_burst(
                 ctx,
                 results,
                 stopped_after_index=stopped_after_index,
                 skipped_count=len(preflight) - len(results),
+                skipped_commands=skipped,
             )
 
         assert ctx.stop_event is not None
@@ -686,12 +775,17 @@ def _run_burst(
             or entry.get("exit_code", 0) != 0
         ]
         stopped_after_index = min((entry["index"] for entry in failing), default=None)
-        skipped_count = sum(1 for entry in results if entry.get("execution_status") == "skipped")
+        skipped_commands = [
+            {"index": int(entry["index"]), "command": str(entry["command"])}
+            for entry in results
+            if entry.get("execution_status") == "skipped"
+        ]
         return _finalize_burst(
             ctx,
             results,
             stopped_after_index=stopped_after_index,
-            skipped_count=skipped_count,
+            skipped_count=len(skipped_commands),
+            skipped_commands=skipped_commands,
         )
     finally:
         if reservation_id:
@@ -800,12 +894,15 @@ def _preflight_burst_commands(
         }
         syntax_err = _shell_syntax_error(cmd)
         if syntax_err:
+            skipped = [{"index": j + 1, "command": cmds[j]} for j in range(idx + 1, len(cmds))]
             return (
                 [],
                 0,
                 _json(
                     "denied",
                     executed=0,
+                    skipped=len(skipped),
+                    skipped_commands=skipped,
                     results=[
                         {
                             "index": idx + 1,
@@ -829,12 +926,15 @@ def _preflight_burst_commands(
         if not _execution_allowed(exit_code):
             denied_status = "blocked" if status_name == "block" else "review"
             reasons = cmd_result.errors or cmd_result.warnings
+            skipped = [{"index": j + 1, "command": cmds[j]} for j in range(idx + 1, len(cmds))]
             return (
                 [],
                 0,
                 _json(
                     "denied",
                     executed=0,
+                    skipped=len(skipped),
+                    skipped_commands=skipped,
                     results=[
                         {
                             "index": idx + 1,
@@ -871,6 +971,7 @@ def _reserve_burst_resources(
     max_parallel: int,
     burst_evidence_outputs: list[str],
     caller_lane: str,
+    preflight: list[dict[str, Any]] = (),  # type: ignore[assignment]
 ) -> tuple[str | None, int, str | None]:
     reservation_id = None
     if max_parallel > 1 and burst_evidence_outputs:
@@ -900,12 +1001,17 @@ def _reserve_burst_resources(
                 if available > 0
                 else "Run violin_review_batch to refresh the sync window."
             )
+            skipped = [
+                {"index": int(item["index"]), "command": str(item["command"])} for item in preflight
+            ]
             return (
                 None,
                 1,
                 _json(
                     "denied",
                     executed=0,
+                    skipped=len(skipped),
+                    skipped_commands=skipped,
                     results=[],
                     sync_credit_remaining=available,
                     reason=(
@@ -1066,6 +1172,7 @@ def handle_exec_burst(args: dict, **kwargs):
         max_parallel=max_parallel,
         burst_evidence_outputs=burst_evidence_outputs,
         caller_lane=caller_lane,
+        preflight=preflight,
     )
     if reserve_error is not None:
         return reserve_error
