@@ -42,7 +42,7 @@ class SubmitFindingArgsModel(FindingClaimModel):
         pattern=r"^FIND-\d{3,}$",
         description=(
             "Optional existing FIND-XXX id to replace atomically (for correcting or "
-            "splitting a legacy bundled finding without leaving a stale duplicate)."
+            "splitting a bundled finding without leaving a stale duplicate)."
         ),
     )
 

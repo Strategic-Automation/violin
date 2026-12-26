@@ -49,7 +49,7 @@ _TOOL_EXTENSION_SPECS: dict[tuple[str, str], tuple[str, str]] = {
     ("ffuf", ".ejson"): ("ffuf", "ejson"),
 }
 
-_KNOWN_SCANNER_TOOLS = frozenset({"nmap", "nuclei", "ffuf"})
+_KNOWN_SCANNER_TOOLS = frozenset(tool for tool, _ in _TOOL_EXTENSION_SPECS)
 
 _SEVERITY_ORDER = {
     "critical": 0,
@@ -75,12 +75,21 @@ def _encoded_size(payload: dict[str, Any]) -> int:
     return len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
 
+def _command_executables(command: str) -> list[str]:
+    """Return distinct executed binary names from a command string, in order."""
+    executables: list[str] = []
+    for seg in parse_bash_segments(command or ""):
+        if not seg.executable:
+            continue
+        exe = seg.executable.removesuffix(".exe").lower()
+        if exe not in executables:
+            executables.append(exe)
+    return executables
+
+
 def infer_command_tool(command: str) -> str:
     """Return the primary executed binary name from a shell command string."""
-    segments = parse_bash_segments(command or "")
-    executables = [
-        seg.executable.removesuffix(".exe").lower() for seg in segments if seg.executable
-    ]
+    executables = _command_executables(command)
     for exe in executables:
         if exe in _KNOWN_SCANNER_TOOLS:
             return exe
@@ -94,14 +103,7 @@ def infer_reducer_spec(command: str, evidence_outputs: list[str]) -> tuple[str, 
     """
     if not command or not evidence_outputs:
         return None
-    segments = parse_bash_segments(command)
-    executables: list[str] = []
-    for seg in segments:
-        if not seg.executable:
-            continue
-        exe = seg.executable.removesuffix(".exe").lower()
-        if exe not in executables:
-            executables.append(exe)
+    executables = _command_executables(command)
     if not executables:
         return None
     for output in evidence_outputs:
@@ -567,12 +569,7 @@ def reduce_evidence(
     items_cap = max(0, int(max_items))
     bytes_cap = max(1, int(max_bytes))
 
-    supported = (tool_norm, fmt_norm) in {
-        ("nmap", "xml"),
-        ("nuclei", "jsonl"),
-        ("ffuf", "json"),
-        ("ffuf", "ejson"),
-    }
+    supported = (tool_norm, fmt_norm) in _TOOL_EXTENSION_SPECS.values()
     if not supported:
         fallback: dict[str, Any] = {
             "status": "ok",

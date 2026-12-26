@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 from datetime import UTC, datetime
@@ -14,7 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from benchmark.photoview import PROTOCOL
 from plugins.violin_guard.core.evidence.findings import load_findings
-from plugins.violin_guard.core.evidence.receipt_integrity import verified_evidence_paths
+from plugins.violin_guard.core.evidence.receipt_integrity import (
+    file_digest,
+    verified_evidence_paths,
+)
 
 PATCHED_CASES = {
     "PV-01": "Pre-auth SQL injection in album download (deb1b216)",
@@ -29,7 +31,7 @@ Severity = Literal["Critical", "High", "Medium", "Low", "Info"]
 
 
 def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return file_digest(path)
 
 
 class Review(BaseModel):

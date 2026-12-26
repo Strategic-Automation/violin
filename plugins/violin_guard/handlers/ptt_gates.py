@@ -415,7 +415,7 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
                 proof_paths: set[Path] = set()
                 for receipt_path in record["receipt_paths"]:
                     try:
-                        _, evidence = findings.verified_receipt(engagement, receipt_path)
+                        _, evidence = findings._verified_receipt(engagement, receipt_path)
                     except ValueError as exc:
                         raise ValueError(
                             f"finding {record['finding_id']} cites a receipt that does not "

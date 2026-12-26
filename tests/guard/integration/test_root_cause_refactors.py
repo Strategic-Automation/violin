@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -24,6 +23,7 @@ from plugins.violin_guard.gates import (
 )
 from plugins.violin_guard.handlers import base as handlers_base
 from plugins.violin_guard.handlers import ptt_handlers
+from tests.guard.integration.guard_fixture import _cp
 from tests.guard.receipt_fixture import bind_active_task
 
 
@@ -110,14 +110,8 @@ def test_docker_container_ready_requires_exact_mount_destination(tmp_path: Path)
     eng = tmp_path / "acme"
     eng.mkdir()
     mounts = json.dumps([{"Source": "/host/acme", "Destination": "/engagements/acme-2"}])
-    fake = subprocess.CompletedProcess(
-        args=["docker", "inspect"],
-        returncode=0,
-        stdout=f"true|{mounts}\n",
-        stderr="",
-    )
     ready, detail = runtime_backend._docker_container_ready(
-        "kali-pentest", eng, run=lambda *_a, **_k: fake
+        "kali-pentest", eng, run=_cp(0, f"true|{mounts}\n")
     )
     assert ready is False
     assert "does not mount" in detail
@@ -153,10 +147,7 @@ def test_skill_receipt_store_does_not_swallow_os_error(tmp_path: Path, monkeypat
 def test_benchmark_run_forwards_hermes_home_and_handles_git_failure(monkeypatch) -> None:
     assert "HERMES_HOME" in benchmark_run._HERMES_ENV_ALLOWLIST
 
-    def fail_git(*_args, **_kwargs):
-        return subprocess.CompletedProcess(args=["git"], returncode=128, stdout="", stderr="fatal")
-
-    monkeypatch.setattr(benchmark_run.subprocess, "run", fail_git)
+    monkeypatch.setattr(benchmark_run.subprocess, "run", _cp(128, "", "fatal"))
     assert benchmark_run._git_output("status", "--porcelain") is None
 
 

@@ -400,7 +400,7 @@ A safe idempotent implementation either returns the original stored result or re
 - **Immediate rollback**: reverse state changes if a validation fails mid-transaction
 
 ## Stop Conditions
-- Generic baseline — see `references/shared-safety.md` §Generic Stop Conditions (pause on unexpected behavior, scope breach, or WAF/IDS trip).
+- Generic baseline — see `skills/pentest/references/shared-safety.md` §Generic Stop Conditions (pause on unexpected behavior, scope breach, or WAF/IDS trip).
 
 ## Blocked Actions
 

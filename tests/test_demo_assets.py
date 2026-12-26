@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import subprocess
@@ -13,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from plugins.violin_guard.core.commands.targets import check_scope_targets
+from plugins.violin_guard.core.evidence.receipt_integrity import file_digest
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
@@ -26,10 +26,6 @@ _FORBIDDEN_LEAK_PATTERNS = (
     re.compile(r"AppData[/\\]Local[/\\]Temp", re.IGNORECASE),
     re.compile(r"<!--\s*Describe engagement posture"),
 )
-
-
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _assert_cast_valid(cast_path: Path) -> None:
@@ -145,8 +141,8 @@ def test_run_demo_generates_valid_sanitized_artifacts_in_temp_dir(tmp_path: Path
     assert len(manifest["commands"]) == 9
     assert manifest["environment_assumptions"]
     assert "not a statistical benchmark score" in manifest["disclaimer"].lower()
-    assert manifest["checksums_sha256"]["assets/demo.cast"] == _sha256(cast_path)
-    assert manifest["checksums_sha256"]["demo-report.md"] == _sha256(report_path)
+    assert manifest["checksums_sha256"]["assets/demo.cast"] == file_digest(cast_path)
+    assert manifest["checksums_sha256"]["demo-report.md"] == file_digest(report_path)
 
 
 def test_committed_demo_artifacts_match_manifest_checksums() -> None:
@@ -165,8 +161,8 @@ def test_committed_demo_artifacts_match_manifest_checksums() -> None:
     _assert_report_sections(report_text)
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert manifest["checksums_sha256"]["assets/demo.cast"] == _sha256(cast_path)
-    assert manifest["checksums_sha256"]["demo-report.md"] == _sha256(report_path)
+    assert manifest["checksums_sha256"]["assets/demo.cast"] == file_digest(cast_path)
+    assert manifest["checksums_sha256"]["demo-report.md"] == file_digest(report_path)
     assert "uv run python scripts/run_demo.py" in guide_path.read_text(encoding="utf-8")
     assert "BENCHMARKS.md" in guide_path.read_text(encoding="utf-8")
 

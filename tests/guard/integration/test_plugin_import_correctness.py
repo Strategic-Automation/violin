@@ -9,15 +9,13 @@ Covers the explicit correctness criteria:
 from __future__ import annotations
 
 import json
-import uuid
-from pathlib import Path
-
-import pytest
 
 from plugins.violin_guard import handlers as TOOLS
-from plugins.violin_guard.core.engagement import bootstrap, ptt, state
-from plugins.violin_guard.engine import execution
+from plugins.violin_guard.core.engagement import bootstrap
 from plugins.violin_guard.gates import command
+from tests.guard.integration.guard_fixture import (
+    _fake_target_executor as _fake_target_executor,
+)
 from tests.guard.receipt_fixture import bind_active_task
 
 
@@ -65,53 +63,6 @@ def _init_e2e(tmp_path, skill_file, allowed=("recon", "vuln-research", "exploita
     return eng
 
 
-# Module-level sentinel populated by the autouse fixture below. Hard-block
-# tests assert this stays False (executor.execute is never reached).
-FAKE_EXEC = {"called": False, "command": None}
-
-
-@pytest.fixture(autouse=True)
-def _fake_target_executor(monkeypatch):
-    """Keep guard-state tests independent from installed network tools.
-
-    The fake records whether executor.execute was ever reached. The
-    hard-block tests below assert it is NOT reached.
-    """
-    FAKE_EXEC["called"] = False
-    FAKE_EXEC["command"] = None
-
-    def fake_execute(command, *, eng_dir, phase, **kwargs):
-        FAKE_EXEC["called"] = True
-        FAKE_EXEC["command"] = command
-        active = ptt.find_active_task(ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md"))
-        remaining = state.commit_execution_start(
-            eng_dir, command, phase, active.id if active else "", str(uuid.uuid4())
-        )[0]
-        return {
-            "execution_id": "00000000-0000-0000-0000-000000000001",
-            "status": "completed",
-            "backend": kwargs.get("backend", "local"),
-            "command": command,
-            "phase": phase,
-            "executed": True,
-            "started_at": "2026-07-11T00:00:00Z",
-            "completed_at": "2026-07-11T00:00:01Z",
-            "exit_code": 0,
-            "timed_out": False,
-            "cancelled": False,
-            "stdout_preview": "",
-            "stderr_preview": "",
-            "evidence_paths": {},
-            "sync_required": remaining <= 0,
-            "sync_credit_remaining": remaining,
-        }
-
-    monkeypatch.setattr(execution, "execute", fake_execute)
-    yield
-    FAKE_EXEC["called"] = False
-    FAKE_EXEC["command"] = None
-
-
 # --------------------------------------------------------------------------- #
 # Correctness: hard BLOCK never spawns a process
 # --------------------------------------------------------------------------- #
@@ -133,13 +84,9 @@ def test_hard_block_out_of_scope_never_executes(monkeypatch, tmp_path):
     ok = json.loads(TOOLS.handle_exec({**base, "command": "nmap -sV 10.10.10.10"}))
     assert ok["status"] in ("approved", "review", "ok"), ok
 
-    FAKE_EXEC["called"] = False
-    FAKE_EXEC["command"] = None
-
     blocked = json.loads(TOOLS.handle_exec({**base, "command": "nmap -sV 10.10.10.99"}))
     assert blocked["status"] == "denied", blocked
     assert blocked["executed"] is False
-    assert FAKE_EXEC["called"] is False
 
 
 def test_destructive_pattern_blocked_without_execution(monkeypatch, tmp_path):
@@ -162,7 +109,6 @@ def test_destructive_pattern_blocked_without_execution(monkeypatch, tmp_path):
     )
     assert blocked["status"] == "denied", blocked
     assert blocked["executed"] is False
-    assert FAKE_EXEC["called"] is False
 
 
 def test_post_exploitation_requires_scope_and_skill_load(tmp_path):

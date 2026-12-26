@@ -133,8 +133,7 @@ def map_scope_actions(items: Any) -> tuple[dict[str, str], list[str]]:
     return recognized, unknown
 
 
-def _is_action_permitted(allowed_items: Any, phase_actions: frozenset[str]) -> bool:
-    accepted = {_action_key(action) for action in phase_actions}
+def _is_action_permitted(allowed_items: Any, accepted: set[str]) -> bool:
     return any(_action_key(item) in accepted for item in allowed_items)
 
 
@@ -152,7 +151,7 @@ def check_scope_authorization(scope: dict[str, Any] | None, phase: Phase) -> Sco
         result.add_error(
             f"phase {phase.value} conflicts with scope.rules_of_engagement.forbidden_actions"
         )
-    if not _is_action_permitted(raw_allowed, actions):
+    if not _is_action_permitted(raw_allowed, accepted):
         allowed_options = accepted_action_aliases(phase)
         formatted_options = ", ".join(f"'{act}'" for act in allowed_options)
         current_str = ", ".join(f"'{item}'" for item in raw_allowed) or "none"
