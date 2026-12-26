@@ -175,6 +175,35 @@ def _finalize_execution(
                 )
 
 
+def _check_runtime_limits(
+    manifest_path: Path,
+    stdout_path: Path,
+    stderr_path: Path,
+    deadline: float,
+    *,
+    stdout_file: Any = None,
+    stderr_file: Any = None,
+) -> str | None:
+    """Return ``timed_out``, ``cancelled``, ``output_limited``, or ``None``."""
+    if time.monotonic() >= deadline:
+        return "timed_out"
+    try:
+        current = state.read_json(manifest_path)
+    except (OSError, ValueError) as exc:
+        _LOGGER.warning("transient manifest read error during watch: %s", exc)
+        current = {}
+    if current.get("cancel_requested"):
+        return "cancelled"
+    if stdout_file is not None:
+        stdout_file.flush()
+    if stderr_file is not None:
+        stderr_file.flush()
+    with contextlib.suppress(OSError):
+        if stdout_path.stat().st_size + stderr_path.stat().st_size > MAX_OUTPUT_BYTES:
+            return "output_limited"
+    return None
+
+
 def _watch_process(
     proc: subprocess.Popen,
     *,
@@ -200,24 +229,18 @@ def _watch_process(
             break
         if last_manifest_read < 0 or now - last_manifest_read >= manifest_interval:
             last_manifest_read = now
-            try:
-                current = state.read_json(manifest_path)
-            except (OSError, ValueError) as exc:
-                _LOGGER.warning("transient manifest read error during watch: %s", exc)
-                current = {}
-            if current.get("cancel_requested"):
-                status_name = "cancelled"
+            limit_hit = _check_runtime_limits(
+                manifest_path,
+                stdout_path,
+                stderr_path,
+                deadline,
+                stdout_file=stdout_file,
+                stderr_file=stderr_file,
+            )
+            if limit_hit is not None:
+                status_name = limit_hit
                 terminator(proc)
                 break
-            if stdout_file is not None:
-                stdout_file.flush()
-            if stderr_file is not None:
-                stderr_file.flush()
-            with contextlib.suppress(OSError):
-                if stdout_path.stat().st_size + stderr_path.stat().st_size > MAX_OUTPUT_BYTES:
-                    status_name = "output_limited"
-                    terminator(proc)
-                    break
         time.sleep(poll_interval)
     try:
         exit_code = proc.wait(timeout=5)
@@ -473,16 +496,21 @@ def status(eng_dir: str, execution_id: str) -> dict[str, Any]:
             if output_locks is not None:
                 output_locks.release()
     if record.get("accounting_pending"):
-        with state.lock_file(manifest_path):
-            record = state.read_json(manifest_path)
-            if record.get("accounting_pending"):
-                try:
-                    updated = complete_execution_accounting(record)
-                    _reconcile_execution_accounting(engagement, record)
+        try:
+            # Verify signature before mutating accounting state, and reconcile
+            # outside the manifest lock to avoid lock-order inversion.
+            complete_execution_accounting(record)
+            _reconcile_execution_accounting(engagement, record)
+            with state.lock_file(manifest_path):
+                latest = state.read_json(manifest_path)
+                if latest.get("accounting_pending"):
+                    updated = complete_execution_accounting(latest)
                     state.atomic_json(manifest_path, updated)
-                except (OSError, ValueError) as exc:
-                    return {**record, "accounting_error": str(exc)}
-                record = updated
+                    record = updated
+                else:
+                    record = latest
+        except (OSError, ValueError) as exc:
+            return {**record, "accounting_error": str(exc)}
     if record.get("status") == "starting":
         if record.get("pid"):
             return _attach_unproduced_diagnostics(
@@ -543,7 +571,6 @@ def cancel(eng_dir: str, execution_id: str) -> dict[str, Any]:
         return {**record, "cancel_requested": False, "message": "execution is not running"}
 
     if record.get("status") == "starting" and not record.get("pid"):
-        manifest_path = engagement / record["evidence_paths"]["manifest"]
         with state.lock_file(manifest_path):
             current = state.read_json(manifest_path)
             if current.get("status") == "starting" and not current.get("pid"):
@@ -561,7 +588,6 @@ def cancel(eng_dir: str, execution_id: str) -> dict[str, Any]:
 
     proc = _matching_process(record)
     if proc is None:
-        manifest_path = engagement / record["evidence_paths"]["manifest"]
         _reconcile_execution_accounting(engagement, record)
         return _finalize_execution(
             engagement=engagement,
