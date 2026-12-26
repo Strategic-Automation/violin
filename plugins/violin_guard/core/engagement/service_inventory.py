@@ -39,6 +39,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -253,12 +254,31 @@ def parse_service_observations(text: str) -> tuple[ServiceInstance, ...]:
     return tuple(instances)
 
 
+@lru_cache(maxsize=64)
+def _read_inventory_cached(resolved_path: str, mtime_ns: int, size: int) -> str:
+    """Read one inventory snapshot; any mtime/size change invalidates."""
+    return Path(resolved_path).read_text(encoding="utf-8")
+
+
+def _inventory_text(path: str | Path) -> str | None:
+    """Read the inventory file once per mtime+size snapshot (``None`` when absent).
+
+    Shared by the service and surface readers so a discovery pass that consults
+    both parses ``state/service-inventory.jsonl`` from a single disk read.
+    """
+    target = Path(path)
+    try:
+        st = target.stat()
+        return _read_inventory_cached(str(target.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def read_service_inventory(path: str | Path) -> tuple[ServiceInstance, ...]:
     """Read discovered services from an inventory file (empty when absent)."""
 
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
+    text = _inventory_text(path)
+    if text is None:
         return ()
     return parse_service_observations(text)
 
@@ -824,9 +844,8 @@ def parse_surface_observations(text: str) -> tuple[SurfaceObservation, ...]:
 
 def read_surface_inventory(path: str | Path) -> tuple[SurfaceObservation, ...]:
     """Read recon-discovered surfaces from an inventory file (empty when absent)."""
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
+    text = _inventory_text(path)
+    if text is None:
         return ()
     return parse_surface_observations(text)
 

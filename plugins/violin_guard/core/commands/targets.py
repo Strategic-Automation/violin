@@ -641,27 +641,41 @@ def _looks_like_local_path(token: str) -> bool:
 
 
 @lru_cache(maxsize=128)
-def _read_scope_cached(resolved_path: str, mtime_ns: int, size: int) -> dict[str, Any] | None:
-    data = yaml.safe_load(Path(resolved_path).read_text(encoding="utf-8")) or {}
-    return data if isinstance(data, dict) else None
+def _read_scope_cached(resolved_path: str, mtime_ns: int, size: int) -> Any:
+    """Parse one ``scope.yaml`` snapshot; any mtime/size change invalidates."""
+    return yaml.safe_load(Path(resolved_path).read_text(encoding="utf-8"))
 
 
 def _clear_scope_cache() -> None:
     _read_scope_cached.cache_clear()
 
 
+def read_scope_yaml(path: Path) -> tuple[Any, Exception | None]:
+    """Return the mtime-cached raw YAML for ``path`` and any read/parse error.
+
+    The single scope.yaml read primitive shared by the command, guard, and
+    browser scope loaders: whoever asks first parses the file, every later ask
+    on unchanged content is served from cache. Callers apply their own
+    mapping/validation rules and wording, so no loader re-reads the file.
+    """
+    try:
+        st = path.stat()
+        return _read_scope_cached(str(path.resolve()), st.st_mtime_ns, st.st_size), None
+    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        return None, exc
+
+
 def _read_scope_with_error(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     """Parse ``scope.yaml`` once per mtime snapshot, reporting read/parse errors fail-closed."""
     if not path.exists():
         return None, None
-    try:
-        st = path.stat()
-        data = _read_scope_cached(str(path.resolve()), st.st_mtime_ns, st.st_size)
-    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+    data, exc = read_scope_yaml(path)
+    if exc is not None:
         return None, f"cannot read scope.yaml at {path}: {exc}"
-    if data is None:
+    coerced = data or {}
+    if not isinstance(coerced, dict):
         return None, f"scope.yaml at {path} must be a YAML mapping"
-    return data, None
+    return coerced, None
 
 
 def _read_scope(path: Path) -> dict[str, Any] | None:
@@ -711,9 +725,8 @@ def _target_identity(value: str) -> str:
     """Return a CIDR-aware identity key for an in-scope target value.
 
     Two overlapping-but-distinct networks (``10.0.2.0/24`` and ``10.0.2.0/25``)
-    must not collapse to the same identity (previously both normalized to their
-    network address and were silently treated as one target). Non-network values
-    fall back to ``normalize_target``.
+    must not collapse to the same identity. Non-network values fall back to
+    ``normalize_target``.
     """
     if "/" in value:
         with contextlib.suppress(Exception):

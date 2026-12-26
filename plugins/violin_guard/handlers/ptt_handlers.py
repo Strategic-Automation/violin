@@ -168,9 +168,17 @@ def _validate_hypothesis_context(
 
 
 def _validate_record_ptt_inputs(
-    args: dict[str, Any], doc: list[ptt.PttTask], pending: dict[str, Any] | None
+    args: dict[str, Any],
+    doc: list[ptt.PttTask],
+    pending: dict[str, Any] | None,
+    *,
+    validate_phase_exit: bool = True,
 ):
-    """Validate preconditions and return normalized phase and hypothesis details."""
+    """Validate preconditions and return normalized phase and hypothesis details.
+
+    ``validate_phase_exit=False`` skips the supersession gate; the caller's pre-lock
+    pass does this because the authoritative gate run happens again under the lock.
+    """
     task = args.get("id")
     note = (args.get("note") or "").strip()
     skill = str(args.get("skill") or "").strip()
@@ -234,7 +242,7 @@ def _validate_record_ptt_inputs(
         )
 
     active = ptt.find_active_task(doc)
-    if requested_status == "[~]" and active and active.id != task:
+    if requested_status == "[~]" and active and active.id != task and validate_phase_exit:
         _validate_phase_exit(_eng_path(args["eng_dir"]), active.id, "[x]")
     selected = next((item for item in doc if item.id == task), None)
     requested_phase = str(args.get("phase") or "").strip()
@@ -360,7 +368,11 @@ def _attach_recommended_lanes(
 
         root = Path(eng_dir)
         lanes = schema_family_lanes(root)
-        lanes.extend(discover_component_lanes(root))
+        component_lanes = discover_component_lanes(root)
+        if lanes:
+            # OpenAPI apps already carry per-family api lanes; drop redundant generic api ones.
+            component_lanes = [lane for lane in component_lanes if lane.get("layer") != "api"]
+        lanes.extend(component_lanes)
     except Exception:
         return
     if lanes:
@@ -499,7 +511,7 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
         hypothesis_id,
         vuln_class,
         cand_source,
-    ) = _validate_record_ptt_inputs(args, doc, pending)
+    ) = _validate_record_ptt_inputs(args, doc, pending, validate_phase_exit=False)
 
     reservation, digest, early_response = _prepare_record_ptt_delivery(
         eng_dir, task, skill, phase, vuln_class, cand_source

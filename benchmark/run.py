@@ -29,6 +29,7 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from benchmark.engagement import init_benchmark_engagement, write_optional_outputs  # noqa: E402
+from benchmark.photoview.usage import readonly_connection, table_columns  # noqa: E402
 from plugins.violin_guard.core.evidence.receipt_integrity import (  # noqa: E402
     RECEIPT_SIGNING_KEY_ENV,
     file_digest,
@@ -256,22 +257,6 @@ def _state_db_path() -> Path:
     return profile_root / "profiles" / "violin" / "state.db"
 
 
-def _open_state_db(db_path: Path) -> sqlite3.Connection | None:
-    if not db_path.is_file():
-        return None
-    try:
-        return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return None
-
-
-def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
-    try:
-        return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
-    except sqlite3.Error:
-        return set()
-
-
 def _same_dir(value: Any, eng_dir: Path) -> bool:
     if not value:
         return False
@@ -296,12 +281,12 @@ def _session_usage_baseline() -> frozenset[str] | None:
     db_path = _state_db_path()
     if not db_path.is_file():
         return frozenset()
-    connection = _open_state_db(db_path)
+    connection = readonly_connection(db_path)
     if connection is None:
         return None
     try:
-        session_columns = _table_columns(connection, "sessions")
-        usage_columns = _table_columns(connection, "session_model_usage")
+        session_columns = table_columns(connection, "sessions")
+        usage_columns = table_columns(connection, "session_model_usage")
         if not session_columns and not usage_columns:
             return None
         ids: set[str] = set()
@@ -378,14 +363,14 @@ def _attribute_run_usage(
     """
     if baseline is None:
         return None, "no pre-run session baseline; run usage cannot be attributed"
-    connection = _open_state_db(_state_db_path())
+    connection = readonly_connection(_state_db_path())
     if connection is None:
         return None, "profile state.db is unreadable"
     try:
-        usage_columns = _table_columns(connection, "session_model_usage")
+        usage_columns = table_columns(connection, "session_model_usage")
         if "session_id" not in usage_columns:
             return None, "session_model_usage has no session_id column; attribution is ambiguous"
-        session_columns = _table_columns(connection, "sessions")
+        session_columns = table_columns(connection, "sessions")
         usage_ids = {
             str(row[0])
             for row in connection.execute("SELECT DISTINCT session_id FROM session_model_usage")

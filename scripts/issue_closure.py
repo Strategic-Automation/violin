@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from _util import git_output
+
 # GitHub's closing keywords, as documented for "Linking a pull request to an issue".
 CLOSING_KEYWORDS = frozenset(
     {"close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved"}
@@ -218,10 +220,10 @@ def default_release_base(head: str) -> str:
 
 
 def _git(*arguments: str) -> str:
-    completed = subprocess.run(["git", *arguments], capture_output=True, text=True, check=False)
-    if completed.returncode != 0:
-        raise RuntimeError(f"git {' '.join(arguments)} failed: {completed.stderr.strip()}")
-    return completed.stdout
+    output = git_output(list(arguments))
+    if output is None:
+        raise RuntimeError(f"git {' '.join(arguments)} failed")
+    return output.decode("utf-8", "replace")
 
 
 @dataclass(frozen=True)

@@ -159,9 +159,15 @@ def _stale_evidence_error(paths: Collection[str]) -> ValueError:
     )
 
 
-def _verified_receipt(
+def _resolve_receipt(
     engagement: Path, receipt_path: str
-) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
+) -> tuple[dict[str, Any], receipt_integrity.EvidenceState] | None:
+    """Read and verify the runtime receipt at ``receipt_path``.
+
+    Returns ``None`` when the path does not name a regular execution JSON file
+    beneath ``evidence/executions``; read/verify errors from a valid-looking
+    path propagate to the caller.
+    """
     relative = Path(receipt_path)
     expected_root = (engagement / "evidence" / "executions").resolve()
     raw = engagement / relative
@@ -173,9 +179,19 @@ def _verified_receipt(
         or candidate.suffix.lower() != ".json"
         or not candidate.is_file()
     ):
-        raise ValueError("receipt_paths must name execution JSON files beneath evidence/executions")
+        return None
     receipt = state.read_json(candidate)
     evidence = receipt_integrity.verify_runtime_receipt(receipt, engagement)
+    return receipt, evidence
+
+
+def _verified_receipt(
+    engagement: Path, receipt_path: str
+) -> tuple[dict[str, Any], receipt_integrity.EvidenceState]:
+    resolved = _resolve_receipt(engagement, receipt_path)
+    if resolved is None:
+        raise ValueError("receipt_paths must name execution JSON files beneath evidence/executions")
+    receipt, evidence = resolved
     if receipt.get("status") not in receipt_integrity.REVIEWABLE_RECEIPT_STATUSES:
         raise ValueError(f"receipt did not execute to a reviewable result: {receipt_path}")
     if receipt.get("exit_code") is None:
@@ -468,7 +484,6 @@ def _collect_stale_evidence(engagement: Path, records: list[dict[str, Any]]) -> 
     """Return sorted stale sealed paths across cited receipts when runtime verification is active."""
     if receipt_integrity.receipt_signing_diagnostic() is not None:
         return []
-    expected_root = (engagement / "evidence" / "executions").resolve()
     seen_receipts: set[str] = set()
     stale: set[str] = set()
     for record in records:
@@ -477,23 +492,13 @@ def _collect_stale_evidence(engagement: Path, records: list[dict[str, Any]]) -> 
             if not normalized or normalized in seen_receipts:
                 continue
             seen_receipts.add(normalized)
-            relative = Path(normalized)
-            if relative.is_absolute():
-                continue
-            raw = engagement / relative
-            candidate = raw.resolve()
-            if (
-                raw.is_symlink()
-                or not candidate.is_relative_to(expected_root)
-                or candidate.suffix.lower() != ".json"
-                or not candidate.is_file()
-            ):
-                continue
             try:
-                receipt = state.read_json(candidate)
-                evidence = receipt_integrity.verify_runtime_receipt(receipt, engagement)
+                resolved = _resolve_receipt(engagement, normalized)
             except (OSError, ValueError):
                 continue
+            if resolved is None:
+                continue
+            _, evidence = resolved
             stale.update(evidence.stale)
     return sorted(stale)
 

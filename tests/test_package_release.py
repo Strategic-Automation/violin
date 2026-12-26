@@ -89,6 +89,9 @@ def _write_archive(
         "scripts/deploy.lock",
         "plugins/keys/id_ed25519",
         ".git/config",
+        ".DS_Store",
+        "sub/Thumbs.db",
+        "sub/thumbs.DB",
     ],
 )
 def test_forbidden_paths_are_rejected(rel: str) -> None:

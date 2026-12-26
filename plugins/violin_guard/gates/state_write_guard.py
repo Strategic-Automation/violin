@@ -62,24 +62,7 @@ def _child_target_paths(tool_name: str, args: dict[str, Any]) -> list[str]:
     if tool_name == "write_file":
         raw = args.get("path")
         return [str(raw)] if isinstance(raw, str) and raw.strip() else []
-    targets: list[str] = []
-    for key in ("path", "file_path", "target", "file"):
-        raw = args.get(key)
-        if isinstance(raw, str) and raw.strip():
-            targets.append(raw.strip())
-    files_val = args.get("files")
-    for item in files_val if isinstance(files_val, list) else ():
-        if isinstance(item, str) and item.strip():
-            targets.append(item.strip())
-        elif isinstance(item, dict):
-            nested = item.get("path") or item.get("file_path")
-            if isinstance(nested, str) and nested.strip():
-                targets.append(nested.strip())
-    for key in ("patch", "diff", "content", "input"):
-        raw = args.get(key)
-        if isinstance(raw, str):
-            for match in _PATCH_FILE_HEADER_RE.finditer(raw):
-                targets.extend(g.strip() for g in match.groups() if g and g.strip())
+    targets, _, _ = _extract_candidate_paths(args, strict=False)
     return targets
 
 
@@ -167,6 +150,76 @@ _PATCH_FILE_HEADER_RE = re.compile(
 )
 
 
+def _extract_candidate_paths(
+    args: dict[str, Any], *, strict: bool
+) -> tuple[list[str], str, str | None]:
+    """Collect file paths referenced by patch/child-write tool arguments.
+
+    ``strict=True`` (patch gate) fails closed: a wrongly-typed path argument
+    yields an error message, and only non-empty patch text is scanned.
+    ``strict=False`` (delegated child) silently skips malformed entries.
+    Returns ``(targets, patch_text, error)``; ``patch_text`` feeds patch mode's
+    ambiguous-payload fallback and ``error`` is non-None only in strict mode.
+    """
+    targets: list[str] = []
+    for key in ("path", "file_path", "target", "file"):
+        raw = args.get(key)
+        if isinstance(raw, str) and raw.strip():
+            targets.append(raw.strip())
+        elif strict and raw is not None and not isinstance(raw, str):
+            return (
+                [],
+                "",
+                f"refusing malformed patch call: {key!r} must be a string path; "
+                "use violin_record_hypothesis or violin_record_ptt for engagement state",
+            )
+
+    files_val = args.get("files")
+    if strict and files_val is not None and not isinstance(files_val, list):
+        return (
+            [],
+            "",
+            "refusing malformed patch call: 'files' must be a list; "
+            "use violin_record_hypothesis or violin_record_ptt for engagement state",
+        )
+    for item in files_val if isinstance(files_val, list) else ():
+        if isinstance(item, str) and item.strip():
+            targets.append(item.strip())
+        elif isinstance(item, dict):
+            nested = item.get("path") or item.get("file_path")
+            if isinstance(nested, str) and nested.strip():
+                targets.append(nested.strip())
+            elif strict:
+                return (
+                    [],
+                    "",
+                    "refusing malformed patch call: files entry is missing a string path; "
+                    "use violin_record_hypothesis or violin_record_ptt for engagement state",
+                )
+        elif strict:
+            return (
+                [],
+                "",
+                "refusing malformed patch call: files entries must be strings or mappings",
+            )
+
+    patch_text = ""
+    for key in ("patch", "diff", "content", "input"):
+        raw = args.get(key)
+        if isinstance(raw, str) and raw.strip():
+            patch_text += "\n" + raw
+            for match in _PATCH_FILE_HEADER_RE.finditer(raw):
+                targets.extend(g.strip() for g in match.groups() if g and g.strip())
+        elif strict and raw is not None and not isinstance(raw, str):
+            return (
+                [],
+                "",
+                f"refusing malformed patch call: {key!r} must be a string; "
+                "use violin_record_hypothesis or violin_record_ptt for engagement state",
+            )
+    return targets, patch_text, None
+
+
 def _guard_state_name(target: Path) -> str | None:
     name = os.path.normcase(target.name)
     if name in _GUARD_STATE_FILENAMES:
@@ -195,53 +248,9 @@ def check_state_file_patch(args: Any) -> str | None:
             "use violin_record_hypothesis or violin_record_ptt for engagement state"
         )
 
-    targets: list[str] = []
-    for key in ("path", "file_path", "target", "file"):
-        raw = args.get(key)
-        if isinstance(raw, str) and raw.strip():
-            targets.append(raw.strip())
-        elif raw is not None and not isinstance(raw, str):
-            return (
-                f"refusing malformed patch call: {key!r} must be a string path; "
-                "use violin_record_hypothesis or violin_record_ptt for engagement state"
-            )
-
-    files_arg = args.get("files")
-    if files_arg is not None:
-        if not isinstance(files_arg, list):
-            return (
-                "refusing malformed patch call: 'files' must be a list; "
-                "use violin_record_hypothesis or violin_record_ptt for engagement state"
-            )
-        for item in files_arg:
-            if isinstance(item, str) and item.strip():
-                targets.append(item.strip())
-            elif isinstance(item, dict):
-                nested = item.get("path") or item.get("file_path")
-                if isinstance(nested, str) and nested.strip():
-                    targets.append(nested.strip())
-                else:
-                    return (
-                        "refusing malformed patch call: files entry is missing a string path; "
-                        "use violin_record_hypothesis or violin_record_ptt for engagement state"
-                    )
-            else:
-                return "refusing malformed patch call: files entries must be strings or mappings"
-
-    patch_text = ""
-    for key in ("patch", "diff", "content", "input"):
-        raw = args.get(key)
-        if isinstance(raw, str) and raw.strip():
-            patch_text += "\n" + raw
-            for match in _PATCH_FILE_HEADER_RE.finditer(raw):
-                for group in match.groups():
-                    if group and group.strip():
-                        targets.append(group.strip())
-        elif raw is not None and not isinstance(raw, str):
-            return (
-                f"refusing malformed patch call: {key!r} must be a string; "
-                "use violin_record_hypothesis or violin_record_ptt for engagement state"
-            )
+    targets, patch_text, error = _extract_candidate_paths(args, strict=True)
+    if error is not None:
+        return error
 
     for candidate in targets:
         cleaned = candidate.strip().strip("\"'").replace("\\", "/")

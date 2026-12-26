@@ -46,6 +46,8 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from _util import forbidden_reason  # noqa: E402
+
 from plugins.violin_guard.core.evidence.receipt_integrity import file_digest  # noqa: E402
 from plugins.violin_guard.core.evidence.redaction import redact_text  # noqa: E402
 
@@ -63,23 +65,6 @@ MAX_ENTRIES = 256
 MAX_EXPANDED_BYTES = 256 * 1024 * 1024
 MAX_MANIFEST_BYTES = 512 * 1024
 MAX_JSON_DEPTH = 24
-
-# Inputs that must never be bundled, even if explicitly selected.
-FORBIDDEN_COMPONENTS = frozenset({"engagements", ".git", ".ssh", ".aws"})
-FORBIDDEN_NAMES = frozenset(
-    {
-        ".env",
-        "env",
-        "auth.json",
-        "credentials",
-        "credentials.json",
-        "id_rsa",
-        "id_dsa",
-        "id_ecdsa",
-        "id_ed25519",
-    }
-)
-FORBIDDEN_SUFFIXES = (".pem", ".key", ".pfx", ".p12", ".keystore", ".jks")
 
 VERIFICATION_LIMITS = [
     (
@@ -163,13 +148,9 @@ def _assert_safe_source(path: Path, *, label: str) -> None:
         )
     if _is_reparse_or_symlink(path):
         raise ExportError(f"{label} is a symlink or reparse point: {path}")
-    lower = path.name.lower()
-    if lower in FORBIDDEN_NAMES or lower.endswith(FORBIDDEN_SUFFIXES):
-        raise ExportError(f"{label} is a forbidden sensitive file: {path.name}")
-    if any(part.lower() in FORBIDDEN_COMPONENTS for part in path.parts):
-        raise ExportError(
-            f"{label} lives under a refused directory (engagement/.git/.ssh/.aws): {path}"
-        )
+    reason = forbidden_reason(path.as_posix())
+    if reason:
+        raise ExportError(f"{label} is a forbidden sensitive file: {reason} ({path.name})")
 
 
 def _parse_iso_now() -> str:

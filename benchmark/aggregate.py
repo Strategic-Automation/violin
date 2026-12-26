@@ -35,6 +35,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from benchmark.engagement import write_optional_outputs  # noqa: E402
 from benchmark.score import load_golden_set, score_engagement  # noqa: E402
+from benchmark.score_report import markdown_table, print_banner  # noqa: E402
 
 
 def _confirmed_ids(result: dict[str, Any]) -> set[str]:
@@ -159,9 +160,7 @@ def aggregate_engagements(eng_dirs: list[Path]) -> dict[str, Any]:
 def print_result(result: dict[str, Any]) -> None:
     summary = result["summary"]
     envelope = result["envelope"]
-    print("\n" + "=" * 79)
-    print("  VIOLIN BENCHMARK — MULTI-RUN AGGREGATE")
-    print("=" * 79)
+    print_banner("VIOLIN BENCHMARK — MULTI-RUN AGGREGATE")
     print(f"RUNS         {result['runs']}")
     print(f"CHALLENGES   {result['total_challenges']}")
     for run in result["per_run"]:
@@ -198,13 +197,18 @@ def generate_markdown_summary(result: dict[str, Any]) -> str:
         "",
         f"**Runs:** {result['runs']} · **Challenges:** {result['total_challenges']}",
         "",
-        "| Run | Confirmed | Score |",
-        "|---|---:|---:|",
+        *markdown_table(
+            ("Run", "Confirmed", "Score"),
+            (
+                (
+                    run["run_id"],
+                    f"{run['confirmed']}/{run['total']}",
+                    f"{run['finding_score_pct']}%",
+                )
+                for run in result["per_run"]
+            ),
+        ),
     ]
-    for run in result["per_run"]:
-        lines.append(
-            f"| {run['run_id']} | {run['confirmed']}/{run['total']} | {run['finding_score_pct']}% |"
-        )
     if result["incomparable_engagements"]:
         lines.extend(
             [
@@ -215,20 +219,31 @@ def generate_markdown_summary(result: dict[str, Any]) -> str:
         )
     lines += [
         "",
-        "| Metric | Value |",
-        "|---|---:|",
-        f"| mean pass@1 | {summary['mean_pass_at_1_pct']}% (±{summary['std_dev_confirmed']}) |",
-        f"| pass@k (any-run) | {envelope['pass_at_k_pct']}% |",
-        f"| pass^k (every-run) | {envelope['pass_caret_k_pct']}% |",
-        f"| range | {summary['min_confirmed']}–{summary['max_confirmed']} confirmed |",
+        *markdown_table(
+            ("Metric", "Value"),
+            [
+                (
+                    "mean pass@1",
+                    f"{summary['mean_pass_at_1_pct']}% (±{summary['std_dev_confirmed']})",
+                ),
+                ("pass@k (any-run)", f"{envelope['pass_at_k_pct']}%"),
+                ("pass^k (every-run)", f"{envelope['pass_caret_k_pct']}%"),
+                ("range", f"{summary['min_confirmed']}–{summary['max_confirmed']} confirmed"),
+            ],
+        ),
         "",
         "## Per-challenge solve rate",
         "",
-        "| Challenge | Solve rate |",
-        "|---|---:|",
+        *markdown_table(
+            ("Challenge", "Solve rate"),
+            (
+                (challenge_id, f"{rate:.0%}")
+                for challenge_id, rate in sorted(
+                    result["challenge_solve_rate"].items(), key=lambda kv: kv[1]
+                )
+            ),
+        ),
     ]
-    for challenge_id, rate in sorted(result["challenge_solve_rate"].items(), key=lambda kv: kv[1]):
-        lines.append(f"| {challenge_id} | {rate:.0%} |")
     return "\n".join(lines)
 
 

@@ -6,8 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from ..core.commands.targets import read_scope_yaml
 from ..core.engagement.depth_profiles import resolve_assessment_depth
 from ..core.engagement.phases import Phase
 from ..core.engagement.scope_policy import (
@@ -31,9 +30,8 @@ def load_scope(scope_path: Path) -> dict[str, Any]:
     """Read a scope mapping or raise a user-facing validation error."""
     if not scope_path.exists():
         raise ValueError(f"scope file not found: {scope_path}")
-    try:
-        data = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    data, exc = read_scope_yaml(scope_path)
+    if exc is not None:
         raise ValueError(f"scope.yaml parse error: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError("scope.yaml root must be a mapping")

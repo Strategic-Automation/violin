@@ -25,7 +25,6 @@ import hashlib
 import io
 import json
 import os
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -34,6 +33,8 @@ import uuid
 from pathlib import Path
 
 import yaml
+from _util import forbidden_reason as _forbidden_reason
+from _util import git_output
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _ARCHIVE_ROOT_FILE = "distribution.yaml"
@@ -74,76 +75,16 @@ _REQUIRED_FILES = (
     _PLUGIN_MANIFEST,
 )
 
-_FORBIDDEN_DIR_PARTS = frozenset(
-    {
-        "__pycache__",
-        ".git",
-        "tests",
-        "engagements",
-        "node_modules",
-        ".venv",
-        ".ruff_cache",
-        ".pytest_cache",
-        ".mypy_cache",
-        "checkpoints",
-        "sandboxes",
-        "backups",
-        "profiles",
-        "private",
-    }
-)
-_FORBIDDEN_BASENAMES = frozenset(
-    {
-        ".env",
-        "auth.json",
-        "auth.lock",
-        "state.db",
-        "state.db-wal",
-        "state.db-shm",
-        "gateway.pid",
-        "gateway_state.json",
-        "processes.json",
-        "id_rsa",
-        "id_ed25519",
-        ".DS_Store",
-        "Thumbs.db",
-    }
-)
-_FORBIDDEN_SUFFIXES = (".pyc", ".pyo", ".key", ".pem", ".p12", ".pfx", ".golden.json")
-
 
 class PackageError(RuntimeError):
     """A packaging invariant was violated; publication must stop."""
 
 
 def _git(args: list[str]) -> bytes:
-    completed = subprocess.run(["git", *args], cwd=REPO_ROOT, check=False, capture_output=True)
-    if completed.returncode != 0:
-        stderr = completed.stderr.decode("utf-8", "replace").strip()
-        raise PackageError(f"git {' '.join(args)} failed: {stderr or completed.returncode}")
-    return completed.stdout
-
-
-def _forbidden_reason(rel: str) -> str | None:
-    """Why ``rel`` must never ship, or None. Fails closed: unknown-shape secret-ish paths match."""
-    parts = rel.split("/")
-    lowered = [part.casefold() for part in parts]
-    for part in lowered:
-        if part in _FORBIDDEN_DIR_PARTS:
-            return f"forbidden path segment '{part}'"
-    base = parts[-1]
-    folded = base.casefold()
-    if base in _FORBIDDEN_BASENAMES:
-        return f"forbidden file '{base}'"
-    if folded.startswith(".env"):
-        return "forbidden environment file"
-    if "golden" in folded:
-        return "forbidden private golden file"
-    if any(folded.endswith(suffix) for suffix in _FORBIDDEN_SUFFIXES):
-        return f"forbidden file type '{base}'"
-    if folded.endswith(".lock") and base != "uv.lock":
-        return "forbidden lock file"
-    return None
+    output = git_output(args, cwd=REPO_ROOT)
+    if output is None:
+        raise PackageError(f"git {' '.join(args)} failed")
+    return output
 
 
 def _is_whitelisted(rel: str) -> bool:

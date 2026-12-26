@@ -8,13 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .component_inventory import discover_component_obligations
-from .service_inventory import (
-    credential_obligations,
-    discover_business_logic_obligations,
-    discover_service_obligations,
-)
-
 __all__ = [
     "EXPECTED_METHODOLOGY_GATES",
     "DispositionEvaluation",
@@ -410,32 +403,13 @@ def evaluate_dispositions(
 def collect_coverage_obligations(
     scope_data: Any, *, engagement: str | Path | None = None
 ) -> tuple[str, ...]:
-    """Return all canonical lowercased coverage obligations for an engagement.
+    """Return all canonical coverage obligations for an engagement.
 
-    Combines declared ``engagement.coverage_obligations``, scope-supplied
-    ``credential:<username>@<host>`` obligations, and (when ``engagement`` is
-    provided) dynamically discovered ``service:`` and ``business-logic:``
-    obligations from ``state/service-inventory.jsonl``.
+    Thin shim over :func:`depth_profiles.expand_coverage_obligations`, the single
+    source of truth for obligation expansion. Imported lazily to avoid a cycle
+    (``depth_profiles`` imports ``EXPECTED_METHODOLOGY_GATES`` from this module).
     """
-    declared: list[str] = []
-    if isinstance(scope_data, Mapping):
-        engagement_section = scope_data.get("engagement")
-        raw_declared = (
-            engagement_section.get("coverage_obligations")
-            if isinstance(engagement_section, Mapping)
-            else None
-        )
-        if isinstance(raw_declared, list):
-            declared = [str(item).strip() for item in raw_declared if str(item).strip()]
+    from .depth_profiles import expand_coverage_obligations
 
-    items: list[str] = [
-        *declared,
-        *credential_obligations(scope_data if isinstance(scope_data, Mapping) else None),
-    ]
-    if engagement is not None:
-        items.extend(discover_service_obligations(engagement))
-        items.extend(discover_business_logic_obligations(engagement))
-        items.extend(discover_component_obligations(engagement))
-
-    deduped = dict.fromkeys(item.strip().lower() for item in items if str(item).strip())
-    return tuple(deduped)
+    scope = scope_data if isinstance(scope_data, Mapping) else None
+    return expand_coverage_obligations(engagement, scope).obligation_keys
