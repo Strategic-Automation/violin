@@ -150,6 +150,14 @@ def test_jwt_alg_none_sentinel_supports_dynamic_unsigned_bearer_commands() -> No
         proof._sentinel_jwt_alg_none_token(_bundle(comment_only_cmd, "HTTP/1.1 200 OK\n{}"))
         is False
     )
+    shell_printf_cmd = (
+        'H=$(printf \'{"alg":"none","typ":"JWT"}\' | base64 -w0 | tr "+/" "-_" | tr -d "="); '
+        'P=$(printf \'{"role":"admin"}\' | base64 -w0 | tr "+/" "-_" | tr -d "="); '
+        'TOK="$H.$P."; curl -isS -H "Authorization: Bearer $TOK" https://target/api/v1/auth/me'
+    )
+    assert (
+        proof._sentinel_jwt_alg_none_token(_bundle(shell_printf_cmd, "HTTP/1.1 200 OK\n{}")) is True
+    )
 
 
 def test_jwt_alg_none_sentinel_accepts_forged_script_single_token() -> None:
