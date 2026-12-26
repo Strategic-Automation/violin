@@ -873,3 +873,83 @@ def test_pre_call_allows_enum_action_on_computer_use_and_browser_tab_but_blocks_
         check_browser_pre_call("browser_tab", {"action": f"{EVIL}/x"}, str(eng)),
         "out of scope",
     )
+
+
+def test_about_blank_requires_valid_scope_first(eng: Path, tmp_path: Path) -> None:
+    _assert_allowed(validate_browser_url(eng, "about:blank"))
+    _assert_allowed(check_browser_transition(eng, destination_url="about:blank", kind="navigation"))
+    missing = tmp_path / "no-scope-blank"
+    missing.mkdir()
+    _assert_blocked(validate_browser_url(missing, "about:blank"), "unavailable", "scope")
+    _assert_blocked(
+        check_browser_transition(missing, destination_url="about:blank", kind="navigation"),
+        "unavailable",
+        "scope",
+    )
+
+
+def test_post_result_quarantines_expanded_url_keys_and_non_passive_strings(eng: Path) -> None:
+    for key in (
+        "target_url",
+        "frame_url",
+        "document_url",
+        "redirect_url",
+        "request_url",
+        "response_url",
+        "href",
+        "origin",
+        "endpoint",
+        "destination",
+        "next_page",
+    ):
+        _assert_blocked(
+            check_browser_post_result("browser_exec", {key: f"{EVIL}/leak"}, str(eng)),
+            "quarantined",
+        )
+    for ws_key in ("ws_url", "websocket_url"):
+        _assert_blocked(
+            check_browser_post_result("browser_exec", {ws_key: "wss://evil.example/ws"}, str(eng)),
+            "quarantined",
+        )
+    # Passive DOM fields stay exempt even with external passive links.
+    for passive_key in (
+        "html",
+        "snapshot",
+        "dom",
+        "body",
+        "inner_html",
+        "outer_html",
+        "page_source",
+    ):
+        _assert_allowed(
+            check_browser_post_result(
+                "browser_get_html",
+                {"url": f"{IN_SCOPE}/", passive_key: '<a href="https://github.com/org/repo">x</a>'},
+                str(eng),
+            )
+        )
+
+
+def test_scope_policy_includes_url_and_path_exclusions_with_boundary_matching(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "scope").mkdir()
+    scope_with_exclusions = _SCOPE.replace(
+        "  domains: [excluded.example]\n",
+        "  domains: [excluded.example]\n"
+        "  urls: [https://allowed.example/logout]\n"
+        "  paths: [/admin]\n",
+    )
+    (tmp_path / "scope" / "scope.yaml").write_text(scope_with_exclusions, encoding="utf-8")
+    policy = build_scope_policy(str(tmp_path))
+    assert policy["ok"] is True
+    assert policy["excluded_urls"] == ["https://allowed.example/logout"]
+    assert policy["excluded_paths"] == ["/admin"]
+    assert "EXCLUDED_URLS" in policy["javascript"]
+    assert "EXCLUDED_PATHS" in policy["javascript"]
+    assert "pathMatchesExclusion" in policy["javascript"]
+
+    missing_policy = build_scope_policy(str(tmp_path / "missing"))
+    assert missing_policy["ok"] is False
+    assert missing_policy["excluded_urls"] == []
+    assert missing_policy["excluded_paths"] == []
