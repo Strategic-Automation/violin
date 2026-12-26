@@ -162,7 +162,7 @@ def _execute(
     timeout_seconds: Any = DEFAULT_TIMEOUT,
     cwd: str = "",
     label: str = "",
-    docker_container: str = "kali-pentest",
+    docker_container: str | None = None,
     ptt_task_id: str = "",
     argv: list[str] | None = None,
     background: bool = False,
@@ -233,6 +233,7 @@ def _execute(
             "started_at": started_at,
             "intent_at": started_at,
             "ptt_task_id": ptt_task_id,
+            "lane_id": lane_id,
             "sync_reservation": sync_reservation,
             "pid": None,
             "background": background,
@@ -320,6 +321,7 @@ def _execute(
                 ptt_task_id,
                 execution_id,
                 sync_reservation,
+                lane_id=lane_id,
             )
 
             deadline = time.monotonic() + timeout
@@ -418,7 +420,13 @@ def _execute(
     if proc is not None and accounting is None:
         try:
             accounting = _commit_started_command(
-                engagement, command, phase, ptt_task_id, execution_id, sync_reservation
+                engagement,
+                command,
+                phase,
+                ptt_task_id,
+                execution_id,
+                sync_reservation,
+                lane_id=lane_id,
             )
         except Exception as exc:
             accounting_error = str(exc)
@@ -452,7 +460,9 @@ def _execute(
         (accounting[0], accounting[1])
         if accounting is not None
         else (
-            0 if accounting_error else state.sync_credit_remaining(str(engagement), phase),
+            0
+            if accounting_error
+            else state.sync_credit_remaining(str(engagement), phase, lane_id=lane_id),
             False,
         )
     )
@@ -480,7 +490,7 @@ def execute(
     timeout_seconds: Any = DEFAULT_TIMEOUT,
     cwd: str = "",
     label: str = "",
-    docker_container: str = "kali-pentest",
+    docker_container: str | None = None,
     ptt_task_id: str = "",
     argv: list[str] | None = None,
     evidence_outputs: list[str] | None = None,

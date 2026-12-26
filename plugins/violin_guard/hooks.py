@@ -19,6 +19,7 @@ from .core.skills.skill_receipts import (
 )
 from .engine import code_execution_audit
 from .gates.browser_scope import (
+    BROWSER_SCOPED_TOOLS,
     check_browser_post_result,
     check_browser_pre_call,
     is_browser_scoped_tool,
@@ -168,6 +169,7 @@ _TARGET_TOOLS = {
     "violin_exec",
     "violin_exec_burst",
 }
+_BROWSER_TARGET_TOOLS = BROWSER_SCOPED_TOOLS
 
 
 def _evict_oldest(mapping: Any, cap: int) -> None:
@@ -492,6 +494,7 @@ def _post_tool_call_hook(
                 task_id=task_id,
                 turn_id=turn_id,
                 api_request_id=api_request_id,
+                session_id=str(kwargs.get("session_id") or "") or None,
             )
     except (json.JSONDecodeError, OSError, ValueError) as exc:
         _LOGGER.warning("failed to record turn binding from violin_record_ptt: %s", exc)

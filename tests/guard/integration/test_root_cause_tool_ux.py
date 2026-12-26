@@ -33,7 +33,7 @@ def test_close_readiness_reports_recon_and_vuln_research_gaps(tmp_path: Path) ->
 def test_dispositions_error_includes_negative_confidence_template(tmp_path: Path) -> None:
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="example.test") == 0
-    with pytest.raises(ValueError, match="negative_evidence"):
+    with pytest.raises(ValueError, match="target_reached") as exc_info:
         dispositions.record_dispositions(
             eng,
             document="methodology",
@@ -46,6 +46,10 @@ def test_dispositions_error_includes_negative_confidence_template(tmp_path: Path
                 }
             ],
         )
+    message = str(exc_info.value)
+    assert "checks_loaded" in message
+    assert "meaningful_observations" in message
+    assert "negative_evidence" not in message
 
 
 def test_record_ptt_skill_optional_and_hypothesis_echoes_routed_skill(tmp_path: Path) -> None:

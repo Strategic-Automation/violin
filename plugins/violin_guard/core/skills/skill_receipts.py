@@ -331,6 +331,7 @@ def record_binding_turn(
     task_id: str,
     turn_id: str,
     api_request_id: str = "",
+    session_id: str | None = None,
 ) -> None:
     """Associate a binding commit with its model call."""
 
@@ -338,7 +339,10 @@ def record_binding_turn(
         return
 
     def record(data: dict[str, Any]) -> None:
-        binding = data["bindings"].get(task_id)
+        bindings = data["bindings"]
+        binding = bindings.get(f"{task_id}::{session_id}") if session_id else None
+        if binding is None:
+            binding = bindings.get(task_id)
         if binding:
             binding["bound_turn_id"] = turn_id
             binding["bound_api_request_id"] = api_request_id

@@ -148,6 +148,7 @@ def _prepare_skill_reservation_payload(
     phase: str,
     task_id: str,
     session_fallback: str = "ptt",
+    session_id: str | None = None,
     vulnerability_class: str | None = None,
     candidate_source: str | None = None,
     extra_fields: dict[str, Any] | None = None,
@@ -164,10 +165,12 @@ def _prepare_skill_reservation_payload(
 
     repeat_note = _repeat_call_note(tool_name)
     spec = skill_spec(skill)
-    session_id = state.resolve_session_id(eng_dir) or session_fallback
+    resolved_session_id = (
+        str(session_id or "").strip() or state.resolve_session_id(eng_dir) or session_fallback
+    )
     view_reservation = reserve_skill_view(
         eng_dir,
-        session_id=session_id,
+        session_id=resolved_session_id,
         skill=skill,
         phase=phase,
         vulnerability_class=vulnerability_class or None,
@@ -210,7 +213,7 @@ def _prepare_skill_reservation_payload(
         digest = skill_content_digest(viewed.content)
         reservation = prepare_delivery(
             eng_dir,
-            session_id=session_id,
+            session_id=resolved_session_id,
             skill=skill,
             content_digest=digest,
             phase=phase,
@@ -334,7 +337,12 @@ def _log_guard_friction(eng_dir: Path, result, command: str) -> None:
             fh.write("\n".join(lines) + "\n")
 
 
-def _check_command_internal(args: dict[str, Any]) -> cmd_module.CheckResult:
+def _check_command_internal(
+    args: dict[str, Any],
+    *,
+    trusted_session_id: str | None = None,
+    lane_id: str = state.DEFAULT_LANE,
+) -> cmd_module.CheckResult:
     result = cmd_module.check_command(
         CheckCommandArgs(
             command=args.get("command", ""),
@@ -343,6 +351,8 @@ def _check_command_internal(args: dict[str, Any]) -> cmd_module.CheckResult:
             scope=args.get("scope", ""),
             target=args.get("target"),
             session_id=args.get("session_id"),
+            trusted_session_id=trusted_session_id,
+            lane_id=lane_id or state.DEFAULT_LANE,
             hypothesis_id=args.get("hypothesis_id"),
             is_burst=bool(args.get("is_burst", False)),
         )
