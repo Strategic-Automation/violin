@@ -9,8 +9,6 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from ...core.evidence.redaction import redact_single_line, redact_text
 from ..schema_base import MAX_RECORD_BATCH_SIZE
 from . import deferred, ptt
@@ -107,10 +105,9 @@ def _derive_engagement_id(eng_dir: Path, existing: dict[str, Any] | None) -> str
     eng_date = ""
     scope_path = eng_dir / "scope" / "scope.yaml"
     if scope_path.is_file():
-        try:
-            scope_data = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError):
-            scope_data = None
+        from ..commands.targets import read_scope_yaml
+
+        scope_data, _err = read_scope_yaml(scope_path)
         if isinstance(scope_data, dict):
             targets = scope_data.get("targets") or {}
             if isinstance(targets, dict):

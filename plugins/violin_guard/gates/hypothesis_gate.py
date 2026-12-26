@@ -8,6 +8,7 @@ import shlex
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from ..core.commands.http_proof import has_capture_flag
 from ..core.commands.remote_shell import detect_remote_shell_pipeline
@@ -233,6 +234,7 @@ def check_hypothesis_freshness(
     match_command_target: bool = True,
     is_burst: bool = False,
     task_id: str | None = None,
+    scope_data: dict[str, Any] | None = None,
 ) -> HypothesisResult:
     """Ensure hypotheses exist and are fresh for phases that require them."""
     result = HypothesisResult()
@@ -291,8 +293,14 @@ def check_hypothesis_freshness(
         },
     }.get(phase, {phase})
     scope_path = eng_dir / "scope" / "scope.yaml"
-    scope_data = validate_scope(scope_path).scope_data if scope_path.exists() else None
-    targets = resolve_command_targets(command, primary_target=primary_target, scope_data=scope_data)
+    resolved_scope_data = (
+        scope_data
+        if scope_data is not None
+        else (validate_scope(scope_path).scope_data if scope_path.exists() else None)
+    )
+    targets = resolve_command_targets(
+        command, primary_target=primary_target, scope_data=resolved_scope_data
+    )
 
     norm_hyp_id = normalize_hypothesis_id(hypothesis_id) if hypothesis_id else None
 

@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import state
@@ -311,12 +310,13 @@ def resolve_assessment_depth(scope_data: Mapping[str, Any] | None) -> Assessment
 
 def _read_scope_mapping(eng_dir: str | Path) -> dict[str, Any]:
     """Load ``scope/scope.yaml`` as a mapping, returning ``{}`` when absent."""
+    from ..commands.targets import read_scope_yaml
+
     scope_path = Path(eng_dir) / "scope" / "scope.yaml"
     if not scope_path.is_file():
         return {}
-    try:
-        loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    loaded, exc = read_scope_yaml(scope_path)
+    if exc is not None:
         raise ValueError(f"invalid scope.yaml: {exc}") from exc
     if loaded is None:
         return {}

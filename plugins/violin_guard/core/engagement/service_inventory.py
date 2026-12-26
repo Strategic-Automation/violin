@@ -44,8 +44,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import yaml
-
 __all__ = [
     "AUTHENTICATION",
     "BUSINESS_LOGIC_SKILL",
@@ -922,10 +920,9 @@ def discover_business_logic_work_items(engagement: str | Path) -> tuple[Business
     )
     scope_path = eng_path / "scope" / "scope.yaml"
     if scope_path.is_file():
-        try:
-            loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError):
-            loaded = None
+        from ..commands.targets import read_scope_yaml
+
+        loaded, _exc = read_scope_yaml(scope_path)
         if isinstance(loaded, Mapping):
             default_host = _default_scope_host(loaded)
             declared = (loaded.get("engagement") or {}).get("coverage_obligations") or []

@@ -111,6 +111,7 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         args.command,
         args.target,
         allow_research_primary=research_primary,
+        scope_data=scope_result.scope_data if scope_result.scope_data is not None else None,
     )
     result.errors.extend(target_result.errors)
     result.warnings.extend(target_result.warnings)
@@ -230,6 +231,7 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         match_command_target=not research_primary,
         is_burst=args.is_burst or bool(pending),
         task_id=active_task.id if active_task else None,
+        scope_data=scope_result.scope_data if scope_result.scope_data is not None else None,
     )
     result.errors.extend(hyp_result.errors)
     result.warnings.extend(hyp_result.warnings)

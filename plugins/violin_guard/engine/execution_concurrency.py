@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 import psutil
-import yaml
 
 from ..core.engagement import state
 
@@ -97,9 +96,10 @@ def read_max_concurrent_target_execs(eng_dir: str | Path) -> int:
     scope_path = state.resolve_eng_dir(eng_dir) / "scope" / "scope.yaml"
     if not scope_path.is_file():
         return DEFAULT_MAX_CONCURRENT_TARGET_EXECS
-    try:
-        loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    from ..core.commands.targets import read_scope_yaml
+
+    loaded, exc = read_scope_yaml(scope_path)
+    if exc is not None:
         raise ValueError(f"invalid scope.yaml: {exc}") from exc
     if loaded is None:
         return DEFAULT_MAX_CONCURRENT_TARGET_EXECS

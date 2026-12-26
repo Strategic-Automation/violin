@@ -49,10 +49,15 @@ def _with_skill_token(note: str, skill: str, digest: str) -> str:
 
 def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     """Return missing scope-aware RECON evidence categories (empty when satisfied)."""
+    from ..core.commands.targets import read_scope_yaml
+
     scope_path = engagement / "scope" / "scope.yaml"
-    scope_data = (
-        yaml.safe_load(scope_path.read_text(encoding="utf-8")) if scope_path.is_file() else {}
-    )
+    if scope_path.is_file():
+        scope_data, scope_err = read_scope_yaml(scope_path)
+        if scope_err is not None:
+            return [f"invalid scope.yaml: {scope_err}"]
+    else:
+        scope_data = {}
     resolved_depth = "standard"
     has_http_target = False
     has_domain_or_host = False

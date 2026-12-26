@@ -396,15 +396,18 @@ def init_engagement(
             result.add_info("wrote CTF scope")
 
         if matrix_created_here:
+            from ..commands.targets import read_scope_yaml
+
             scope_path = eng_dir / "scope" / "scope.yaml"
             try:
-                scope_data = (
-                    yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-                    if scope_path.is_file()
-                    else {}
-                )
+                if scope_path.is_file():
+                    scope_data, scope_err = read_scope_yaml(scope_path)
+                    if scope_err is not None:
+                        raise scope_err
+                else:
+                    scope_data = {}
                 _seed_coverage_matrix(eng_dir, scope_data if isinstance(scope_data, dict) else {})
-            except (ValueError, yaml.YAMLError) as exc:
+            except (OSError, ValueError, yaml.YAMLError) as exc:
                 result.add_error(f"invalid scope.yaml assessment_depth: {exc}")
 
     if result.errors or result.warnings:

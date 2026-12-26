@@ -68,9 +68,10 @@ def _accepted_keys(eng_path: Path, document: str, existing_entries: dict[str, An
     scope_path = eng_path / "scope" / "scope.yaml"
     scope_data: dict[str, Any] = {}
     if scope_path.is_file():
-        try:
-            loaded = yaml.safe_load(scope_path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as exc:
+        from ..commands.targets import read_scope_yaml
+
+        loaded, exc = read_scope_yaml(scope_path)
+        if exc is not None:
             raise ValueError(f"invalid YAML in scope.yaml: {exc}") from exc
         if isinstance(loaded, dict):
             scope_data = loaded
