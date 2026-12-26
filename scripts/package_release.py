@@ -56,6 +56,7 @@ _WHITELIST_FILES = frozenset(
         "pyproject.toml",
         "uv.lock",
         "benchmark/run.py",
+        "benchmark/runtime.py",
         "benchmark/engagement.py",
         "benchmark/photoview/__init__.py",
         "benchmark/photoview/run.py",

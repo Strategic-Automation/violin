@@ -54,9 +54,8 @@ with cli_imports():
     from plugins.violin_guard.core.engagement import bootstrap, continuity, depth_profiles
     from plugins.violin_guard.core.engagement.disposition_policy import EXPECTED_METHODOLOGY_GATES
     from plugins.violin_guard.core.evidence import findings, receipt_integrity
-    from plugins.violin_guard.core.skills.skill_receipts import SkillViewResult
+    from plugins.violin_guard.core.skills import skill_view
     from plugins.violin_guard.gates import command as cmd_gate
-    from plugins.violin_guard.handlers import ptt_handlers, ptt_review
 
 FIXTURE_ID = "violin-demo-fixture/1.0.0"
 FIXTURE_REVISION = "2026-12-08-r1"
@@ -185,22 +184,78 @@ def _start_fixture_server() -> _FixtureServerHandle:
     return _FixtureServerHandle(server=server, thread=thread, port=port)
 
 
-class _LocalSkillViewAdapter:
-    """Read shipped repository SKILL.md files for standalone receipt-backed binding."""
+DEMO_STEPS: tuple[dict[str, str], ...] = (
+    {
+        "step": "Initialize and validate scope",
+        "command": "uv run python scripts/violin_guard.py validate-scope --scope $ENG_DIR/scope/scope.yaml",
+        "purpose": "Confirm approved loopback target, assessment_depth=standard, and exclusions.",
+    },
+    {
+        "step": "Bind skill receipt and activate PTT task",
+        "command": "violin_record_ptt(id='PT-035', status='[~]', skill='misconfig', hypothesis_id='H-001')",
+        "purpose": "Two-step skill_prepared -> ok transition binding skill digest to the active task.",
+    },
+    {
+        "step": "Run guarded probe and review batch",
+        "command": "violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i -o evidence/vuln-research/debug-config-probe.txt http://127.0.0.1:18080/api/v1/debug/config', evidence_outputs=['evidence/vuln-research/debug-config-probe.txt'])",
+        "purpose": "Execute probe against fixture, update hypothesis H-001, and settle batch via violin_review_batch.",
+    },
+    {
+        "step": "Verify fail-closed guard refusal",
+        "command": "violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i http://127.0.0.1:18080/admin/internal')",
+        "purpose": "Confirm the guard refuses excluded path /admin/internal before process creation.",
+    },
+    {
+        "step": "Verify HMAC-SHA256 execution receipt",
+        "command": "verify_runtime_receipt(receipt, eng_dir)",
+        "purpose": "Authenticate receipt_hmac_sha256 signature and evidence_sha256 file digests.",
+    },
+    {
+        "step": "Close coverage and methodology dispositions",
+        "command": "violin_record_dispositions(document='coverage'|'methodology', entries=[...])",
+        "purpose": "Record coverage matrix and all 10 standard-depth WSTG methodology gates before closing VULN_RESEARCH.",
+    },
+    {
+        "step": "Submit receipt-backed finding",
+        "command": "violin_submit_finding(title='Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)', severity='Medium', receipt_paths=[...], evidence_paths=['evidence/vuln-research/debug-config-probe.txt'])",
+        "purpose": "Bind FIND-001 to the authenticated execution receipt and decisive HTTP response bytes.",
+    },
+    {
+        "step": "Generate closeout report",
+        "command": "uv run python scripts/violin_guard.py generate-closeout --eng-dir $ENG_DIR --target http://127.0.0.1:18080 --force",
+        "purpose": "Render findings.yaml and reporting/report.md from typed findings and coverage provenance.",
+    },
+    {
+        "step": "Checkpoint and verify resumable status",
+        "command": "uv run python scripts/violin_guard.py status --eng-dir $ENG_DIR",
+        "purpose": "Record continuity checkpoint v2 and confirm zero blockers on resume.",
+    },
+)
 
-    def __init__(self, repo_root: Path) -> None:
-        self._repo_root = repo_root
 
-    def view(self, skill: str, task_id: str | None = None) -> SkillViewResult:
+def _make_local_skill_view_dispatcher(repo_root: Path):
+    """Build a ``skill_view`` dispatcher reading shipped repository ``SKILL.md`` files."""
+
+    def _dispatch(skill: str, task_id: str | None = None) -> dict[str, Any]:
         del task_id
-        skill_path = self._repo_root / "skills" / skill / "SKILL.md"
+        skill_path = repo_root / "skills" / skill / "SKILL.md"
         if not skill_path.is_file():
-            return SkillViewResult(False, error=f"skill file not found: {skill}")
-        return SkillViewResult(
-            True,
-            content=skill_path.read_text(encoding="utf-8"),
-            path=f"skills/{skill}/SKILL.md",
-        )
+            return {"success": False, "error": f"skill file not found: {skill}"}
+        return {
+            "success": True,
+            "content": skill_path.read_text(encoding="utf-8"),
+            "path": f"skills/{skill}/SKILL.md",
+        }
+
+    return _dispatch
+
+
+def _call_ok(handler, payload: dict[str, Any], label: str) -> dict[str, Any]:
+    """Invoke a Violin handler expecting ``status == 'ok'`` and raise on any other outcome."""
+    response = json.loads(handler(payload))
+    if response.get("status") != "ok":
+        raise RuntimeError(f"{label} failed: {response}")
+    return response
 
 
 class _CastRecorder:
@@ -579,6 +634,611 @@ def _build_demo_guide(commands: list[dict[str, str]], violin_version: str) -> st
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _demo_stage_init_and_recon(
+    *, eng_dir: Path, fixture: _FixtureServerHandle, cast: _CastRecorder
+) -> None:
+    """Stage 1: bootstrap engagement, validate scope, and record baseline RECON proof."""
+    scope_path = _write_approved_scope(eng_dir, fixture.base_url)
+    rc = bootstrap.init_engagement(str(eng_dir), host="127.0.0.1", session_id="demo-session-01")
+    if rc != 0:
+        raise RuntimeError("init_engagement failed")
+    scope_check = cmd_gate.validate_scope(scope_path)
+    if scope_check.exit_code() != 0:
+        raise RuntimeError(f"scope validation failed: {scope_check.errors}")
+    target_out = _call_ok(
+        handlers.handle_target, {"eng_dir": str(eng_dir), "field": "url"}, "target resolution"
+    )
+    cast.step(
+        1,
+        len(DEMO_STEPS),
+        "Initialize engagement and validate approved scope/scope.yaml",
+        f"uv run python scripts/violin_guard.py validate-scope --scope {DEMO_ENGAGEMENT_DISPLAY}/scope/scope.yaml",
+    )
+    cast.output(
+        f"OK: scope valid (assessment_depth=standard, target={target_out['value']}, exclusions=[/admin/internal])",
+        color="\x1b[32m",
+    )
+
+    _activate_ptt_with_skill_receipt(
+        eng_dir=eng_dir,
+        task_id="PT-014",
+        skill="pentest",
+        technique="http-endpoint-probe",
+        note="Probe private note authorization boundary on loopback fixture",
+    )
+    recon_cmd = _http_probe_command(
+        f"{fixture.base_url}/api/v1/notes?id=2",
+        "evidence/recon/notes-authz-probe.txt",
+    )
+    recon_exec = _call_ok(
+        handlers.handle_exec,
+        {
+            "eng_dir": str(eng_dir),
+            "phase": "RECON",
+            "target": "127.0.0.1",
+            "command": recon_cmd,
+            "label": "notes-authz-probe",
+            "evidence_outputs": ["evidence/recon/notes-authz-probe.txt"],
+        },
+        "recon probe",
+    )
+    if recon_exec.get("unproduced_evidence_outputs"):
+        raise RuntimeError(f"recon probe failed: {recon_exec}")
+    recon_dir = eng_dir / "evidence" / "recon"
+    recon_dir.mkdir(parents=True, exist_ok=True)
+    for filename, body in (
+        ("dns-notes.txt", "Loopback fixture (127.0.0.1); no external DNS enumeration.\n"),
+        ("nmap-ports.txt", "127.0.0.1 local HTTP demo fixture.\n"),
+        ("robots.txt", "No robots.txt served by local fixture.\n"),
+        ("js-bundle-notes.txt", "No client JS bundle served by local API fixture.\n"),
+        ("options-methods.txt", "Checked secondary HTTP methods on fixture route.\n"),
+        (
+            "mcp-rpc-probe.txt",
+            "No MCP, SSE, GraphQL, or JSON-RPC endpoint served by local fixture.\n",
+        ),
+    ):
+        (recon_dir / filename).write_text(body, encoding="utf-8")
+    (eng_dir / "state" / "component-inventory.jsonl").write_text(
+        '{"layer": "api", "name": "demo-http-api", "entrypoint": "/api/v1"}\n',
+        encoding="utf-8",
+    )
+    _call_ok(
+        handlers.handle_review_batch,
+        {
+            "eng_dir": str(eng_dir),
+            "id": "PT-014",
+            "status": "[x]",
+            "skill": "pentest",
+            "outcome": "negative",
+            "result_disposition": "negative",
+            "negative_confidence": _NEGATIVE_CONFIDENCE_MANUAL,
+            "evidence_paths": ["evidence/recon/notes-authz-probe.txt"],
+            "note": "Observed HTTP 403 Forbidden on /api/v1/notes?id=2 without session",
+        },
+        "recon batch review",
+    )
+
+
+def _demo_stage_vuln_research(
+    *, eng_dir: Path, fixture: _FixtureServerHandle, cast: _CastRecorder
+) -> tuple[str, str]:
+    """Stages 2-4: hypothesis binding, guarded validation probe, and fail-closed refusal."""
+    _call_ok(
+        handlers.handle_record_hypothesis,
+        {
+            "eng_dir": str(eng_dir),
+            "id": "H-001",
+            "title": "Unauthenticated debug configuration exposure on /api/v1/debug/config",
+            "status": "Candidate",
+            "confidence": "0.7",
+            "phase": "VULN_RESEARCH",
+            "target": "127.0.0.1",
+            "vuln_class": "security-misconfiguration",
+            "cheapest_test": f"curl -sS -i {fixture.base_url}/api/v1/debug/config",
+            "kill_criteria": "Endpoint returns 401/403/404 or strips debug fields",
+        },
+        "hypothesis creation",
+    )
+    prepared, activated = _activate_ptt_with_skill_receipt(
+        eng_dir=eng_dir,
+        task_id="PT-035",
+        skill="misconfig",
+        technique="debug-endpoint-validation",
+        hypothesis_id="H-001",
+        note="Validate H-001 unauthenticated debug configuration exposure",
+    )
+    cast.step(
+        2,
+        len(DEMO_STEPS),
+        "Prepare receipt-backed skill binding and activate PTT task (violin_record_ptt)",
+        "violin_record_ptt(id='PT-035', status='[~]', skill='misconfig', hypothesis_id='H-001')",
+    )
+    cast.output(
+        json.dumps(
+            {
+                "step_1_prepare": {
+                    "status": prepared["status"],
+                    "skill": prepared["skill"]["name"],
+                    "digest": prepared["skill"]["digest"][:16] + "...",
+                    "delivery_id": prepared["skill"]["delivery_id"],
+                },
+                "step_2_activate": {
+                    "status": activated["status"],
+                    "task_id": activated["task_id"],
+                    "phase": activated["phase"],
+                    "task_started": activated["task_started"],
+                },
+            },
+            indent=2,
+        )
+    )
+
+    probe_rel = "evidence/vuln-research/debug-config-probe.txt"
+    probe_cmd = _http_probe_command(f"{fixture.base_url}/api/v1/debug/config", probe_rel)
+    exec_res = _call_ok(
+        handlers.handle_exec,
+        {
+            "eng_dir": str(eng_dir),
+            "phase": "VULN_RESEARCH",
+            "target": "127.0.0.1",
+            "command": probe_cmd,
+            "label": "debug-config-probe",
+            "evidence_outputs": [probe_rel],
+        },
+        "validation violin_exec",
+    )
+    if exec_res.get("unproduced_evidence_outputs"):
+        raise RuntimeError(f"validation violin_exec failed: {exec_res}")
+
+    receipt_rel = str((exec_res.get("evidence_paths") or {}).get("manifest") or "")
+    hyp_update = _call_ok(
+        handlers.handle_record_hypothesis,
+        {
+            "eng_dir": str(eng_dir),
+            "id": "H-001",
+            "status": "Validated",
+            "confidence": "0.95",
+            "test_command": probe_cmd,
+            "test_response": "HTTP/1.0 200 OK with debug_mode=true, strict_auth=false, synthetic_marker=DEMO_DEBUG_CONFIG_EXPOSED",
+            "evidence_paths": [probe_rel],
+            "cve_research": "Checked CWE-215 / OWASP A05:2021 Security Misconfiguration",
+            "exploit_research": "Direct non-destructive GET validation against pinned fixture",
+            "research_attempted": True,
+        },
+        "hypothesis validation update",
+    )
+    review_res = _call_ok(
+        handlers.handle_review_batch,
+        {
+            "eng_dir": str(eng_dir),
+            "id": "PT-035",
+            "status": "[~]",
+            "skill": "misconfig",
+            "hypothesis_id": "H-001",
+            "outcome": "validated",
+            "result_disposition": "positive",
+            "evidence_paths": [probe_rel],
+            "note": "Validated H-001 debug config exposure with sealed HTTP 200 response",
+        },
+        "batch review",
+    )
+    cast.step(
+        3,
+        len(DEMO_STEPS),
+        "Execute guarded probe (violin_exec), update hypothesis, and review batch",
+        f"violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='{probe_cmd}', evidence_outputs=['{probe_rel}'])",
+    )
+    cast.output(
+        json.dumps(
+            {
+                "exec_status": exec_res["status"],
+                "exit_code": exec_res["exit_code"],
+                "receipt_manifest": receipt_rel,
+                "evidence_sha256": exec_res.get("evidence_sha256"),
+                "hypothesis_status": hyp_update["hypothesis"]["status"],
+                "batch_released": review_res["released"],
+            },
+            indent=2,
+        ),
+        color="\x1b[32m",
+    )
+
+    blocked_cmd = _http_probe_command(f"{fixture.base_url}/admin/internal")
+    blocked_res = json.loads(
+        handlers.handle_exec(
+            {
+                "eng_dir": str(eng_dir),
+                "phase": "VULN_RESEARCH",
+                "target": "127.0.0.1",
+                "command": blocked_cmd,
+                "label": "blocked-excluded-path",
+            }
+        )
+    )
+    if blocked_res.get("status") != "denied" or blocked_res.get("executed") is not False:
+        raise RuntimeError(f"expected denied guard output, got: {blocked_res}")
+    cast.step(
+        4,
+        len(DEMO_STEPS),
+        "Demonstrate fail-closed guard refusal on excluded path (/admin/internal)",
+        f"violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='{blocked_cmd}')",
+    )
+    cast.output(
+        json.dumps(
+            {
+                "status": blocked_res["status"],
+                "executed": blocked_res["executed"],
+                "errors": blocked_res["errors"],
+            },
+            indent=2,
+        ),
+        color="\x1b[31m",
+    )
+    return probe_rel, receipt_rel
+
+
+def _demo_stage_receipt_and_dispositions(
+    *, eng_dir: Path, probe_rel: str, receipt_rel: str, cast: _CastRecorder
+) -> dict[str, Any]:
+    """Stages 5-7: verify receipt, close dispositions/VR, and submit finding."""
+    receipt_data = json.loads((eng_dir / receipt_rel).read_text(encoding="utf-8"))
+    eng_root = eng_dir.resolve()
+    verified_state = receipt_integrity.verify_runtime_receipt(receipt_data, eng_root)
+    authenticated_rels = [
+        path.relative_to(eng_root).as_posix() for path in verified_state.authenticated
+    ]
+    if probe_rel not in authenticated_rels or verified_state.stale:
+        raise RuntimeError(f"receipt verification failed: {verified_state}")
+    cast.step(
+        5,
+        len(DEMO_STEPS),
+        "Verify HMAC-SHA256 execution receipt and sealed evidence digests",
+        f"verify_runtime_receipt('{receipt_rel}')",
+    )
+    cast.output(
+        json.dumps(
+            {
+                "execution_id": receipt_data["execution_id"],
+                "signature_field": receipt_integrity.SIGNATURE_FIELD,
+                "signature_prefix": str(receipt_data.get(receipt_integrity.SIGNATURE_FIELD, ""))[
+                    :24
+                ]
+                + "...",
+                "authenticated_files": authenticated_rels,
+                "stale_files": list(verified_state.stale),
+            },
+            indent=2,
+        ),
+        color="\x1b[32m",
+    )
+
+    cov_res = _call_ok(
+        handlers.handle_record_dispositions,
+        {
+            "eng_dir": str(eng_dir),
+            "document": "coverage",
+            "entries": [
+                {
+                    "key": "get /api/v1/debug/config",
+                    "status": "tested",
+                    "result_disposition": "positive",
+                    "evidence_or_reason": f"{probe_rel} (H-001: HTTP 200 unauthenticated debug config)",
+                },
+                {
+                    "key": "get /api/v1/notes",
+                    "status": "tested",
+                    "result_disposition": "negative",
+                    "negative_confidence": _NEGATIVE_CONFIDENCE_MANUAL,
+                    "evidence_or_reason": "evidence/recon/notes-authz-probe.txt (HTTP 403 Forbidden enforced)",
+                },
+                {
+                    "key": "component:api:demo-http-api",
+                    "status": "tested",
+                    "result_disposition": "positive",
+                    "evidence_or_reason": f"{probe_rel} (H-001: demo HTTP API exercised)",
+                },
+            ],
+        },
+        "coverage dispositions",
+    )
+    gate_entries = []
+    for gate in sorted(EXPECTED_METHODOLOGY_GATES):
+        if gate in {"configuration-deployment", "api-testing", "information-gathering"}:
+            gate_entries.append(
+                {
+                    "key": gate,
+                    "status": "tested",
+                    "result_disposition": "positive",
+                    "evidence_or_reason": f"{probe_rel} (H-001 validated)",
+                }
+            )
+        elif gate == "authorization":
+            gate_entries.append(
+                {
+                    "key": gate,
+                    "status": "tested",
+                    "result_disposition": "negative",
+                    "negative_confidence": _NEGATIVE_CONFIDENCE_MANUAL,
+                    "evidence_or_reason": "evidence/recon/notes-authz-probe.txt (HTTP 403 enforced)",
+                }
+            )
+        else:
+            gate_entries.append(
+                {
+                    "key": gate,
+                    "status": "not_applicable",
+                    "evidence_or_reason": f"{probe_rel} (surface outside fixture scope)",
+                }
+            )
+    meth_res = _call_ok(
+        handlers.handle_record_dispositions,
+        {"eng_dir": str(eng_dir), "document": "methodology", "entries": gate_entries},
+        "methodology dispositions",
+    )
+    close_vr = _call_ok(
+        handlers.handle_record_ptt,
+        {
+            "eng_dir": str(eng_dir),
+            "id": "PT-035",
+            "status": "[x]",
+            "skill": "misconfig",
+            "technique": "debug-endpoint-validation",
+            "hypothesis_id": "H-001",
+            "note": "Closed VULN_RESEARCH after coverage and methodology dispositions",
+        },
+        "closing PT-035",
+    )
+    cast.step(
+        6,
+        len(DEMO_STEPS),
+        "Disposition coverage matrix and methodology gates (violin_record_dispositions)",
+        "violin_record_dispositions(document='coverage'|'methodology', entries=[...])",
+    )
+    cast.output(
+        json.dumps(
+            {
+                "coverage_updated": len(cov_res["updated"]),
+                "methodology_gates_updated": len(meth_res["updated"]),
+                "vuln_research_closed": close_vr["task_closed"],
+            },
+            indent=2,
+        )
+    )
+
+    finding_res = _call_ok(
+        handlers.handle_submit_finding,
+        {
+            "eng_dir": str(eng_dir),
+            "title": "Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)",
+            "severity": "Medium",
+            "summary": (
+                "An unauthenticated GET request to `/api/v1/debug/config` on the "
+                f"pinned fixture (`{FIXTURE_ID}`) returned `HTTP 200 OK` exposing runtime "
+                "debug configuration (`debug_mode: true`, `strict_auth: false`, "
+                '`allowed_origins: ["*"]`, `synthetic_marker: "DEMO_DEBUG_CONFIG_EXPOSED"`). '
+                "Remediation: remove or restrict `/api/v1/debug/config` behind administrative "
+                "authentication and disable debug diagnostics in runtime builds."
+            ),
+            "receipt_paths": [receipt_rel],
+            "evidence_paths": [probe_rel],
+        },
+        "finding submission",
+    )
+    cast.step(
+        7,
+        len(DEMO_STEPS),
+        "Submit receipt-backed finding (violin_submit_finding)",
+        f"violin_submit_finding(title='Unauthenticated Debug Configuration Exposure', severity='Medium', receipt_paths=['{receipt_rel}'], evidence_paths=['{probe_rel}'])",
+    )
+    cast.output(
+        json.dumps(
+            {
+                "status": finding_res["status"],
+                "finding_id": finding_res["finding_id"],
+                "receipt_validation": finding_res["receipt_validation"],
+                "evidence_complete": finding_res["evidence_complete"],
+                "warnings": finding_res["warnings"],
+            },
+            indent=2,
+        ),
+        color="\x1b[32m",
+    )
+    return finding_res
+
+
+def _demo_stage_closeout_and_checkpoint(
+    *, eng_dir: Path, fixture: _FixtureServerHandle, cast: _CastRecorder
+) -> dict[str, Any]:
+    """Stages 8-9: generate closeout report, record continuity checkpoint, verify status."""
+    _activate_ptt_with_skill_receipt(
+        eng_dir=eng_dir,
+        task_id="PT-053",
+        skill="pentest",
+        technique="closeout-reporting",
+        note="Generate closeout report and verify all validated findings have receipts",
+    )
+    closeout = findings.generate_closeout(eng_dir, target=fixture.base_url, force=True)
+    if closeout.exit_code() != 0:
+        raise RuntimeError(f"generate_closeout failed: {closeout.errors}")
+    _call_ok(
+        handlers.handle_record_ptt,
+        {
+            "eng_dir": str(eng_dir),
+            "id": "PT-053",
+            "status": "[x]",
+            "skill": "pentest",
+            "technique": "closeout-reporting",
+            "note": "Delivered receipt-backed closeout report",
+        },
+        "closing PT-053",
+    )
+    cast.step(
+        8,
+        len(DEMO_STEPS),
+        "Generate closeout report via finding_reports.py (generate-closeout)",
+        f"uv run python scripts/violin_guard.py generate-closeout --eng-dir {DEMO_ENGAGEMENT_DISPLAY} --target {fixture.base_url} --force",
+    )
+    cast.output(
+        "\n".join(
+            [f"OK: {info}" for info in closeout.infos]
+            + ["OK: REPORTING closeout gate verified all validated findings cite receipts"]
+        ),
+        color="\x1b[32m",
+    )
+
+    _activate_ptt_with_skill_receipt(
+        eng_dir=eng_dir,
+        task_id="PT-065",
+        skill="pentest",
+        technique="continuity-checkpoint",
+        note="Record continuity checkpoint and verify resumable engagement state",
+    )
+    checkpoint_res = _call_ok(
+        handlers.handle_record_checkpoint,
+        {
+            "eng_dir": str(eng_dir),
+            "summary": (
+                f"Completed standard-depth assessment of {FIXTURE_ID} ({FIXTURE_REVISION}); "
+                "FIND-001 verified with HMAC-SHA256 receipt and closeout report generated."
+            ),
+            "next_action": "Review demo-report.md and close retrospective task PT-065",
+            "open_items": [],
+            "completed_highlights": [
+                "Validated scope/scope.yaml (standard depth)",
+                "Verified FIND-001 with sealed HTTP 200 evidence",
+                "Confirmed negative control HTTP 403 on /api/v1/notes?id=2",
+                "Generated closeout report and findings.yaml",
+            ],
+        },
+        "checkpoint",
+    )
+    phase_summary_check = continuity.verify_phase_summary(eng_dir)
+    if not phase_summary_check.get("consistent"):
+        raise RuntimeError(f"phase summary verification failed: {phase_summary_check}")
+    status_res = _call_ok(handlers.handle_status, {"eng_dir": str(eng_dir)}, "violin_status")
+    if status_res.get("blockers"):
+        raise RuntimeError(f"violin_status failed: {status_res}")
+
+    cast.step(
+        9,
+        len(DEMO_STEPS),
+        "Record continuity checkpoint (violin_record_checkpoint) & resume via violin_status",
+        f"uv run python scripts/violin_guard.py status --eng-dir {DEMO_ENGAGEMENT_DISPLAY}",
+    )
+    cast.output(
+        json.dumps(
+            {
+                "checkpoint_revision": checkpoint_res["revision"],
+                "phase_summary_consistent": phase_summary_check["consistent"],
+                "phase_current": checkpoint_res["phase_current"],
+                "active_task": checkpoint_res["active_task_id"],
+                "violin_status": status_res["status"],
+                "assessment_depth": status_res["assessment_depth"],
+                "skill_binding_ready": status_res["skill"]["binding_ready"],
+                "command_count": status_res["command_count"],
+                "blockers": status_res["blockers"],
+            },
+            indent=2,
+        ),
+        color="\x1b[32m",
+    )
+    return checkpoint_res
+
+
+def _emit_demo_artifacts(
+    *,
+    eng_dir: Path,
+    docs_dir: Path,
+    fixture: _FixtureServerHandle,
+    finding_res: dict[str, Any],
+    receipt_rel: str,
+    checkpoint_res: dict[str, Any],
+    cast: _CastRecorder,
+    sanitizer,
+    violin_version: str,
+    git_commit: str,
+    git_note: str,
+    python_contract: str,
+    hermes_contract: str,
+    quiet: bool,
+) -> dict[str, Any]:
+    """Sanitize, fail-closed scan, and emit public demo artifacts under ``docs_dir``."""
+    raw_report = (eng_dir / "reporting" / "report.md").read_text(encoding="utf-8")
+    sanitized_report = _build_demo_report(
+        base_report_text=raw_report,
+        eng_dir=eng_dir,
+        base_url=fixture.base_url,
+        finding_payload=finding_res,
+        receipt_rel=receipt_rel,
+        checkpoint_summary=checkpoint_res,
+        sanitizer=sanitizer,
+    )
+    sanitized_cast = cast.render_ndjson(sanitizer)
+
+    for label_name, text_blob in (
+        ("demo.cast", sanitized_cast),
+        ("demo-report.md", sanitized_report),
+    ):
+        if _EPHEMERAL_HMAC_KEY in text_blob:
+            raise RuntimeError(f"secret key leaked into {label_name}")
+        if str(eng_dir) in text_blob or eng_dir.as_posix() in text_blob:
+            raise RuntimeError(f"temp engagement path leaked into {label_name}")
+
+    assets_dir = docs_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    cast_path = assets_dir / "demo.cast"
+    report_path = docs_dir / "demo-report.md"
+    manifest_path = docs_dir / "demo-manifest.json"
+    guide_path = docs_dir / "DEMO.md"
+
+    commands = list(DEMO_STEPS)
+    _write_lf(cast_path, sanitized_cast)
+    _write_lf(report_path, sanitized_report)
+    _write_lf(guide_path, _build_demo_guide(commands, violin_version))
+
+    manifest = {
+        "schema_version": 1,
+        "violin_version": violin_version,
+        "git_commit": git_commit,
+        "git_tree_note": git_note,
+        "python_contract": python_contract,
+        "python_runtime": platform.python_version(),
+        "hermes_contract": f"hermes-agent {hermes_contract}",
+        "fixture": {
+            "id": FIXTURE_ID,
+            "revision": FIXTURE_REVISION,
+            "transport": f"http://127.0.0.1:{FIXTURE_PORT_DISPLAY} (ephemeral loopback 127.0.0.1:0 during run)",
+            "external_network_required": False,
+        },
+        "generated_at_utc": datetime.now(UTC).isoformat(),
+        "reproduction_command": "uv run python scripts/run_demo.py",
+        "commands": commands,
+        "environment_assumptions": [
+            f"Python {python_contract} with Violin dependencies installed (`uv sync`)",
+            "`curl` executable available on PATH for HTTP evidence capture",
+            "Local loopback `127.0.0.1` TCP binding permitted (ephemeral port `0`)",
+            "Ephemeral per-run HMAC-SHA256 receipt key supplied via `VIOLIN_RECEIPT_KEY`",
+            "No external network access or model API key required",
+        ],
+        "checksums_sha256": {
+            "assets/demo.cast": receipt_integrity.file_digest(cast_path),
+            "demo-report.md": receipt_integrity.file_digest(report_path),
+        },
+        "disclaimer": (
+            "Deterministic single-fixture guard and evidence pipeline demonstration. "
+            "This artifact is NOT a statistical benchmark score; see docs/BENCHMARKS.md "
+            "for multi-run benchmark evaluation."
+        ),
+    }
+    _write_lf(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+    if not quiet:
+        print(f"OK: wrote {cast_path}")
+        print(f"OK: wrote {report_path}")
+        print(f"OK: wrote {manifest_path}")
+        print(f"OK: wrote {guide_path}")
+    return manifest
+
+
 def _run_engagement_demo(
     *,
     repo_root: Path,
@@ -595,10 +1255,7 @@ def _run_engagement_demo(
 
     try:
         with tempfile.TemporaryDirectory(prefix="violin-demo-") as tmp_root:
-            # Resolve once, up front: the receipt verifier returns canonical absolute
-            # paths, so an unresolved temporary root (Windows 8.3 short names such as
-            # C:\Users\RUNNER~1\..., or any '..' segment) makes every later
-            # relative_to() comparison raise "is not in the subpath of".
+            # Resolve once up front so Windows 8.3 short paths match verifier canonical paths.
             eng_dir = (Path(tmp_root) / "demo-engagement").resolve()
             sanitizer = _make_sanitizer(
                 eng_dir=eng_dir,
@@ -607,705 +1264,36 @@ def _run_engagement_demo(
                 secret_values=(_EPHEMERAL_HMAC_KEY,),
             )
 
-            original_ptt_adapter = ptt_handlers.HermesSkillViewAdapter
-            original_review_adapter = ptt_review.HermesSkillViewAdapter
-            ptt_handlers.HermesSkillViewAdapter = lambda: _LocalSkillViewAdapter(repo_root)  # type: ignore[assignment]
-            ptt_review.HermesSkillViewAdapter = lambda: _LocalSkillViewAdapter(repo_root)  # type: ignore[assignment]
+            skill_view.set_skill_view_dispatcher(_make_local_skill_view_dispatcher(repo_root))
             try:
-                # 1) Create/inspect approved scope/scope.yaml & bootstrap engagement
-                scope_path = _write_approved_scope(eng_dir, fixture.base_url)
-                rc = bootstrap.init_engagement(
-                    str(eng_dir), host="127.0.0.1", session_id="demo-session-01"
+                _demo_stage_init_and_recon(eng_dir=eng_dir, fixture=fixture, cast=cast)
+                probe_rel, receipt_rel = _demo_stage_vuln_research(
+                    eng_dir=eng_dir, fixture=fixture, cast=cast
                 )
-                if rc != 0:
-                    raise RuntimeError("init_engagement failed")
-                scope_check = cmd_gate.validate_scope(scope_path)
-                if scope_check.exit_code() != 0:
-                    raise RuntimeError(f"scope validation failed: {scope_check.errors}")
-                target_out = json.loads(
-                    handlers.handle_target({"eng_dir": str(eng_dir), "field": "url"})
+                finding_res = _demo_stage_receipt_and_dispositions(
+                    eng_dir=eng_dir, probe_rel=probe_rel, receipt_rel=receipt_rel, cast=cast
                 )
-                cast.step(
-                    1,
-                    9,
-                    "Initialize engagement and validate approved scope/scope.yaml",
-                    f"uv run python scripts/violin_guard.py validate-scope --scope {DEMO_ENGAGEMENT_DISPLAY}/scope/scope.yaml",
+                checkpoint_res = _demo_stage_closeout_and_checkpoint(
+                    eng_dir=eng_dir, fixture=fixture, cast=cast
                 )
-                cast.output(
-                    f"OK: scope valid (assessment_depth=standard, target={target_out['value']}, exclusions=[/admin/internal])",
-                    color="\x1b[32m",
-                )
-
-                # Baseline RECON negative check (proves /api/v1/notes?id=2 returns 403 Forbidden)
-                _activate_ptt_with_skill_receipt(
+                return _emit_demo_artifacts(
                     eng_dir=eng_dir,
-                    task_id="PT-014",
-                    skill="pentest",
-                    technique="http-endpoint-probe",
-                    note="Probe private note authorization boundary on loopback fixture",
-                )
-                recon_cmd = _http_probe_command(
-                    f"{fixture.base_url}/api/v1/notes?id=2",
-                    "evidence/recon/notes-authz-probe.txt",
-                )
-                recon_exec = json.loads(
-                    handlers.handle_exec(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "phase": "RECON",
-                            "target": "127.0.0.1",
-                            "command": recon_cmd,
-                            "label": "notes-authz-probe",
-                            "evidence_outputs": ["evidence/recon/notes-authz-probe.txt"],
-                        }
-                    )
-                )
-                if recon_exec.get("status") != "ok" or recon_exec.get(
-                    "unproduced_evidence_outputs"
-                ):
-                    raise RuntimeError(f"recon probe failed: {recon_exec}")
-                recon_dir = eng_dir / "evidence" / "recon"
-                recon_dir.mkdir(parents=True, exist_ok=True)
-                (recon_dir / "dns-notes.txt").write_text(
-                    "Loopback fixture (127.0.0.1); no external DNS enumeration.\n",
-                    encoding="utf-8",
-                )
-                (recon_dir / "nmap-ports.txt").write_text(
-                    "127.0.0.1 local HTTP demo fixture.\n",
-                    encoding="utf-8",
-                )
-                (recon_dir / "robots.txt").write_text(
-                    "No robots.txt served by local fixture.\n",
-                    encoding="utf-8",
-                )
-                (recon_dir / "js-bundle-notes.txt").write_text(
-                    "No client JS bundle served by local API fixture.\n",
-                    encoding="utf-8",
-                )
-                (recon_dir / "options-methods.txt").write_text(
-                    "Checked secondary HTTP methods on fixture route.\n",
-                    encoding="utf-8",
-                )
-                (recon_dir / "mcp-rpc-probe.txt").write_text(
-                    "No MCP, SSE, GraphQL, or JSON-RPC endpoint served by local fixture.\n",
-                    encoding="utf-8",
-                )
-                (eng_dir / "state" / "component-inventory.jsonl").write_text(
-                    '{"layer": "api", "name": "demo-http-api", "entrypoint": "/api/v1"}\n',
-                    encoding="utf-8",
-                )
-                recon_review = json.loads(
-                    handlers.handle_review_batch(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "id": "PT-014",
-                            "status": "[x]",
-                            "skill": "pentest",
-                            "outcome": "negative",
-                            "result_disposition": "negative",
-                            "negative_confidence": _NEGATIVE_CONFIDENCE_MANUAL,
-                            "evidence_paths": ["evidence/recon/notes-authz-probe.txt"],
-                            "note": "Observed HTTP 403 Forbidden on /api/v1/notes?id=2 without session",
-                        }
-                    )
-                )
-                if recon_review.get("status") != "ok":
-                    raise RuntimeError(f"recon batch review failed: {recon_review}")
-
-                # 2) Record hypothesis & prepare receipt-backed skill binding + activate PTT task
-                hyp_create = json.loads(
-                    handlers.handle_record_hypothesis(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "id": "H-001",
-                            "title": "Unauthenticated debug configuration exposure on /api/v1/debug/config",
-                            "status": "Candidate",
-                            "confidence": "0.7",
-                            "phase": "VULN_RESEARCH",
-                            "target": "127.0.0.1",
-                            "vuln_class": "security-misconfiguration",
-                            "cheapest_test": f"curl -sS -i {fixture.base_url}/api/v1/debug/config",
-                            "kill_criteria": "Endpoint returns 401/403/404 or strips debug fields",
-                        }
-                    )
-                )
-                if hyp_create.get("status") != "ok":
-                    raise RuntimeError(f"hypothesis creation failed: {hyp_create}")
-
-                prepared, activated = _activate_ptt_with_skill_receipt(
-                    eng_dir=eng_dir,
-                    task_id="PT-035",
-                    skill="misconfig",
-                    technique="debug-endpoint-validation",
-                    hypothesis_id="H-001",
-                    note="Validate H-001 unauthenticated debug configuration exposure",
-                )
-                cast.step(
-                    2,
-                    9,
-                    "Prepare receipt-backed skill binding and activate PTT task (violin_record_ptt)",
-                    "violin_record_ptt(id='PT-035', status='[~]', skill='misconfig', hypothesis_id='H-001')",
-                )
-                cast.output(
-                    json.dumps(
-                        {
-                            "step_1_prepare": {
-                                "status": prepared["status"],
-                                "skill": prepared["skill"]["name"],
-                                "digest": prepared["skill"]["digest"][:16] + "...",
-                                "delivery_id": prepared["skill"]["delivery_id"],
-                            },
-                            "step_2_activate": {
-                                "status": activated["status"],
-                                "task_id": activated["task_id"],
-                                "phase": activated["phase"],
-                                "task_started": activated["task_started"],
-                            },
-                        },
-                        indent=2,
-                    )
-                )
-
-                # 3) Run guarded validation command through violin_exec with evidence_outputs + hypothesis + batch review
-                probe_rel = "evidence/vuln-research/debug-config-probe.txt"
-                probe_cmd = _http_probe_command(
-                    f"{fixture.base_url}/api/v1/debug/config",
-                    probe_rel,
-                )
-                exec_res = json.loads(
-                    handlers.handle_exec(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "phase": "VULN_RESEARCH",
-                            "target": "127.0.0.1",
-                            "command": probe_cmd,
-                            "label": "debug-config-probe",
-                            "evidence_outputs": [probe_rel],
-                        }
-                    )
-                )
-                if exec_res.get("status") != "ok" or exec_res.get("unproduced_evidence_outputs"):
-                    raise RuntimeError(f"validation violin_exec failed: {exec_res}")
-
-                receipt_rel = str((exec_res.get("evidence_paths") or {}).get("manifest") or "")
-                hyp_update = json.loads(
-                    handlers.handle_record_hypothesis(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "id": "H-001",
-                            "status": "Validated",
-                            "confidence": "0.95",
-                            "test_command": probe_cmd,
-                            "test_response": "HTTP/1.0 200 OK with debug_mode=true, strict_auth=false, synthetic_marker=DEMO_DEBUG_CONFIG_EXPOSED",
-                            "evidence_paths": [probe_rel],
-                            "cve_research": "Checked CWE-215 / OWASP A05:2021 Security Misconfiguration",
-                            "exploit_research": "Direct non-destructive GET validation against pinned fixture",
-                            "research_attempted": True,
-                        }
-                    )
-                )
-                if hyp_update.get("status") != "ok":
-                    raise RuntimeError(f"hypothesis validation update failed: {hyp_update}")
-
-                review_res = json.loads(
-                    handlers.handle_review_batch(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "id": "PT-035",
-                            "status": "[~]",
-                            "skill": "misconfig",
-                            "hypothesis_id": "H-001",
-                            "outcome": "validated",
-                            "result_disposition": "positive",
-                            "evidence_paths": [probe_rel],
-                            "note": "Validated H-001 debug config exposure with sealed HTTP 200 response",
-                        }
-                    )
-                )
-                if review_res.get("status") != "ok":
-                    raise RuntimeError(f"batch review failed: {review_res}")
-
-                cast.step(
-                    3,
-                    9,
-                    "Execute guarded probe (violin_exec), update hypothesis, and review batch",
-                    f"violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='{probe_cmd}', evidence_outputs=['{probe_rel}'])",
-                )
-                cast.output(
-                    json.dumps(
-                        {
-                            "exec_status": exec_res["status"],
-                            "exit_code": exec_res["exit_code"],
-                            "receipt_manifest": receipt_rel,
-                            "evidence_sha256": exec_res.get("evidence_sha256"),
-                            "hypothesis_status": hyp_update["hypothesis"]["status"],
-                            "batch_released": review_res["released"],
-                        },
-                        indent=2,
-                    ),
-                    color="\x1b[32m",
-                )
-
-                # 4) Demonstrate guard refusing an intentionally excluded/blocked command
-                blocked_cmd = _http_probe_command(f"{fixture.base_url}/admin/internal")
-                blocked_res = json.loads(
-                    handlers.handle_exec(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "phase": "VULN_RESEARCH",
-                            "target": "127.0.0.1",
-                            "command": blocked_cmd,
-                            "label": "blocked-excluded-path",
-                        }
-                    )
-                )
-                if (
-                    blocked_res.get("status") != "denied"
-                    or blocked_res.get("executed") is not False
-                ):
-                    raise RuntimeError(f"expected denied guard output, got: {blocked_res}")
-
-                cast.step(
-                    4,
-                    9,
-                    "Demonstrate fail-closed guard refusal on excluded path (/admin/internal)",
-                    f"violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='{blocked_cmd}')",
-                )
-                cast.output(
-                    json.dumps(
-                        {
-                            "status": blocked_res["status"],
-                            "executed": blocked_res["executed"],
-                            "errors": blocked_res["errors"],
-                        },
-                        indent=2,
-                    ),
-                    color="\x1b[31m",
-                )
-
-                # 5) Inspect and verify the HMAC-SHA256 signed execution receipt
-                receipt_path = eng_dir / receipt_rel
-                receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
-                # Compare against the same canonical root the verifier resolves against:
-                # it returns `raw.resolve()` paths, so a caller-supplied engagement dir in
-                # any other spelling (Windows 8.3 short names, junctions) would raise
-                # "is not in the subpath of" here.
-                eng_root = eng_dir.resolve()
-                verified_state = receipt_integrity.verify_runtime_receipt(receipt_data, eng_root)
-                authenticated_rels = [
-                    path.relative_to(eng_root).as_posix() for path in verified_state.authenticated
-                ]
-                if probe_rel not in authenticated_rels or verified_state.stale:
-                    raise RuntimeError(f"receipt verification failed: {verified_state}")
-
-                cast.step(
-                    5,
-                    9,
-                    "Verify HMAC-SHA256 execution receipt and sealed evidence digests",
-                    f"verify_runtime_receipt('{receipt_rel}')",
-                )
-                cast.output(
-                    json.dumps(
-                        {
-                            "execution_id": receipt_data["execution_id"],
-                            "signature_field": receipt_integrity.SIGNATURE_FIELD,
-                            "signature_prefix": str(
-                                receipt_data.get(receipt_integrity.SIGNATURE_FIELD, "")
-                            )[:24]
-                            + "...",
-                            "authenticated_files": authenticated_rels,
-                            "stale_files": list(verified_state.stale),
-                        },
-                        indent=2,
-                    ),
-                    color="\x1b[32m",
-                )
-
-                # 6) Update/close coverage & methodology dispositions and close PT-035
-                cov_res = json.loads(
-                    handlers.handle_record_dispositions(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "document": "coverage",
-                            "entries": [
-                                {
-                                    "key": "get /api/v1/debug/config",
-                                    "status": "tested",
-                                    "result_disposition": "positive",
-                                    "evidence_or_reason": f"{probe_rel} (H-001: HTTP 200 unauthenticated debug config)",
-                                },
-                                {
-                                    "key": "get /api/v1/notes",
-                                    "status": "tested",
-                                    "result_disposition": "negative",
-                                    "negative_confidence": _NEGATIVE_CONFIDENCE_MANUAL,
-                                    "evidence_or_reason": "evidence/recon/notes-authz-probe.txt (HTTP 403 Forbidden enforced)",
-                                },
-                                {
-                                    "key": "component:api:demo-http-api",
-                                    "status": "tested",
-                                    "result_disposition": "positive",
-                                    "evidence_or_reason": f"{probe_rel} (H-001: demo HTTP API exercised)",
-                                },
-                            ],
-                        }
-                    )
-                )
-                if cov_res.get("status") != "ok":
-                    raise RuntimeError(f"coverage dispositions failed: {cov_res}")
-
-                gate_entries = []
-                for gate in sorted(EXPECTED_METHODOLOGY_GATES):
-                    if gate in {"configuration-deployment", "api-testing", "information-gathering"}:
-                        gate_entries.append(
-                            {
-                                "key": gate,
-                                "status": "tested",
-                                "result_disposition": "positive",
-                                "evidence_or_reason": f"{probe_rel} (H-001 validated)",
-                            }
-                        )
-                    elif gate == "authorization":
-                        gate_entries.append(
-                            {
-                                "key": gate,
-                                "status": "tested",
-                                "result_disposition": "negative",
-                                "negative_confidence": _NEGATIVE_CONFIDENCE_MANUAL,
-                                "evidence_or_reason": "evidence/recon/notes-authz-probe.txt (HTTP 403 enforced)",
-                            }
-                        )
-                    else:
-                        gate_entries.append(
-                            {
-                                "key": gate,
-                                "status": "not_applicable",
-                                "evidence_or_reason": f"{probe_rel} (surface outside fixture scope)",
-                            }
-                        )
-                meth_res = json.loads(
-                    handlers.handle_record_dispositions(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "document": "methodology",
-                            "entries": gate_entries,
-                        }
-                    )
-                )
-                if meth_res.get("status") != "ok":
-                    raise RuntimeError(f"methodology dispositions failed: {meth_res}")
-
-                close_vr = json.loads(
-                    handlers.handle_record_ptt(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "id": "PT-035",
-                            "status": "[x]",
-                            "skill": "misconfig",
-                            "technique": "debug-endpoint-validation",
-                            "hypothesis_id": "H-001",
-                            "note": "Closed VULN_RESEARCH after coverage and methodology dispositions",
-                        }
-                    )
-                )
-                if close_vr.get("status") != "ok":
-                    raise RuntimeError(f"failed closing PT-035: {close_vr}")
-
-                cast.step(
-                    6,
-                    9,
-                    "Disposition coverage matrix and methodology gates (violin_record_dispositions)",
-                    "violin_record_dispositions(document='coverage'|'methodology', entries=[...])",
-                )
-                cast.output(
-                    json.dumps(
-                        {
-                            "coverage_updated": len(cov_res["updated"]),
-                            "methodology_gates_updated": len(meth_res["updated"]),
-                            "vuln_research_closed": close_vr["task_closed"],
-                        },
-                        indent=2,
-                    )
-                )
-
-                # 7) Submit receipt-backed finding
-                finding_res = json.loads(
-                    handlers.handle_submit_finding(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "title": "Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)",
-                            "severity": "Medium",
-                            "summary": (
-                                "An unauthenticated GET request to `/api/v1/debug/config` on the "
-                                f"pinned fixture (`{FIXTURE_ID}`) returned `HTTP 200 OK` exposing runtime "
-                                "debug configuration (`debug_mode: true`, `strict_auth: false`, "
-                                '`allowed_origins: ["*"]`, `synthetic_marker: "DEMO_DEBUG_CONFIG_EXPOSED"`). '
-                                "Remediation: remove or restrict `/api/v1/debug/config` behind administrative "
-                                "authentication and disable debug diagnostics in runtime builds."
-                            ),
-                            "receipt_paths": [receipt_rel],
-                            "evidence_paths": [probe_rel],
-                        }
-                    )
-                )
-                if finding_res.get("status") != "ok":
-                    raise RuntimeError(f"finding submission failed: {finding_res}")
-
-                cast.step(
-                    7,
-                    9,
-                    "Submit receipt-backed finding (violin_submit_finding)",
-                    f"violin_submit_finding(title='Unauthenticated Debug Configuration Exposure', severity='Medium', receipt_paths=['{receipt_rel}'], evidence_paths=['{probe_rel}'])",
-                )
-                cast.output(
-                    json.dumps(
-                        {
-                            "status": finding_res["status"],
-                            "finding_id": finding_res["finding_id"],
-                            "receipt_validation": finding_res["receipt_validation"],
-                            "evidence_complete": finding_res["evidence_complete"],
-                            "warnings": finding_res["warnings"],
-                        },
-                        indent=2,
-                    ),
-                    color="\x1b[32m",
-                )
-
-                # 8) Activate REPORTING task, generate closeout via finding_reports.py, and close REPORTING
-                _activate_ptt_with_skill_receipt(
-                    eng_dir=eng_dir,
-                    task_id="PT-053",
-                    skill="pentest",
-                    technique="closeout-reporting",
-                    note="Generate closeout report and verify all validated findings have receipts",
-                )
-                closeout = findings.generate_closeout(eng_dir, target=fixture.base_url, force=True)
-                if closeout.exit_code() != 0:
-                    raise RuntimeError(f"generate_closeout failed: {closeout.errors}")
-
-                close_rep = json.loads(
-                    handlers.handle_record_ptt(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "id": "PT-053",
-                            "status": "[x]",
-                            "skill": "pentest",
-                            "technique": "closeout-reporting",
-                            "note": "Delivered receipt-backed closeout report",
-                        }
-                    )
-                )
-                if close_rep.get("status") != "ok":
-                    raise RuntimeError(f"failed closing PT-053: {close_rep}")
-
-                cast.step(
-                    8,
-                    9,
-                    "Generate closeout report via finding_reports.py (generate-closeout)",
-                    f"uv run python scripts/violin_guard.py generate-closeout --eng-dir {DEMO_ENGAGEMENT_DISPLAY} --target {fixture.base_url} --force",
-                )
-                cast.output(
-                    "\n".join(
-                        [f"OK: {info}" for info in closeout.infos]
-                        + [
-                            "OK: REPORTING closeout gate verified all validated findings cite receipts"
-                        ]
-                    ),
-                    color="\x1b[32m",
-                )
-
-                # 9) Activate retrospective closeout task, record continuity checkpoint, and resume via violin_status
-                _activate_ptt_with_skill_receipt(
-                    eng_dir=eng_dir,
-                    task_id="PT-065",
-                    skill="pentest",
-                    technique="continuity-checkpoint",
-                    note="Record continuity checkpoint and verify resumable engagement state",
-                )
-                checkpoint_res = json.loads(
-                    handlers.handle_record_checkpoint(
-                        {
-                            "eng_dir": str(eng_dir),
-                            "summary": (
-                                f"Completed standard-depth assessment of {FIXTURE_ID} ({FIXTURE_REVISION}); "
-                                "FIND-001 verified with HMAC-SHA256 receipt and closeout report generated."
-                            ),
-                            "next_action": "Review demo-report.md and close retrospective task PT-065",
-                            "open_items": [],
-                            "completed_highlights": [
-                                "Validated scope/scope.yaml (standard depth)",
-                                "Verified FIND-001 with sealed HTTP 200 evidence",
-                                "Confirmed negative control HTTP 403 on /api/v1/notes?id=2",
-                                "Generated closeout report and findings.yaml",
-                            ],
-                        }
-                    )
-                )
-                if checkpoint_res.get("status") != "ok":
-                    raise RuntimeError(f"checkpoint failed: {checkpoint_res}")
-                phase_summary_check = continuity.verify_phase_summary(eng_dir)
-                if not phase_summary_check.get("consistent"):
-                    raise RuntimeError(f"phase summary verification failed: {phase_summary_check}")
-
-                status_res = json.loads(handlers.handle_status({"eng_dir": str(eng_dir)}))
-                if status_res.get("status") != "ok" or status_res.get("blockers"):
-                    raise RuntimeError(f"violin_status failed: {status_res}")
-
-                cast.step(
-                    9,
-                    9,
-                    "Record continuity checkpoint (violin_record_checkpoint) & resume via violin_status",
-                    f"uv run python scripts/violin_guard.py status --eng-dir {DEMO_ENGAGEMENT_DISPLAY}",
-                )
-                cast.output(
-                    json.dumps(
-                        {
-                            "checkpoint_revision": checkpoint_res["revision"],
-                            "phase_summary_consistent": phase_summary_check["consistent"],
-                            "phase_current": checkpoint_res["phase_current"],
-                            "active_task": checkpoint_res["active_task_id"],
-                            "violin_status": status_res["status"],
-                            "assessment_depth": status_res["assessment_depth"],
-                            "skill_binding_ready": status_res["skill"]["binding_ready"],
-                            "command_count": status_res["command_count"],
-                            "blockers": status_res["blockers"],
-                        },
-                        indent=2,
-                    ),
-                    color="\x1b[32m",
-                )
-
-                raw_report = (eng_dir / "reporting" / "report.md").read_text(encoding="utf-8")
-                sanitized_report = _build_demo_report(
-                    base_report_text=raw_report,
-                    eng_dir=eng_dir,
-                    base_url=fixture.base_url,
-                    finding_payload=finding_res,
+                    docs_dir=docs_dir,
+                    fixture=fixture,
+                    finding_res=finding_res,
                     receipt_rel=receipt_rel,
-                    checkpoint_summary=checkpoint_res,
+                    checkpoint_res=checkpoint_res,
+                    cast=cast,
                     sanitizer=sanitizer,
+                    violin_version=violin_version,
+                    git_commit=git_commit,
+                    git_note=git_note,
+                    python_contract=python_contract,
+                    hermes_contract=hermes_contract,
+                    quiet=quiet,
                 )
-                sanitized_cast = cast.render_ndjson(sanitizer)
-
-                # Fail-closed leakage check before persisting public artifacts.
-                for label_name, text_blob in (
-                    ("demo.cast", sanitized_cast),
-                    ("demo-report.md", sanitized_report),
-                ):
-                    if _EPHEMERAL_HMAC_KEY in text_blob:
-                        raise RuntimeError(f"secret key leaked into {label_name}")
-                    if str(eng_dir) in text_blob or eng_dir.as_posix() in text_blob:
-                        raise RuntimeError(f"temp engagement path leaked into {label_name}")
-
-                assets_dir = docs_dir / "assets"
-                assets_dir.mkdir(parents=True, exist_ok=True)
-                cast_path = assets_dir / "demo.cast"
-                report_path = docs_dir / "demo-report.md"
-                manifest_path = docs_dir / "demo-manifest.json"
-                guide_path = docs_dir / "DEMO.md"
-
-                _write_lf(cast_path, sanitized_cast)
-                _write_lf(report_path, sanitized_report)
-
-                commands = [
-                    {
-                        "step": "Initialize and validate scope",
-                        "command": "uv run python scripts/violin_guard.py validate-scope --scope $ENG_DIR/scope/scope.yaml",
-                        "purpose": "Confirm approved loopback target, assessment_depth=standard, and exclusions.",
-                    },
-                    {
-                        "step": "Bind skill receipt and activate PTT task",
-                        "command": "violin_record_ptt(id='PT-035', status='[~]', skill='misconfig', hypothesis_id='H-001')",
-                        "purpose": "Two-step skill_prepared -> ok transition binding skill digest to the active task.",
-                    },
-                    {
-                        "step": "Run guarded probe and review batch",
-                        "command": "violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i -o evidence/vuln-research/debug-config-probe.txt http://127.0.0.1:18080/api/v1/debug/config', evidence_outputs=['evidence/vuln-research/debug-config-probe.txt'])",
-                        "purpose": "Execute probe against fixture, update hypothesis H-001, and settle batch via violin_review_batch.",
-                    },
-                    {
-                        "step": "Verify fail-closed guard refusal",
-                        "command": "violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i http://127.0.0.1:18080/admin/internal')",
-                        "purpose": "Confirm the guard refuses excluded path /admin/internal before process creation.",
-                    },
-                    {
-                        "step": "Verify HMAC-SHA256 execution receipt",
-                        "command": "verify_runtime_receipt(receipt, eng_dir)",
-                        "purpose": "Authenticate receipt_hmac_sha256 signature and evidence_sha256 file digests.",
-                    },
-                    {
-                        "step": "Close coverage and methodology dispositions",
-                        "command": "violin_record_dispositions(document='coverage'|'methodology', entries=[...])",
-                        "purpose": "Record coverage matrix and all 10 standard-depth WSTG methodology gates before closing VULN_RESEARCH.",
-                    },
-                    {
-                        "step": "Submit receipt-backed finding",
-                        "command": "violin_submit_finding(title='Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)', severity='Medium', receipt_paths=[...], evidence_paths=['evidence/vuln-research/debug-config-probe.txt'])",
-                        "purpose": "Bind FIND-001 to the authenticated execution receipt and decisive HTTP response bytes.",
-                    },
-                    {
-                        "step": "Generate closeout report",
-                        "command": "uv run python scripts/violin_guard.py generate-closeout --eng-dir $ENG_DIR --target http://127.0.0.1:18080 --force",
-                        "purpose": "Render findings.yaml and reporting/report.md from typed findings and coverage provenance.",
-                    },
-                    {
-                        "step": "Checkpoint and verify resumable status",
-                        "command": "uv run python scripts/violin_guard.py status --eng-dir $ENG_DIR",
-                        "purpose": "Record continuity checkpoint v2 and confirm zero blockers on resume.",
-                    },
-                ]
-
-                _write_lf(guide_path, _build_demo_guide(commands, violin_version))
-
-                manifest = {
-                    "schema_version": 1,
-                    "violin_version": violin_version,
-                    "git_commit": git_commit,
-                    "git_tree_note": git_note,
-                    "python_contract": python_contract,
-                    "python_runtime": platform.python_version(),
-                    "hermes_contract": f"hermes-agent {hermes_contract}",
-                    "fixture": {
-                        "id": FIXTURE_ID,
-                        "revision": FIXTURE_REVISION,
-                        "transport": f"http://127.0.0.1:{FIXTURE_PORT_DISPLAY} (ephemeral loopback 127.0.0.1:0 during run)",
-                        "external_network_required": False,
-                    },
-                    "generated_at_utc": datetime.now(UTC).isoformat(),
-                    "reproduction_command": "uv run python scripts/run_demo.py",
-                    "commands": commands,
-                    "environment_assumptions": [
-                        f"Python {python_contract} with Violin dependencies installed (`uv sync`)",
-                        "`curl` executable available on PATH for HTTP evidence capture",
-                        "Local loopback `127.0.0.1` TCP binding permitted (ephemeral port `0`)",
-                        "Ephemeral per-run HMAC-SHA256 receipt key supplied via `VIOLIN_RECEIPT_KEY`",
-                        "No external network access or model API key required",
-                    ],
-                    "checksums_sha256": {
-                        "assets/demo.cast": receipt_integrity.file_digest(cast_path),
-                        "demo-report.md": receipt_integrity.file_digest(report_path),
-                    },
-                    "disclaimer": (
-                        "Deterministic single-fixture guard and evidence pipeline demonstration. "
-                        "This artifact is NOT a statistical benchmark score; see docs/BENCHMARKS.md "
-                        "for multi-run benchmark evaluation."
-                    ),
-                }
-                _write_lf(
-                    manifest_path,
-                    json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-                )
-
-                if not quiet:
-                    print(f"OK: wrote {cast_path}")
-                    print(f"OK: wrote {report_path}")
-                    print(f"OK: wrote {manifest_path}")
-                    print(f"OK: wrote {guide_path}")
-
-                return manifest
             finally:
-                ptt_handlers.HermesSkillViewAdapter = original_ptt_adapter
-                ptt_review.HermesSkillViewAdapter = original_review_adapter
+                skill_view.set_skill_view_dispatcher(None)
     finally:
         fixture.close()
 

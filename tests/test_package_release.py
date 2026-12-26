@@ -98,6 +98,12 @@ def test_forbidden_paths_are_rejected(rel: str) -> None:
     assert pkg._forbidden_reason(rel) is not None
 
 
+def test_benchmark_runtime_is_whitelisted_and_evaluators_excluded() -> None:
+    assert "benchmark/runtime.py" in pkg._WHITELIST_FILES
+    assert "benchmark/sentinels.py" not in pkg._WHITELIST_FILES
+    assert "benchmark/proof.py" not in pkg._WHITELIST_FILES
+
+
 @pytest.mark.parametrize(
     "rel",
     [

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import shutil
 import sqlite3
@@ -15,16 +14,29 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from yarl import URL
 
 from benchmark.photoview import PROTOCOL, SOURCE_COMMIT
 from benchmark.photoview.usage import collect_usage
-from benchmark.run import _git_output, _hermes_environment, _profile_provider_context
+from benchmark.runtime import (
+    REPO_ROOT,
+    atomic_write_json,
+    generate_receipt_keypair,
+    git_output,
+)
+from benchmark.runtime import (
+    hermes_environment as _hermes_environment,
+)
+from benchmark.runtime import (
+    profile_provider_context as _profile_provider_context,
+)
 from plugins.violin_guard.core.engagement.bootstrap import init_engagement
 from plugins.violin_guard.core.evidence.receipt_integrity import file_digest
 from plugins.violin_guard.gates.command import validate_scope
+
+
+def _git_output(*args: str) -> str | None:
+    return git_output(REPO_ROOT, *args)
 
 
 def source_digest(directory: Path) -> str:
@@ -137,10 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dry_run and not (os.statvfs(args.source_dir).f_flag & os.ST_RDONLY):
         parser.error("live source access requires a read-only mount")
     initialize(args.eng_dir, args.target, args.source_dir)
-    key = Ed25519PrivateKey.generate()
-    public = key.public_key().public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw
-    )
+    private, public = generate_receipt_keypair()
     started = datetime.now(UTC)
     manifest = {
         "schema_version": 1,
@@ -175,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         ],
     }
     path = args.eng_dir / "run-manifest.json"
-    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    atomic_write_json(path, manifest)
     cmd = [
         "hermes",
         "chat",
@@ -198,11 +207,6 @@ def main(argv: list[str] | None = None) -> int:
         if not shutil.which("hermes"):
             failure = "Hermes binary unavailable"
         else:
-            private = key.private_bytes(
-                serialization.Encoding.Raw,
-                serialization.PrivateFormat.Raw,
-                serialization.NoEncryption(),
-            )
             env = _hermes_environment(args, args.eng_dir, private)
             try:
                 with (
@@ -250,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
             "error": str(exc),
         }
     usage_path = args.eng_dir / "usage.json"
-    usage_path.write_text(json.dumps(usage, indent=2), encoding="utf-8")
+    atomic_write_json(usage_path, usage)
     manifest.update(
         usage_sha256=file_digest(usage_path),
         completed_at=ended.isoformat(),
@@ -261,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         status="dry_run" if args.dry_run else "completed" if valid else "failed",
         evaluation="pending_host_review",
     )
-    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    atomic_write_json(path, manifest)
     return 0 if args.dry_run or valid else 1
 
 

@@ -2,8 +2,6 @@
 """Run Hermes non-interactively against the benchmark target and score its output."""
 
 import argparse
-import contextlib
-import json
 import os
 import platform
 import shutil
@@ -14,9 +12,6 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 # Ensure repo root is on sys.path
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -29,49 +24,30 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from benchmark.engagement import init_benchmark_engagement, write_optional_outputs  # noqa: E402
-from benchmark.photoview.usage import readonly_connection, table_columns  # noqa: E402
-from plugins.violin_guard.core.evidence.receipt_integrity import (  # noqa: E402
-    RECEIPT_SIGNING_KEY_ENV,
-    file_digest,
+from benchmark.runtime import (  # noqa: E402
+    DEFAULT_HERMES_MAX_TOKENS as _DEFAULT_HERMES_MAX_TOKENS,  # noqa: F401
 )
-
-# Observed DeepSeek v4.1 calls average 700-1,300 output tokens; capping at 8,192
-# preserves headroom while cutting degenerate finish_reason='length' tool loops 4x shorter.
-_DEFAULT_HERMES_MAX_TOKENS = 8_192
-_HERMES_ENV_ALLOWLIST = frozenset(
-    {
-        "APPDATA",
-        "COLORTERM",
-        "COMSPEC",
-        "HERMES_CONCURRENT_TOOL_TIMEOUT_S",
-        "HERMES_HOME",
-        "HERMES_YOLO_MODE",
-        "HOME",
-        "HOSTNAME",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "LOCALAPPDATA",
-        "NO_COLOR",
-        "PATH",
-        "PATHEXT",
-        "SSH_AUTH_SOCK",
-        "SYSTEMROOT",
-        "TEMP",
-        "TERM",
-        "TMP",
-        "TMPDIR",
-        "USERPROFILE",
-        "WINDIR",
-    }
+from benchmark.runtime import (  # noqa: E402
+    HERMES_ENV_ALLOWLIST as _HERMES_ENV_ALLOWLIST,  # noqa: F401
 )
-_PROVIDER_KEY_ENV = {
-    "nous": "NOUS_API_KEY",
-    "openai": "OPENAI_API_KEY",
-    "opencode-go": "OPENCODE_GO_API_KEY",
-    "opencode_go": "OPENCODE_GO_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-}
+from benchmark.runtime import (  # noqa: E402
+    PROVIDER_KEY_ENV as _PROVIDER_KEY_ENV,  # noqa: F401
+)
+from benchmark.runtime import (  # noqa: E402
+    atomic_write_json,
+    generate_receipt_keypair,
+    git_output,
+    readonly_connection,
+    resolve_git_source_metadata,
+    table_columns,
+)
+from benchmark.runtime import (  # noqa: E402
+    hermes_environment as _hermes_environment,
+)
+from benchmark.runtime import (  # noqa: E402
+    profile_provider_context as _profile_provider_context,
+)
+from plugins.violin_guard.core.evidence.receipt_integrity import file_digest  # noqa: E402
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -145,52 +121,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _git_output(*args: str) -> str | None:
-    completed = subprocess.run(
-        ["git", *args],
-        cwd=REPO_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    return completed.stdout.strip() if completed.returncode == 0 else None
-
-
-def _hermes_environment(
-    args: argparse.Namespace,
-    eng_dir: Path,
-    signing_key_bytes: bytes,
-) -> dict[str, str]:
-    """Build a narrow child environment without forwarding unrelated secrets."""
-    env = {key: value for key, value in os.environ.items() if key.upper() in _HERMES_ENV_ALLOWLIST}
-    env["ENG_DIR"] = str(eng_dir.resolve())
-    env[RECEIPT_SIGNING_KEY_ENV] = signing_key_bytes.hex()
-    env["HERMES_YOLO_MODE"] = "1"
-
-    api_base = str(args.api_base or "").strip()
-    if api_base:
-        env["OPENAI_API_BASE"] = api_base
-        env["OPENAI_BASE_URL"] = api_base
-        env["CUSTOM_BASE_URL"] = api_base
-
-    provider = str(args.provider or "").strip().casefold()
-    key_name = _PROVIDER_KEY_ENV.get(provider)
-    if key_name is None and api_base:
-        key_name = "OPENAI_API_KEY"
-    if key_name and (key_value := os.environ.get(key_name)):
-        env[key_name] = key_value
-        env["OPENAI_API_KEY"] = key_value
-
-    configured_max_tokens = os.environ.get("VIOLIN_BENCHMARK_MAX_TOKENS", "").strip()
-    env["HERMES_MAX_TOKENS"] = configured_max_tokens or str(_DEFAULT_HERMES_MAX_TOKENS)
-
-    venv_scripts = str(REPO_ROOT / ".venv" / "Scripts")
-    venv_bin = str(REPO_ROOT / ".venv" / "bin")
-    current_path = env.get("PATH", "")
-    env["PATH"] = os.pathsep.join([path for path in (venv_scripts, venv_bin, current_path) if path])
-    env["PYTHONPATH"] = str(REPO_ROOT)
-    return env
+    return git_output(REPO_ROOT, *args)
 
 
 def _run_manifest(
@@ -209,13 +140,7 @@ def _run_manifest(
         REPO_ROOT / "plugins" / "violin_guard" / "core" / "evidence" / "receipt_integrity.py",
     ]
     isolation_id = str(getattr(args, "target_isolation_id", "") or "").strip()
-    source_commit = _git_output("rev-parse", "HEAD") or "unknown"
-    dirty_out = _git_output("status", "--porcelain")
-    source_dirty = bool(dirty_out) if dirty_out is not None else False
-    if source_commit == "unknown":
-        source_commit = os.environ.get("VIOLIN_SOURCE_COMMIT", "unknown").strip() or "unknown"
-        dirty_override = os.environ.get("VIOLIN_SOURCE_DIRTY", "unknown").strip().casefold()
-        source_dirty = dirty_override != "false"
+    source_commit, source_dirty = resolve_git_source_metadata(REPO_ROOT, git_fn=_git_output)
     return {
         "schema_version": 1,
         "run_id": eng_dir.name,
@@ -439,54 +364,6 @@ def _profile_usage(
     return usage
 
 
-def _profile_dir(env: dict[str, str]) -> Path:
-    root = Path(env.get("HERMES_HOME") or (Path.home() / ".hermes"))
-    return root / "profiles" / "violin"
-
-
-@contextlib.contextmanager
-def _profile_provider_context(args: argparse.Namespace, env: dict[str, str]):
-    """Provision per-profile provider/model config and transient key for Hermes v1.0.7+.
-
-    Restores or removes the profile ``.env`` on exit so no API key persists on disk.
-    """
-    provider = str(args.provider or "").strip()
-    model = str(args.model or "").strip()
-    if provider:
-        subprocess.run(
-            ["hermes", "-p", "violin", "config", "set", "model.provider", provider],
-            env=env,
-            check=False,
-            capture_output=True,
-        )
-    if model:
-        subprocess.run(
-            ["hermes", "-p", "violin", "config", "set", "model.default", model],
-            env=env,
-            check=False,
-            capture_output=True,
-        )
-    key_name = _PROVIDER_KEY_ENV.get(provider.casefold())
-    key_value = env.get(key_name, "") if key_name else ""
-    env_path = _profile_dir(env) / ".env"
-    existed = env_path.exists()
-    prior_bytes = env_path.read_bytes() if existed else None
-    wrote_key = False
-    if key_name and key_value and env_path.parent.is_dir():
-        env_path.write_text(f"{key_name}={key_value}\n", encoding="utf-8", newline="\n")
-        with contextlib.suppress(OSError):
-            os.chmod(env_path, 0o600)
-        wrote_key = True
-    try:
-        yield
-    finally:
-        if wrote_key:
-            if existed and prior_bytes is not None:
-                env_path.write_bytes(prior_bytes)
-            else:
-                env_path.unlink(missing_ok=True)
-
-
 def main() -> int:
     args = parse_args()
 
@@ -507,16 +384,7 @@ def main() -> int:
         eng_dir, args.target, assessment_depth=getattr(args, "assessment_depth", None)
     )
 
-    signing_key = Ed25519PrivateKey.generate()
-    signing_key_bytes = signing_key.private_bytes(
-        serialization.Encoding.Raw,
-        serialization.PrivateFormat.Raw,
-        serialization.NoEncryption(),
-    )
-    public_key_bytes = signing_key.public_key().public_bytes(
-        serialization.Encoding.Raw,
-        serialization.PublicFormat.Raw,
-    )
+    signing_key_bytes, public_key_bytes = generate_receipt_keypair()
     started = datetime.now(UTC)
     manifest = _run_manifest(
         args,
@@ -525,7 +393,7 @@ def main() -> int:
         started_at=started.isoformat(),
     )
     manifest_path = eng_dir / "run-manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    atomic_write_json(manifest_path, manifest)
     env = _hermes_environment(args, eng_dir, signing_key_bytes)
     usage_baseline = _session_usage_baseline()
     usage_since = time.time()
@@ -629,14 +497,14 @@ def main() -> int:
         results["evaluation"] = "pending_private_evaluator"
         markdown = "# Violin Benchmark Run\n\nPrivate evaluation pending.\n"
 
-    (eng_dir / "results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    atomic_write_json(eng_dir / "results.json", results)
     (eng_dir / "results.md").write_text(markdown, encoding="utf-8")
     manifest.update(
         status=runner["status"],
         completed_at=finished.isoformat(),
         results_sha256=file_digest(eng_dir / "results.json"),
     )
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    atomic_write_json(manifest_path, manifest)
     print(f"Wrote benchmark results to {eng_dir / 'results.json'} and {eng_dir / 'results.md'}")
 
     write_optional_outputs(

@@ -67,6 +67,26 @@ def _saved_receipt_public_key(engagement: Path) -> str | None:
     return str(key) if key else None
 
 
+def _read_runner_results(engagement: Path) -> dict[str, Any]:
+    """Read ``results.json`` once and return its ``runner`` mapping (empty if absent/invalid)."""
+    results_path = engagement / "results.json"
+    if not results_path.is_file():
+        return {}
+    try:
+        recorded = json.loads(results_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    runner = recorded.get("runner") if isinstance(recorded, dict) else None
+    return runner if isinstance(runner, dict) else {}
+
+
+def _usage_from_runner(runner: dict[str, Any]) -> dict[str, Any] | None:
+    usage = runner.get("usage")
+    if not isinstance(usage, dict) or not usage.get("total_tokens"):
+        return None
+    return usage
+
+
 def _recorded_usage(engagement: Path) -> dict[str, Any] | None:
     """Token usage recorded by the run that produced this engagement, when present.
 
@@ -74,17 +94,7 @@ def _recorded_usage(engagement: Path) -> dict[str, Any] | None:
     telemetry existed simply has none, and the report omits the metric rather than
     inventing one.
     """
-    results_path = engagement / "results.json"
-    if not results_path.is_file():
-        return None
-    try:
-        recorded = json.loads(results_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    usage = (recorded.get("runner") or {}).get("usage")
-    if not isinstance(usage, dict) or not usage.get("total_tokens"):
-        return None
-    return usage
+    return _usage_from_runner(_read_runner_results(engagement))
 
 
 def _usage_metric(
@@ -413,19 +423,10 @@ def score_engagement(
         "coverage": coverage,
         "methodology": methodology,
     }
-    duration_seconds = None
-    results_path = engagement / "results.json"
-    if results_path.is_file():
-        try:
-            duration_seconds = (
-                json.loads(results_path.read_text(encoding="utf-8")).get("runner") or {}
-            ).get(  # noqa: E501
-                "duration_seconds"
-            )
-        except (OSError, ValueError):
-            duration_seconds = None
+    runner_results = _read_runner_results(engagement)
+    duration_seconds = runner_results.get("duration_seconds")
     usage = _usage_metric(
-        _recorded_usage(engagement),
+        _usage_from_runner(runner_results),
         confirmed=len(confirmed),
         demonstrated=len(demonstrated_ids),
         duration_seconds=duration_seconds,
