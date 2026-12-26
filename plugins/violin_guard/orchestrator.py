@@ -18,6 +18,7 @@ from .core.commands.bash_ast import parse_bash_segments
 __all__ = [
     "discover_schema_families",
     "route_skill_for_family",
+    "schema_family_lanes",
 ]
 
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
@@ -276,3 +277,17 @@ def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
             }
         )
     return families
+
+
+def schema_family_lanes(eng_dir: str | Path) -> list[dict[str, Any]]:
+    """Untested OpenAPI path families as delegate lanes (``lane_id``/``family``/``op_count``)."""
+    return [
+        {
+            "lane_id": f"api-{fam['family']}",
+            "family": fam["family"],
+            "skill": fam["skill"],
+            "op_count": len(fam["untested_ops"]),
+        }
+        for fam in discover_schema_families(eng_dir)
+        if fam["untested_ops"]
+    ]

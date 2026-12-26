@@ -180,12 +180,11 @@ def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | N
         }
     if phase_value == "VULN_RESEARCH":
         from ..core.engagement import hypotheses as hyp_mod
-        from ..orchestrator import discover_schema_families
+        from ..orchestrator import schema_family_lanes
 
         untested = [
-            {"family": fam["family"], "skill": fam["skill"], "count": len(fam["untested_ops"])}
-            for fam in discover_schema_families(root)
-            if fam["untested_ops"]
+            {"family": lane["family"], "skill": lane["skill"], "count": lane["op_count"]}
+            for lane in schema_family_lanes(root)
         ]
         unresolved = [
             f"H-{item.id}"

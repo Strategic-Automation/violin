@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .engagement.hypothesis_record import normalize_hypothesis_id
-from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank
+from .schema_base import MAX_RECORD_BATCH_SIZE, non_blank_fields
 
 BOARD_LOG_PREFIXES: dict[str, str] = {
     "observation": "OBS-",
@@ -94,10 +94,7 @@ class ObservationLogEntryModel(_BoardLogEntryBase):
     source: str = Field(..., min_length=1, description="Source endpoint, command, or artifact")
     detail: str = Field(..., min_length=1, description="Factual observation detail")
 
-    @field_validator("source", "detail", mode="after")
-    @classmethod
-    def _require_non_blank(cls, value: str, info) -> str:
-        return require_non_blank(value, info.field_name or "field")
+    _require_non_blank = non_blank_fields("source", "detail")
 
 
 class ResearchLogEntryModel(_BoardLogEntryBase):
@@ -108,10 +105,7 @@ class ResearchLogEntryModel(_BoardLogEntryBase):
     source: str = Field(..., min_length=1, description="Advisory, NVD, or reference consulted")
     summary: str = Field(..., min_length=1, description="Truthful outcome and applicability")
 
-    @field_validator("topic", "source", "summary", mode="after")
-    @classmethod
-    def _require_non_blank(cls, value: str, info) -> str:
-        return require_non_blank(value, info.field_name or "field")
+    _require_non_blank = non_blank_fields("topic", "source", "summary")
 
 
 class DecoyTrailEntryModel(_BoardLogEntryBase):
@@ -122,10 +116,7 @@ class DecoyTrailEntryModel(_BoardLogEntryBase):
     why_killed: str = Field(..., min_length=1, description="Why the approach was ruled out")
     evidence: str = Field("", description="Optional supporting evidence path or outcome")
 
-    @field_validator("approach", "why_killed", mode="after")
-    @classmethod
-    def _require_non_blank(cls, value: str, info) -> str:
-        return require_non_blank(value, info.field_name or "field")
+    _require_non_blank = non_blank_fields("approach", "why_killed")
 
 
 BoardLogEntryModel = Annotated[
@@ -170,7 +161,4 @@ class RecordBoardLogArgsModel(BaseModel):
         ),
     )
 
-    @field_validator("eng_dir", mode="after")
-    @classmethod
-    def _validate_eng_dir(cls, value: str) -> str:
-        return require_non_blank(value, "eng_dir")
+    _validate_eng_dir = non_blank_fields("eng_dir")

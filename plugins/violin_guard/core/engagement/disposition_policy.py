@@ -388,22 +388,13 @@ def evaluate_dispositions(
         completed = sum(obligation in valid_names for obligation in normalized_obligations)
         total = len(normalized_obligations) + len(invalid_entries)
     else:
-        valid_count = sum(
-            not disposition_entry_errors(
-                name,
-                entry,
-                eng_dir=eng_dir,
-                require_corroboration=require_corroboration,
-            )
-            for name, entry in entries.items()
-        )
         if normalized_required:
             completed = sum(name in valid_names for name in normalized_required) + sum(
                 name not in normalized_required and name in valid_names for name in normalized_names
             )
             total = len(normalized_required) + len(normalized_names - normalized_required)
         else:
-            completed = valid_count
+            completed = len(valid_names)
             total = len(entries)
 
     return DispositionEvaluation(

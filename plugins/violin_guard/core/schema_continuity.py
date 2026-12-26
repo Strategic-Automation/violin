@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank, to_tool_schema
+from .schema_base import MAX_RECORD_BATCH_SIZE, non_blank_fields, to_tool_schema
 
 
 class RecordCheckpointArgsModel(BaseModel):
@@ -47,10 +47,7 @@ class RecordCheckpointArgsModel(BaseModel):
         description="Optional concurrency guard matching the current checkpoint revision",
     )
 
-    @field_validator("eng_dir", "summary", "next_action", mode="after")
-    @classmethod
-    def _require_non_blank(cls, value: str, info: ValidationInfo) -> str:
-        return require_non_blank(value, info.field_name or "field")
+    _require_non_blank = non_blank_fields("eng_dir", "summary", "next_action")
 
 
 RECORD_CHECKPOINT_SCHEMA = to_tool_schema(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationInfo, field_validator
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -16,6 +16,19 @@ def require_non_blank(value: str, field_name: str) -> str:
     if not value.strip():
         raise ValueError(f"{field_name} must be non-empty")
     return value
+
+
+def non_blank_fields(*fields: str) -> Any:
+    """Build a reusable pydantic ``after`` validator rejecting blank values on ``fields``.
+
+    The error message uses the field's own name (``<field> must be non-empty``) via
+    :func:`require_non_blank`, so it stays identical to a per-class validator.
+    """
+
+    def _check(value: str, info: ValidationInfo) -> str:
+        return require_non_blank(value, info.field_name or "field")
+
+    return field_validator(*fields, mode="after")(_check)
 
 
 def validate_args(model_cls: type[T], raw_args: dict[str, Any] | None, *, strict: bool = True) -> T:

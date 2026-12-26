@@ -356,18 +356,10 @@ def _attach_recommended_lanes(
         return
     try:
         from ..core.engagement.component_inventory import discover_component_lanes
-        from ..orchestrator import discover_schema_families
+        from ..orchestrator import schema_family_lanes
 
         root = Path(eng_dir)
-        lanes = [
-            {
-                "lane_id": f"api-{fam['family']}",
-                "skill": fam["skill"],
-                "op_count": len(fam["untested_ops"]),
-            }
-            for fam in discover_schema_families(root)
-            if fam["untested_ops"]
-        ]
+        lanes = schema_family_lanes(root)
         lanes.extend(discover_component_lanes(root))
     except Exception:
         return

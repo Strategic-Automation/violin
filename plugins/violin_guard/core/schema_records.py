@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank
+from .schema_base import MAX_RECORD_BATCH_SIZE, non_blank_fields
 
 
 class NegativeConfidenceModel(BaseModel):
@@ -146,7 +146,4 @@ class RecordDispositionsArgsModel(BaseModel):
         ),
     )
 
-    @field_validator("eng_dir", mode="after")
-    @classmethod
-    def _validate_eng_dir(cls, value: str) -> str:
-        return require_non_blank(value, "eng_dir")
+    _validate_eng_dir = non_blank_fields("eng_dir")

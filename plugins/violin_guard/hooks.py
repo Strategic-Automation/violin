@@ -153,6 +153,12 @@ _TARGET_TOOLS = {
 _BROWSER_TARGET_TOOLS = BROWSER_SCOPED_TOOLS
 
 
+def _evict_oldest(mapping: Any, cap: int) -> None:
+    """Drop oldest entries until ``mapping`` holds at most ``cap`` items."""
+    while len(mapping) > cap:
+        mapping.pop(next(iter(mapping)), None)
+
+
 def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, Any]) -> str | None:
     """Stop target/browser activity until an earlier-turn receipt is bound."""
     # Only the runtime-supplied session identity is trusted. A caller-supplied
@@ -303,11 +309,8 @@ def _pre_tool_call_hook(
             except Exception as exc:
                 return {"action": "block", "message": str(exc)}
             receipt_session = hook_session_id or metadata["session_id"]
-            if len(_EXECUTE_CODE_RECEIPTS) >= _MAX_EXECUTE_CODE_RECEIPTS:
-                oldest = next(iter(_EXECUTE_CODE_RECEIPTS), None)
-                if oldest is not None:
-                    _EXECUTE_CODE_RECEIPTS.pop(oldest, None)
             _EXECUTE_CODE_RECEIPTS[tool_call_id] = (receipt_session, str(receipt))
+            _evict_oldest(_EXECUTE_CODE_RECEIPTS, _MAX_EXECUTE_CODE_RECEIPTS)
         return None
     if tool_name != "terminal":
         return None
@@ -318,11 +321,8 @@ def _pre_tool_call_hook(
 def _record_execute_code_failure_locked(tool_call_id: str, message: str) -> None:
     """Record an execute_code audit failure while holding _EXECUTE_CODE_RECEIPTS_LOCK."""
     key = tool_call_id or "<missing>"
-    if len(_EXECUTE_CODE_AUDIT_FAILURES) >= _MAX_EXECUTE_CODE_AUDIT_FAILURES:
-        oldest = next(iter(_EXECUTE_CODE_AUDIT_FAILURES), None)
-        if oldest is not None:
-            _EXECUTE_CODE_AUDIT_FAILURES.pop(oldest, None)
     _EXECUTE_CODE_AUDIT_FAILURES[key] = message
+    _evict_oldest(_EXECUTE_CODE_AUDIT_FAILURES, _MAX_EXECUTE_CODE_AUDIT_FAILURES)
 
 
 def _record_execute_code_failure(tool_call_id: str, message: str) -> None:
@@ -374,8 +374,7 @@ def _finalize_execute_code(
     with _EXECUTE_CODE_RECEIPTS_LOCK:
         _EXECUTE_CODE_FINALIZED[tool_call_id] = None
         _EXECUTE_CODE_FINALIZED.move_to_end(tool_call_id)
-        while len(_EXECUTE_CODE_FINALIZED) > _MAX_EXECUTE_CODE_AUDIT_FAILURES:
-            _EXECUTE_CODE_FINALIZED.popitem(last=False)
+        _evict_oldest(_EXECUTE_CODE_FINALIZED, _MAX_EXECUTE_CODE_AUDIT_FAILURES)
 
 
 def _post_tool_call_hook(

@@ -12,7 +12,7 @@ from ..core.skills.skill_policy import (
     _normalize,
     _vulnerability_class_suggestion,
 )
-from .schema_base import MAX_RECORD_BATCH_SIZE, require_non_blank
+from .schema_base import MAX_RECORD_BATCH_SIZE, non_blank_fields
 from .schema_records import NegativeConfidenceModel
 
 
@@ -284,10 +284,7 @@ class RecordHypothesisArgsModel(HypothesisBatchItemModel):
         ),
     )
 
-    @field_validator("eng_dir", mode="after")
-    @classmethod
-    def _validate_eng_dir(cls, value: str) -> str:
-        return require_non_blank(value, "eng_dir")
+    _validate_eng_dir = non_blank_fields("eng_dir")
 
     @model_validator(mode="after")
     def _validate_single_or_batch(self) -> RecordHypothesisArgsModel:
