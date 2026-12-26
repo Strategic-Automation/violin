@@ -22,6 +22,12 @@ def _write_components(eng: Path, rows: list[dict[str, str]]) -> Path:
     return path
 
 
+def _write_openapi(eng: Path, paths: dict[str, object]) -> None:
+    spec = eng / "evidence" / "recon" / "openapi.json"
+    spec.parent.mkdir(parents=True, exist_ok=True)
+    spec.write_text(json.dumps({"paths": paths}), encoding="utf-8")
+
+
 def test_read_component_inventory_dedupes_and_validates_layers(tmp_path: Path) -> None:
     path = _write_components(
         tmp_path,
@@ -133,3 +139,80 @@ def test_component_tested_requires_explicit_result_disposition(tmp_path: Path) -
         eng_dir=tmp_path,
     )
     assert positive_ok == ()
+
+
+def test_openapi_apps_drop_redundant_api_component_lanes(tmp_path: Path) -> None:
+    _write_components(
+        tmp_path,
+        [
+            {"layer": "api", "name": "graphql"},
+            {"layer": "worker", "name": "ingest"},
+            {"layer": "auth", "name": "sessions"},
+        ],
+    )
+    _write_openapi(tmp_path, {"/api/v1/admin/users": {"get": {}}})
+
+    payload: dict[str, object] = {}
+    _attach_recommended_lanes(payload, str(tmp_path), "VULN_RESEARCH")
+    lanes = payload["recommended_lanes"]
+
+    assert any(lane["lane_id"] == "api-admin" for lane in lanes)
+    assert not any(lane.get("layer") == "api" for lane in lanes)
+    assert {lane["lane_id"] for lane in lanes if lane.get("layer")} == {
+        "component-worker-ingest",
+        "component-auth-sessions",
+    }
+
+
+def test_non_openapi_apps_keep_api_component_lanes(tmp_path: Path) -> None:
+    _write_components(tmp_path, [{"layer": "api", "name": "graphql"}])
+
+    payload: dict[str, object] = {}
+    _attach_recommended_lanes(payload, str(tmp_path), "VULN_RESEARCH")
+
+    assert [lane["lane_id"] for lane in payload["recommended_lanes"]] == ["component-api-graphql"]
+
+
+def test_plain_start_transition_runs_phase_exit_gate_once(tmp_path: Path, monkeypatch) -> None:
+    from plugins.violin_guard.core.engagement import bootstrap, state
+    from plugins.violin_guard.core.skills.skill_receipts import SkillViewResult
+    from plugins.violin_guard.handlers import ptt_handlers
+
+    class _ReadyAdapter:
+        def view(self, *_args, **_kwargs) -> SkillViewResult:
+            return SkillViewResult(True, "skill-content")
+
+    monkeypatch.setattr(ptt_handlers, "HermesSkillViewAdapter", _ReadyAdapter)
+
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    state.record_session_id(eng, "phase-exit-once")
+    (eng / "state" / "ptt.md").write_text(
+        "## Phase: RECON\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-001 | [~] | Active | pentest | x |\n"
+        "| PT-002 | [ ] | Next | pentest | y |\n",
+        encoding="utf-8",
+    )
+
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        ptt_handlers,
+        "_validate_phase_exit",
+        lambda _eng, tid, status: calls.append((str(tid), status)),
+    )
+
+    args = {
+        "eng_dir": str(eng),
+        "id": "PT-002",
+        "status": "[~]",
+        "skill": "pentest",
+        "technique": "recon-enumeration",
+        "note": "start next",
+    }
+    ptt_handlers.handle_record_ptt(dict(args))  # prime skill delivery
+    calls.clear()
+    resp = json.loads(ptt_handlers.handle_record_ptt(dict(args)))
+
+    assert resp["status"] == "ok" and resp["task_started"] is True
+    # The supersession gate runs once (in-lock), not on the discarded pre-lock pass.
+    assert calls == [("PT-001", "[x]")]

@@ -23,14 +23,39 @@ COLUMNS = (
 )
 
 
+def readonly_connection(path: Path) -> sqlite3.Connection | None:
+    """Open ``path`` read-only, or None when it is missing or unreadable.
+
+    ``uri=True`` with ``mode=ro`` is the only way to force a read-only handle: it
+    refuses to create the file or honour an inherited writable mode.
+    """
+    if not path.is_file():
+        return None
+    try:
+        return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+
+
+def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    """Names of ``table``'s columns, or an empty set when the table does not exist."""
+    try:
+        return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
+    except sqlite3.Error:
+        return set()
+
+
 def collect_usage(home: Path, started_at: float) -> dict:
     sessions = []
     for path in sorted(home.rglob("state.db")):
         if path.is_symlink():
             continue
-        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        db = readonly_connection(path)
+        if db is None:
+            continue
+        try:
             db.row_factory = sqlite3.Row
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
+            columns = table_columns(db, "sessions")
             if not set(COLUMNS) <= columns:
                 continue
             rows = db.execute(
@@ -40,6 +65,8 @@ def collect_usage(home: Path, started_at: float) -> dict:
             sessions.extend(
                 {"database": path.relative_to(home).as_posix(), **dict(row)} for row in rows
             )
+        finally:
+            db.close()
     billable = [row for row in sessions if row["api_call_count"]]
     actual_known = bool(billable) and all(row["actual_cost_usd"] is not None for row in billable)
     estimated_known = bool(billable) and all(

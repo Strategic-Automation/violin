@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import yaml
+from _util import git_output
 
 # Configure an ephemeral per-run HMAC key BEFORE importing plugins.violin_guard so
 # receipt_integrity seals receipts with HMAC-SHA256 and pops the key from os.environ.
@@ -291,27 +292,13 @@ def _write_lf(path: Path, text: str) -> None:
 
 
 def _git_metadata(repo_root: Path) -> tuple[str, str]:
-    try:
-        commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        dirty = bool(
-            subprocess.run(
-                ["git", "status", "--porcelain"],
-                cwd=repo_root,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-        )
-        note = "clean working tree" if not dirty else "dirty working tree at generation time"
-        return commit, note
-    except (OSError, subprocess.CalledProcessError):
+    commit_raw = git_output(["rev-parse", "HEAD"], cwd=repo_root)
+    dirty_raw = git_output(["status", "--porcelain"], cwd=repo_root)
+    if commit_raw is None or dirty_raw is None:
         return "unknown", "git metadata unavailable"
+    commit = commit_raw.decode("utf-8", "replace").strip()
+    note = "dirty working tree at generation time" if dirty_raw.strip() else "clean working tree"
+    return commit, note
 
 
 def _project_contract(repo_root: Path) -> tuple[str, str, str]:

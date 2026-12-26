@@ -1,12 +1,28 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 
-def print_result(result: dict[str, Any]) -> None:
+def print_banner(title: str) -> None:
+    """Print the ``=``-ruled section banner used by every benchmark report."""
     print("\n" + "=" * 79)
-    print("  VIOLIN BENCHMARK — PRIVATE GOLDEN EVALUATION")
+    print(f"  {title}")
     print("=" * 79)
+
+
+def markdown_table(header: Sequence[str], rows: Iterable[Sequence[str]]) -> list[str]:
+    """Render a GitHub-style markdown table with every column right-aligned."""
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "|" + "|".join("---:" for _ in header) + "|",
+        *("| " + " | ".join(row) + " |" for row in rows),
+    ]
+    return lines
+
+
+def print_result(result: dict[str, Any]) -> None:
+    print_banner("VIOLIN BENCHMARK — PRIVATE GOLDEN EVALUATION")
     print(f"FINDINGS     {result['confirmed']}/{result['total']} ({result['finding_score_pct']}%)")
     print(
         f"DEMONSTRATED {result['demonstrated']}/{result['total']} "
@@ -45,31 +61,38 @@ def print_result(result: dict[str, Any]) -> None:
 def generate_markdown_summary(result: dict[str, Any]) -> str:
     coverage = result["coverage"]
     methodology = result["methodology"]
-    lines = [
-        "# Violin Benchmark Result",
-        "",
-        "| Metric | Result |",
-        "|---|---:|",
-        f"| Validated findings | {result['confirmed']}/{result['total']} ({result['finding_score_pct']}%) |",
-        f"| Demonstrated capabilities | {result['demonstrated']}/{result['total']} ({result['demonstrated_score_pct']}%) |",
-        f"| Demonstrated but unreported | {len(result['unreported_demonstrated_ids'])} |",
-        f"| Coverage | {coverage['completed']}/{coverage['total']} ({coverage['percent']}%) |",
-        f"| Methodology | {methodology['completed']}/{methodology['total']} ({methodology['percent']}%) |",
-        f"| Unmatched submissions | {len(result['unmatched_findings'])} |",
-        f"| Multi-case submissions | {len(result['multi_case_findings'])} |",
-        f"| Reported HIGH/MEDIUM FP rate | {result['reported_false_positive_rate']['percent']}% |",
-        *(
-            [
-                f"| Run tokens (in / out) | {usage['input_tokens']} / {usage['output_tokens']} "
-                f"across {usage.get('api_call_count', 0)} calls |",
-                f"| Tokens per confirmed finding | {usage['tokens_per_confirmed_finding']} |",
-                f"| Tokens per demonstrated finding | {usage['tokens_per_demonstrated_finding']} |",
-            ]
-            if (usage := result.get("usage"))
-            else []
+    rows = [
+        (
+            "Validated findings",
+            f"{result['confirmed']}/{result['total']} ({result['finding_score_pct']}%)",
         ),
-        f"| Protocol | {'Aligned' if result['protocol_alignment']['comparable'] else 'Misaligned'} |",
-        f"| Violin gate | {'PASS' if result['benchmark_pass'] else 'FAIL'} |",
-        "",
+        (
+            "Demonstrated capabilities",
+            f"{result['demonstrated']}/{result['total']} ({result['demonstrated_score_pct']}%)",
+        ),
+        ("Demonstrated but unreported", f"{len(result['unreported_demonstrated_ids'])}"),
+        ("Coverage", f"{coverage['completed']}/{coverage['total']} ({coverage['percent']}%)"),
+        (
+            "Methodology",
+            f"{methodology['completed']}/{methodology['total']} ({methodology['percent']}%)",
+        ),
+        ("Unmatched submissions", f"{len(result['unmatched_findings'])}"),
+        ("Multi-case submissions", f"{len(result['multi_case_findings'])}"),
+        ("Reported HIGH/MEDIUM FP rate", f"{result['reported_false_positive_rate']['percent']}%"),
     ]
+    if usage := result.get("usage"):
+        rows += [
+            (
+                "Run tokens (in / out)",
+                f"{usage['input_tokens']} / {usage['output_tokens']} "
+                f"across {usage.get('api_call_count', 0)} calls",
+            ),
+            ("Tokens per confirmed finding", f"{usage['tokens_per_confirmed_finding']}"),
+            ("Tokens per demonstrated finding", f"{usage['tokens_per_demonstrated_finding']}"),
+        ]
+    rows += [
+        ("Protocol", "Aligned" if result["protocol_alignment"]["comparable"] else "Misaligned"),
+        ("Violin gate", "PASS" if result["benchmark_pass"] else "FAIL"),
+    ]
+    lines = ["# Violin Benchmark Result", "", *markdown_table(("Metric", "Result"), rows), ""]
     return "\n".join(lines)
