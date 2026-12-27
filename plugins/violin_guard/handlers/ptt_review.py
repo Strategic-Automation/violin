@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .. import hook_session_state as _session_state
 from ..core.engagement import hypotheses, ptt, state, storage
 from ..core.engagement.openapi_inventory import schema_family_lanes
 from ..core.engagement.phases import requires_hypothesis
@@ -145,6 +146,7 @@ def _handle_review_batch_skill_reservation(
     args: dict[str, Any],
     skill: str,
     *,
+    session_id: str | None = None,
     delivered_skill_out: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """Handle an optional explicit review-skill reservation."""
@@ -163,6 +165,7 @@ def _handle_review_batch_skill_reservation(
         phase="REPORTING" if skill == "fp-check" else phase.value,
         task_id=task_id,
         session_fallback="review",
+        session_id=session_id,
         extra_fields={"released": False},
         adapter_cls=HermesSkillViewAdapter,
         tool_name="violin_review_batch",
@@ -404,7 +407,27 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
     eng_dir = str(args.get("eng_dir") or "").strip()
     if not eng_dir:
         raise ValueError("eng_dir is required")
-    lane_id = _resolve_lane_id(args, kwargs)
+    trusted_session = str(kwargs.get("session_id") or "").strip()
+    try:
+        is_child = _session_state.check_delegated_child(eng_dir, trusted_session)
+        lane_id = _resolve_lane_id(args, kwargs)
+    except ValueError as exc:
+        return _json(
+            "blocked",
+            released=False,
+            error=f"session lineage state is corrupt or unreadable: {exc}",
+            next_action="Repair state/sessions.json and retry violin_review_batch",
+        )
+    if is_child and lane_id == state.DEFAULT_LANE:
+        return _json(
+            "refused",
+            released=False,
+            error=(
+                "delegated child callers with lane_id='default' cannot review batches; "
+                "a specific non-default lane is required"
+            ),
+            next_action="Retry from a delegated child registered with a non-default lane_id",
+        )
     engagement = _eng_path(eng_dir)
     review_lock = engagement / "state" / "review-batch.json"
     try:
@@ -424,8 +447,21 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
                     released=True,
                     message="nothing pending",
                 )
+            requested_status = str(args.get("status") or "[~]").strip()
+            if (is_child or lane_id != state.DEFAULT_LANE) and requested_status != "[~]":
+                return _json(
+                    "refused",
+                    released=False,
+                    error=(
+                        "delegated child lanes cannot close or block the parent PTT task; "
+                        "pass status='[~]' to refresh lane sync credit and return findings to the orchestrator"
+                    ),
+                    next_action=(
+                        "Retry violin_review_batch with status='[~]' to refresh lane sync credit "
+                        "and return findings to the orchestrator."
+                    ),
+                )
             task_id = str(pending.get("ptt_task_id") or "").strip()
-            trusted_session = str(kwargs.get("session_id") or "").strip()
             binding = (
                 get_binding(engagement, task_id, session_id=trusted_session) if task_id else None
             )
@@ -454,7 +490,12 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
             delivered_skill: dict[str, Any] = {}
             if skill:
                 args, early_response = _handle_review_batch_skill_reservation(
-                    engagement, pending, args, review_skill, delivered_skill_out=delivered_skill
+                    engagement,
+                    pending,
+                    args,
+                    review_skill,
+                    session_id=trusted_session or None,
+                    delivered_skill_out=delivered_skill,
                 )
                 if early_response is not None:
                     return early_response

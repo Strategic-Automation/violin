@@ -663,3 +663,221 @@ def test_child_default_lane_evidence_outputs_fail_closed(
     )
     assert burst_out["status"] == "execution_failed"
     assert "delegated child" in burst_out["error"]
+
+    # Empty evidence_outputs must ALSO fail closed for a child on lane_id='default'.
+    exec_empty = json.loads(
+        exec_handlers.handle_exec(
+            {
+                "eng_dir": str(eng),
+                "phase": "TESTING",
+                "command": "curl -isS http://10.10.10.10/a",
+                "evidence_outputs": [],
+            },
+            session_id="c-def",
+        )
+    )
+    assert exec_empty["status"] == "execution_failed"
+    assert "default" in exec_empty["error"]
+
+    burst_empty = json.loads(
+        exec_handlers.handle_exec_burst(
+            {
+                "eng_dir": str(eng),
+                "phase": "TESTING",
+                "commands": ["curl -isS http://10.10.10.10/a"],
+                "evidence_outputs": [],
+            },
+            session_id="c-def",
+        )
+    )
+    assert burst_empty["status"] == "execution_failed"
+    assert "default" in burst_empty["error"]
+
+
+@pytest.mark.parametrize("bad_lane", ["default", "", "   ", ".", "..", "a/b", "a\\b", "a:b"])
+def test_subagent_start_rejects_invalid_lane_ids_without_persisting(
+    tmp_path: Path, bad_lane: str
+) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    hooks._record_session_engagement("parent-bad-lane", str(eng))
+    hooks._subagent_start_hook(
+        parent_session_id="parent-bad-lane",
+        child_session_id="child-bad-lane",
+        lane_id=bad_lane,
+    )
+    assert sessions.get_session(eng, "child-bad-lane") is None
+    assert runtime.list_active_lanes(eng) == []
+
+
+def test_subagent_start_enforces_cap_and_rolls_back_lane_on_session_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    (eng / "scope" / "scope.yaml").write_text(
+        "delegation:\n  max_concurrent_children: 1\n", encoding="utf-8"
+    )
+    hooks._record_session_engagement("p-race", str(eng))
+    hooks._subagent_start_hook(
+        parent_session_id="p-race",
+        child_session_id="c-race-1",
+        lane_id="lane-race-1",
+    )
+    assert sessions.is_child_session(eng, "c-race-1")
+    # Second distinct child is rejected at cap (1/1) under workflow_lock.
+    hooks._subagent_start_hook(
+        parent_session_id="p-race",
+        child_session_id="c-race-2",
+        lane_id="lane-race-2",
+    )
+    assert sessions.get_session(eng, "c-race-2") is None
+    assert runtime.get_lane(eng, "lane-race-2") is None
+
+    # Idempotent re-entry for the same active child succeeds without double-counting.
+    hooks._subagent_start_hook(
+        parent_session_id="p-race",
+        child_session_id="c-race-1",
+        lane_id="lane-race-1",
+    )
+    assert runtime.get_lane(eng, "lane-race-1")["status"] == "active"
+
+    # Rollback stops the newly registered lane if register_child_session raises.
+    (eng / "scope" / "scope.yaml").write_text(
+        "delegation:\n  max_concurrent_children: 4\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        sessions,
+        "register_child_session",
+        lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("lineage failure")),
+    )
+    hooks._subagent_start_hook(
+        parent_session_id="p-race",
+        child_session_id="c-rollback",
+        lane_id="lane-rollback",
+    )
+    rolled = runtime.get_lane(eng, "lane-rollback")
+    assert rolled is not None and rolled["status"] == "stopped"
+
+
+def test_delegate_task_hardening_against_spoof_rotation_nontlist_and_bad_cap(
+    tmp_path: Path,
+) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    hooks._record_session_engagement("parent-orig", str(eng))
+    hooks._record_session_engagement("parent-rotated", str(eng))
+
+    # Control actions cannot smuggle spawn keys.
+    for payload in (
+        {"action": "list", "tasks": [{"goal": "x"}] * 6},
+        {"action": "list", "goal": "smuggled"},
+        {"action": "stop", "context": "smuggled"},
+        {"action": "list", "tasks": []},
+    ):
+        res = hooks._pre_tool_call_hook("delegate_task", payload, session_id="parent-orig")
+        assert res is not None and res["action"] == "block", payload
+
+    # Non-list tasks (e.g. JSON string or tuple) fail closed.
+    for bad_tasks in ('[{"goal":"a"}]', ({"goal": "a"},), {"goal": "a"}, 3):
+        res = hooks._pre_tool_call_hook(
+            "delegate_task", {"tasks": bad_tasks}, session_id="parent-orig"
+        )
+        assert res is not None and res["action"] == "block", bad_tasks
+
+    # Invalid delegation.max_concurrent_children fails closed.
+    scope_path = eng / "scope" / "scope.yaml"
+    for bad_cap in ("0", "-1", "true", '"2"'):
+        scope_path.write_text(
+            f"delegation:\n  max_concurrent_children: {bad_cap}\n", encoding="utf-8"
+        )
+        res = hooks._pre_tool_call_hook("delegate_task", {"goal": "a"}, session_id="parent-orig")
+        assert res is not None and res["action"] == "block", bad_cap
+
+    # Parent session rotation cannot reset the engagement-wide active child cap.
+    scope_path.write_text("delegation:\n  max_concurrent_children: 4\n", encoding="utf-8")
+    for idx in range(4):
+        sessions.register_child_session(
+            eng,
+            parent_session_id="parent-orig",
+            child_session_id=f"c-rot-{idx}",
+            lane_id=f"lane-rot-{idx}",
+            lane_phase="TESTING",
+        )
+    rotated_res = hooks._pre_tool_call_hook(
+        "delegate_task", {"goal": "bypass"}, session_id="parent-rotated"
+    )
+    assert rotated_res is not None and rotated_res["action"] == "block"
+
+
+def test_delegation_provider_survives_type_error_and_lists_exec_control_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_pkg = types.ModuleType("agent")
+    fake_mod = types.ModuleType("agent.delegation_provider")
+
+    class _BaseNeedsArg:
+        def __init__(self, required_arg: str) -> None:
+            self.required_arg = required_arg
+
+    class _CtxOk:
+        def register_delegation_provider(self, _provider: object) -> None:
+            return None
+
+    fake_mod.DelegationProvider = _BaseNeedsArg  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "agent", fake_pkg)
+    monkeypatch.setitem(sys.modules, "agent.delegation_provider", fake_mod)
+    assert register_violin_delegation_provider(_CtxOk()) is False
+
+    class _BaseOk:
+        pass
+
+    class _CtxTypeError:
+        def register_delegation_provider(self, _provider: object) -> None:
+            raise TypeError("unexpected provider signature")
+
+    fake_mod.DelegationProvider = _BaseOk  # type: ignore[attr-defined]
+    assert register_violin_delegation_provider(_CtxTypeError()) is False
+
+    captured: list[object] = []
+
+    class _CtxCapture:
+        def register_delegation_provider(self, provider: object) -> None:
+            captured.append(provider)
+
+    assert register_violin_delegation_provider(_CtxCapture()) is True
+    instructions = captured[0].route_task({"lane_id": "a"}, {})["instructions"]
+    assert "violin_exec_status" in instructions
+    assert "violin_exec_cancel" in instructions
+
+
+def test_tick_turn_once_retries_after_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    sid = "sess-tick-retry"
+    tid = "turn-retry-1"
+    hooks._record_session_engagement(sid, str(eng))
+    before = runtime.read_counts(eng)["messages"]
+
+    real_tick = hooks.state.tick_message
+    attempts = 0
+
+    def flaky_tick(eng_dir: str) -> int:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError("transient lock error")
+        return real_tick(eng_dir)
+
+    monkeypatch.setattr(hooks.state, "tick_message", flaky_tick)
+    hooks._post_tool_call_hook("violin_status", {}, "{}", session_id=sid, turn_id=tid)
+    assert runtime.read_counts(eng)["messages"] == before
+
+    # Retry on the same (session_id, turn_id) succeeds because the failed tick was released.
+    hooks._post_tool_call_hook("violin_status", {}, "{}", session_id=sid, turn_id=tid)
+    assert runtime.read_counts(eng)["messages"] == before + 1
+    # Subsequent call on the same turn stays deduplicated.
+    hooks._post_tool_call_hook("violin_status", {}, "{}", session_id=sid, turn_id=tid)
+    assert runtime.read_counts(eng)["messages"] == before + 1

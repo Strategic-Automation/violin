@@ -400,6 +400,16 @@ def register_lane(
                 updated_at=now,
             )
         else:
+            if (
+                existing.status == "active"
+                and existing.session_id
+                and session_id
+                and existing.session_id != session_id
+            ):
+                raise ValueError(
+                    f"active lane {lane!r} is already owned by session {existing.session_id!r}; "
+                    f"cannot reassign to {session_id!r}"
+                )
             entry = existing.model_copy(
                 update={
                     "session_id": session_id or existing.session_id,

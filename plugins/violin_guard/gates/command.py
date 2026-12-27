@@ -188,6 +188,12 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         active_task = ptt.resolve_lane_task(eng_dir, lane_id, tasks=parsed_tasks)
         if active_task is not None:
             result.infos.append(f"active PTT task: {active_task.id}")
+        elif args.account_sync:
+            result.add_error(
+                f"no active PTT task could be resolved for lane {lane_id!r} "
+                f"(PTT active task: {ptt_validation.active_task}); ensure the lane is "
+                "registered and owns an active [~] task before executing target commands"
+            )
         else:
             result.infos.append(f"active PTT task: {ptt_validation.active_task}")
         if active_task and not ptt.task_matches_phase(active_task, phase):

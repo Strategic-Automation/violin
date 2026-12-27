@@ -285,6 +285,15 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
     caller_is_child = _session_state.check_delegated_child(
         args.get("eng_dir", ""), trusted_session or ""
     )
+    if caller_is_child and caller_lane == state.DEFAULT_LANE:
+        return _json(
+            "execution_failed",
+            executed=False,
+            error=(
+                "delegated child callers with lane_id='default' are refused; "
+                "a specific non-default lane is required"
+            ),
+        )
     caller_lane_phase = _resolve_caller_lane_phase(
         args.get("eng_dir", ""), trusted_session, caller_lane
     )
@@ -1285,6 +1294,15 @@ def handle_exec_burst(args: dict, **kwargs):
     trusted_session = str(kwargs.get("session_id") or "").strip() or None
     caller_lane = sessions.lane_for_session(eng_dir, trusted_session or "")
     caller_is_child = _session_state.check_delegated_child(eng_dir, trusted_session or "")
+    if caller_is_child and caller_lane == state.DEFAULT_LANE:
+        return _json(
+            "execution_failed",
+            executed=0,
+            error=(
+                "delegated child callers with lane_id='default' are refused; "
+                "a specific non-default lane is required"
+            ),
+        )
     caller_lane_phase = _resolve_caller_lane_phase(eng_dir, trusted_session, caller_lane)
     active_task = ptt.resolve_lane_task(_eng_path(eng_dir), caller_lane)
     active_task_id = active_task.id if active_task else ""

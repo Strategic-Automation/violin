@@ -2,20 +2,23 @@
 
 Everything Hermes-specific is lazy-imported and feature-detected via
 ``callable(getattr(ctx, "register_delegation_provider", None))`` so Violin Guard
-and ``check-release`` run standalone when Hermes ``<0.22.5`` or absent.
+and ``check-release`` run standalone when Hermes is older than ``>=1.0.8`` or absent.
 """
 
 from __future__ import annotations
 
 import importlib
+import logging
 from typing import Any
 
+_LOGGER = logging.getLogger(__name__)
 _CHILD_TOOLSETS: tuple[str, ...] = ("file", "web", "violin_guard")
 
 # Byte-identical across sibling lanes to maximize prompt_caching hits.
 _CACHED_CHILD_INSTRUCTIONS = (
     "You are a scoped Violin child lane. Work strictly within your assigned lane using "
-    "violin_exec / violin_exec_burst / violin_review_batch / violin_status / violin_target "
+    "violin_exec / violin_exec_burst / violin_exec_status / violin_exec_cancel / "
+    "violin_review_batch / violin_status / violin_target "
     "and read-only file/web tools. Write evidence only under your lane directory "
     "evidence/<phase>/<lane_id>/; never modify orchestrator state files, never spawn "
     "sub-agents, and never call terminal, clarify, code_execution, vision, todo, or skills.\n"
@@ -31,7 +34,8 @@ def register_violin_delegation_provider(ctx: Any) -> bool:
     """Register Violin's ``DelegationProvider`` if supported by the host Hermes runtime.
 
     Returns ``False`` cleanly when ``ctx.register_delegation_provider`` is absent
-    or when ``agent.delegation_provider`` cannot be imported (e.g. Hermes ``<0.22.5``).
+    or when ``agent.delegation_provider`` cannot be imported (e.g. Hermes older
+    than ``>=1.0.8``).
     """
     register_fn = getattr(ctx, "register_delegation_provider", None)
     if not callable(register_fn):
@@ -55,7 +59,12 @@ def register_violin_delegation_provider(ctx: Any) -> bool:
                 "instructions": _CACHED_CHILD_INSTRUCTIONS,
             }
 
-    register_fn(ViolinDelegationProvider())
+    try:
+        provider = ViolinDelegationProvider()
+        register_fn(provider)
+    except TypeError as exc:
+        _LOGGER.warning("failed to register ViolinDelegationProvider: %s", exc)
+        return False
     return True
 
 

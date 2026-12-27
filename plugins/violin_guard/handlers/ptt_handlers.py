@@ -80,6 +80,17 @@ def _start_ptt_task_payload(
     active = ptt.resolve_lane_task(resolved_dir, state.DEFAULT_LANE, tasks=tasks)
     updates = {task_id: (status, note)}
     if active and active.id != task_id:
+        owning_lanes = [
+            str(lane.get("lane_id") or "")
+            for lane in state.list_active_lanes(resolved_dir)
+            if str(lane.get("task_id") or "") == active.id
+        ]
+        if owning_lanes:
+            raise ValueError(
+                f"cannot auto-supersede active PTT task {active.id!r} because it is owned by "
+                f"active child lane(s) {', '.join(owning_lanes)}; wait for or stop the active "
+                "child lane(s) first"
+            )
         if state.has_pending_sync(resolved_dir):
             raise ValueError("an active PTT task already exists; review its pending batch first")
         if not phase_exit_validated:

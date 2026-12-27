@@ -417,17 +417,20 @@ def record_binding_turn(
     api_request_id: str = "",
     session_id: str | None = None,
 ) -> None:
-    """Associate a binding commit with its model call."""
+    """Associate a binding commit with its model call for the owning session only."""
 
-    if not turn_id and not api_request_id:
+    sid = str(session_id or "").strip()
+    if not sid or (not turn_id and not api_request_id):
         return
 
     def record(data: dict[str, Any]) -> None:
         bindings = data["bindings"]
-        binding = bindings.get(f"{task_id}::{session_id}") if session_id else None
+        binding = bindings.get(f"{task_id}::{sid}")
         if binding is None:
-            binding = bindings.get(task_id)
-        if binding:
+            candidate = bindings.get(task_id)
+            if isinstance(candidate, dict) and str(candidate.get("session_id") or "") == sid:
+                binding = candidate
+        if isinstance(binding, dict) and str(binding.get("session_id") or "") == sid:
             binding["bound_turn_id"] = turn_id
             binding["bound_api_request_id"] = api_request_id
             binding["bound_at"] = _now()

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+from plugins.violin_guard import hooks
 from plugins.violin_guard.core.engagement import (
     bootstrap,
     continuity,
@@ -19,7 +20,7 @@ from plugins.violin_guard.core.engagement import (
 from plugins.violin_guard.core.evidence import history
 from plugins.violin_guard.core.skills import skill_policy, skill_receipt_store, skill_receipts
 from plugins.violin_guard.gates import command
-from plugins.violin_guard.handlers import target_handlers
+from plugins.violin_guard.handlers import ptt_handlers, ptt_review, target_handlers
 from plugins.violin_guard.handlers.ptt_review import handle_review_batch
 
 
@@ -396,3 +397,239 @@ def test_child_review_batch_succeeds_alongside_unowned_default_task(
     assert ok["status"] == "ok", ok
     assert not state.has_pending_sync(eng, lane_id=lane_id)
     assert state.has_pending_sync(eng)
+
+
+def test_record_binding_turn_never_clobbers_other_session_binding(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10", session_id="parent-s1") == 0
+    skill_name = skill_policy.resolve_skill_route("TESTING").selected or "pentest"
+    content = "binding skill content"
+    digest = skill_receipts.skill_content_digest(content)
+    res = skill_receipts.prepare_delivery(
+        eng, session_id="parent-s1", skill=skill_name, content_digest=digest, phase="TESTING"
+    )
+    skill_receipts.complete_delivery(
+        eng, res, skill_receipts.SkillViewResult(ready=True, content=content)
+    )
+    skill_receipts.bind_task(eng, task_id="PT-1", delivery_id=res.id, technique="parent-tech")
+    sessions.register_child_session(
+        eng, parent_session_id="parent-s1", child_session_id="unpinned-child", lane_id="lane-x"
+    )
+
+    for bad_sid in (None, "", "   ", "unpinned-child", "unrelated-session"):
+        skill_receipts.record_binding_turn(
+            eng,
+            task_id="PT-1",
+            turn_id="turn-child",
+            api_request_id="req-child",
+            session_id=bad_sid,
+        )
+    parent_binding = skill_receipts.get_binding(eng, "PT-1", session_id="parent-s1")
+    assert parent_binding is not None
+    assert "bound_turn_id" not in parent_binding
+    assert "bound_api_request_id" not in parent_binding
+
+    # Owning session DOES update its own binding.
+    skill_receipts.record_binding_turn(
+        eng,
+        task_id="PT-1",
+        turn_id="turn-parent",
+        api_request_id="req-parent",
+        session_id="parent-s1",
+    )
+    updated = skill_receipts.get_binding(eng, "PT-1", session_id="parent-s1")
+    assert updated["bound_turn_id"] == "turn-parent"
+    assert updated["bound_api_request_id"] == "req-parent"
+
+
+def test_child_review_batch_default_lane_and_fp_check_refused_before_mutation(
+    seeded_child_lane_pending_batch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eng, child_sid, _lane_id, task_id = seeded_child_lane_pending_batch
+    skills_path = eng / "state" / "skills.json"
+    skills_before = skills_path.read_bytes()
+
+    # 1. Child with status='[x]' and skill='fp-check' is refused BEFORE reserving any skill view.
+    reserve_called = False
+
+    def fail_if_called(*_a, **_kw):
+        nonlocal reserve_called
+        reserve_called = True
+        raise AssertionError("skill reservation must not run before child status refusal")
+
+    monkeypatch.setattr(ptt_review, "_handle_review_batch_skill_reservation", fail_if_called)
+    refused = json.loads(
+        handle_review_batch(
+            {
+                "eng_dir": str(eng),
+                "id": task_id,
+                "status": "[x]",
+                "skill": "fp-check",
+                "note": "attempt close",
+            },
+            session_id=child_sid,
+        )
+    )
+    assert refused["status"] == "refused"
+    assert reserve_called is False
+    assert skills_path.read_bytes() == skills_before
+
+    # 2. Child on status='[~]' passes session_id=trusted_session into skill reservation.
+    seen_session_ids: list[str | None] = []
+
+    def capture_reservation(
+        engagement, pending, args, skill, *, session_id=None, delivered_skill_out=None
+    ):
+        seen_session_ids.append(session_id)
+        return args, None
+
+    monkeypatch.setattr(ptt_review, "_handle_review_batch_skill_reservation", capture_reservation)
+    ok = json.loads(
+        handle_review_batch(
+            {
+                "eng_dir": str(eng),
+                "id": task_id,
+                "status": "[~]",
+                "skill": "fp-check",
+                "note": "child fp check",
+            },
+            session_id=child_sid,
+        )
+    )
+    assert ok["status"] == "ok", ok
+    assert seen_session_ids == [child_sid]
+
+    # 3. Child with lane_id='default' is refused fail-closed in handle_review_batch.
+    sessions.register_child_session(eng, parent_session_id="parent-s1", child_session_id="c-def-rb")
+    def_refused = json.loads(
+        handle_review_batch(
+            {"eng_dir": str(eng), "id": task_id, "status": "[~]", "note": "bad lane"},
+            session_id="c-def-rb",
+        )
+    )
+    assert def_refused["status"] == "refused"
+    assert "default" in def_refused["error"]
+
+
+def test_handle_status_scopes_pending_credit_binding_and_missing_lane(
+    seeded_child_lane_pending_batch,
+) -> None:
+    eng, child_sid, lane_id, _task_id = seeded_child_lane_pending_batch
+    # Complete one extra execution on parent default lane so credit & pending differ from child.
+    state.commit_execution_start(
+        eng, "curl -isS https://10.10.10.10/p2", "TESTING", "PT-1", "exec-parent-2"
+    )
+    child_status = json.loads(
+        target_handlers.handle_status({"eng_dir": str(eng)}, session_id=child_sid)
+    )
+    parent_status = json.loads(
+        target_handlers.handle_status({"eng_dir": str(eng)}, session_id="parent-s1")
+    )
+    # Child sees its own single-command pending batch and TESTING credit (14), not parent's (13).
+    assert len(child_status["pending_batch"]["commands"]) == 1
+    assert len(parent_status["pending_batch"]["commands"]) == 2
+    assert child_status["sync_credit_remaining"] == 14
+    assert parent_status["sync_credit_remaining"] == 13
+    assert child_status["lane"]["lane_id"] == lane_id
+    assert child_status["lane"]["sync_credit_remaining"] == 14
+    # Child evaluates binding readiness against its own session, not parent's session.
+    assert child_status["skill"]["session_id"] == child_sid
+    assert child_status["skill"]["binding_ready"] is True
+
+    # Missing non-default lane in _build_lane_summary never falls back to default parent state.
+    summary = target_handlers._build_lane_summary(
+        eng,
+        {"eng_dir": str(eng)},
+        {"lane_id": "lane-missing"},
+        active=None,
+        pending={"ptt_task_id": "PT-1"},
+        credit=13,
+        current_phase="TESTING",
+    )
+    assert summary["lane_id"] == "lane-missing"
+    assert summary["status"] == "unknown"
+    assert summary["task_id"] is None
+    assert summary["pending"] is False
+    assert summary["sync_credit_remaining"] == 0
+
+
+def test_start_ptt_task_payload_refuses_superseding_child_owned_task(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    (eng / "state").mkdir(parents=True)
+    ptt_path = eng / "state" / "ptt.md"
+    ptt_path.write_text(
+        "# PTT\n\n## Phase: TESTING\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "| PT-1 | [~] | Child task | owned |\n"
+        "| PT-2 | [ ] | Next task | queued |\n",
+        encoding="utf-8",
+    )
+    state.register_lane(eng, lane_id="lane-child", session_id="c1", task_id="PT-1")
+    tasks = ptt.parse_ptt(ptt_path)
+    with pytest.raises(ValueError, match="active child lane"):
+        ptt_handlers._start_ptt_task_payload(
+            ptt_path,
+            tasks,
+            "PT-2",
+            "[~]",
+            "try supersede",
+            eng_dir=eng,
+            phase_exit_validated=True,
+        )
+
+
+def test_lane_lifecycle_finalize_stop_and_hijack_refusal(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    (eng / "state").mkdir(parents=True)
+    hooks._record_session_engagement("parent-life", str(eng))
+    hooks._subagent_start_hook(
+        parent_session_id="parent-life",
+        child_session_id="child-life-1",
+        lane_id="lane-life-1",
+    )
+    # Active lane cannot be reassigned to a different session_id.
+    with pytest.raises(ValueError, match="already owned by session"):
+        state.register_lane(eng, lane_id="lane-life-1", session_id="hijacker-s2")
+
+    # _on_session_finalize_hook marks both session AND runtime.json lane stopped.
+    hooks._on_session_finalize_hook(session_id="child-life-1", eng_dir=str(eng))
+    assert sessions.get_session(eng, "child-life-1")["status"] == "stopped"
+    assert state.get_lane(eng, "lane-life-1")["status"] == "stopped"
+
+    # _subagent_stop_hook also marks both session AND runtime.json lane stopped.
+    hooks._subagent_start_hook(
+        parent_session_id="parent-life",
+        child_session_id="child-life-2",
+        lane_id="lane-life-2",
+    )
+    hooks._subagent_stop_hook(
+        parent_session_id="parent-life",
+        child_session_id="child-life-2",
+        eng_dir=str(eng),
+    )
+    assert sessions.get_session(eng, "child-life-2")["status"] == "stopped"
+    assert state.get_lane(eng, "lane-life-2")["status"] == "stopped"
+
+
+def test_command_gate_errors_when_lane_has_no_resolvable_active_task(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10", session_id="parent-s1") == 0
+    (eng / "state" / "ptt.md").write_text(
+        "# PTT\n\n## Phase: TESTING\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "| PT-1 | [~] | Child lane task | lane-a |\n",
+        encoding="utf-8",
+    )
+    sessions.register_child_session(
+        eng, parent_session_id="parent-s1", child_session_id="child-unowned", lane_id="lane-b"
+    )
+    state.register_lane(eng, lane_id="lane-a", session_id="child-a", task_id="PT-1")
+    res = command.check_command(
+        command.CheckCommandArgs(
+            command="curl -isS https://10.10.10.10/x",
+            phase="TESTING",
+            eng_dir=str(eng),
+            trusted_session_id="child-unowned",
+            lane_id="lane-b",
+            account_sync=True,
+        )
+    )
+    assert any("no active ptt task could be resolved for lane" in e.lower() for e in res.errors)

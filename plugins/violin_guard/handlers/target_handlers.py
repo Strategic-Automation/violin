@@ -86,6 +86,7 @@ def _build_lane_summary(
     active,
     pending: dict | None,
     credit: int,
+    current_phase: str | None = None,
 ) -> dict:
     """Summarize the caller's lane (default when none is requested/present)."""
     requested = resolve_lane_id(args, kwargs)
@@ -102,10 +103,19 @@ def _build_lane_summary(
                 "session_id": lane.get("session_id"),
                 "pending": lane_pending,
                 "sync_credit_remaining": state.sync_credit_remaining(
-                    eng_dir, None, lane_id=requested
+                    eng_dir, current_phase, lane_id=requested
                 ),
                 "updated_at": lane.get("updated_at"),
             }
+        return {
+            "lane_id": requested,
+            "status": "unknown",
+            "role": None,
+            "task_id": None,
+            "session_id": str(kwargs.get("session_id") or "").strip() or None,
+            "pending": False,
+            "sync_credit_remaining": 0,
+        }
     return {
         "lane_id": state.DEFAULT_LANE,
         "status": "active",
@@ -293,13 +303,18 @@ def handle_status(args, **kwargs):
         ptt.resolve_lane_task(eng_dir, caller_lane, tasks=tasks) if not ptt_result.errors else None
     )
     current_phase = active.phase if active else None
-    pending = state.get_pending_sync(eng_dir)
+    pending = state.get_pending_sync(eng_dir, lane_id=caller_lane)
     credit_limit = int(
         (pending or {}).get("credit_limit") or state.sync_credit_limit(current_phase)
     )
-    credit = state.sync_credit_remaining(eng_dir, current_phase)
+    credit = state.sync_credit_remaining(eng_dir, current_phase, lane_id=caller_lane)
     counts = state.read_counts(eng_dir)
-    session_id = state.resolve_session_id(eng_dir)
+    kw_session_id = str(kwargs.get("session_id") or "").strip()
+    session_id = (
+        kw_session_id
+        if caller_lane != state.DEFAULT_LANE
+        else (kw_session_id or state.resolve_session_id(eng_dir))
+    )
     binding, binding_reason = (
         binding_readiness(eng_dir, task_id=active.id, session_id=session_id)
         if active and session_id
@@ -367,7 +382,13 @@ def handle_status(args, **kwargs):
     active_lanes = state.list_active_lanes(eng_dir)
     worker_lane_count = len(active_lanes)
     lane_summary = _build_lane_summary(
-        eng_dir, args, kwargs, active=active, pending=pending, credit=credit
+        eng_dir,
+        args,
+        kwargs,
+        active=active,
+        pending=pending,
+        credit=credit,
+        current_phase=current_phase,
     )
     recon_checklist_missing: list[str] = []
     untested_schema_ops: dict[str, object] | None = None

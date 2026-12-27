@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -30,6 +31,7 @@ from .gates.state_write_guard import (
     _PATH_ARG_KEYS,
     _WRITE_GUARD_TOOLS,
     CHILD_WRITE_TOOLS,
+    _is_valid_lane_id,
     check_child_write_protection,
     check_orchestrator_state_write,
     check_state_file_patch,
@@ -123,26 +125,31 @@ _BROWSER_TARGET_TOOLS = BROWSER_SCOPED_TOOLS
 
 
 def _max_concurrent_children(eng_dir: str) -> int:
-    """Return the effective child spawn cap (default 4, or tighter scope.yaml cap)."""
+    """Return the effective child spawn cap (default 4, or tighter scope.yaml cap).
+
+    Raises ``ValueError`` when ``delegation.max_concurrent_children`` is invalid
+    (bool, non-int, or ``<= 0``).
+    """
     cap = _MAX_CONCURRENT_CHILDREN
     if not eng_dir:
         return cap
     scope_path = Path(eng_dir) / "scope" / "scope.yaml"
     if not scope_path.is_file():
         return cap
-    try:
-        from .core.commands.targets import read_scope_yaml
+    from .core.commands.targets import read_scope_yaml
 
-        loaded, exc = read_scope_yaml(scope_path)
-        if exc is not None or not isinstance(loaded, dict):
-            return cap
-        delegation = loaded.get("delegation")
-        if isinstance(delegation, dict) and "max_concurrent_children" in delegation:
-            raw = delegation.get("max_concurrent_children")
-            if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
-                return min(cap, raw)
-    except Exception:
-        _LOGGER.warning("failed to read delegation cap from %s", scope_path, exc_info=True)
+    loaded, exc = read_scope_yaml(scope_path)
+    if exc is not None or not isinstance(loaded, dict):
+        return cap
+    delegation = loaded.get("delegation")
+    if isinstance(delegation, dict) and "max_concurrent_children" in delegation:
+        raw = delegation.get("max_concurrent_children")
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+            raise ValueError(
+                f"invalid delegation.max_concurrent_children in {scope_path}: {raw!r} "
+                "(expected a positive integer)"
+            )
+        return min(cap, raw)
     return cap
 
 
@@ -162,6 +169,28 @@ def _claim_turn_tick(session_id: str, turn_id: str, *, require_turn_id: bool) ->
         _TICKED_TURNS[key] = None
         while len(_TICKED_TURNS) > _MAX_TICKED_TURNS:
             _TICKED_TURNS.popitem(last=False)
+    return True
+
+
+def _release_turn_tick(session_id: str, turn_id: str) -> None:
+    """Release a claimed turn tick when ``state.tick_message`` fails."""
+    sid = session_id.strip()
+    tid = turn_id.strip()
+    if not sid or not tid:
+        return
+    with _TICKED_TURNS_LOCK:
+        _TICKED_TURNS.pop((sid, tid), None)
+
+
+def _tick_turn_once(eng_dir: str, session_id: str, turn_id: str, *, require_turn_id: bool) -> bool:
+    """Increment the engagement message count once per turn, allowing retry on failure."""
+    if not _claim_turn_tick(session_id, turn_id, require_turn_id=require_turn_id):
+        return False
+    try:
+        state.tick_message(eng_dir)
+    except Exception:
+        _release_turn_tick(session_id, turn_id)
+        raise
     return True
 
 
@@ -381,17 +410,35 @@ def _pre_tool_call_hook(
             )
         action = str(args.get("action") or "").strip().lower()
         if action in _DELEGATE_CONTROL_ACTIONS:
+            spawn_keys = [
+                key
+                for key in ("tasks", "goal", "context")
+                if (
+                    args.get(key) is not None if key == "tasks" else args.get(key) not in (None, "")
+                )
+            ]
+            if spawn_keys:
+                return _block(
+                    f"delegate_task control action {action!r} cannot include spawn arguments "
+                    f"({', '.join(spawn_keys)})"
+                )
             return None
         tasks_arg = args.get("tasks")
+        if tasks_arg is not None and not isinstance(tasks_arg, list):
+            return _block(
+                "delegate_task blocked: 'tasks' must be a list when provided "
+                f"(got {type(tasks_arg).__name__})"
+            )
         spawn_count = len(tasks_arg) if isinstance(tasks_arg, list) and tasks_arg else 1
-        cap = _max_concurrent_children(resolved_eng_dir)
+        try:
+            cap = _max_concurrent_children(resolved_eng_dir)
+        except Exception as exc:
+            return _block(f"delegate_task blocked due to invalid delegation concurrency cap: {exc}")
         active_count = 0
         if resolved_eng_dir:
             try:
                 active_count = len(
-                    sessions.list_active_children(
-                        resolved_eng_dir, parent_session_id=hook_session_id or None
-                    )
+                    sessions.list_active_children(resolved_eng_dir, parent_session_id=None)
                 )
             except ValueError as exc:
                 return _block(
@@ -559,10 +606,8 @@ def _post_tool_call_hook(
         ).strip()
         if tick_eng:
             try:
-                if not _check_delegated_child(tick_eng, tick_session_id) and _claim_turn_tick(
-                    tick_session_id, tick_turn_id, require_turn_id=True
-                ):
-                    state.tick_message(tick_eng)
+                if not _check_delegated_child(tick_eng, tick_session_id):
+                    _tick_turn_once(tick_eng, tick_session_id, tick_turn_id, require_turn_id=True)
             except Exception:
                 _LOGGER.warning("post_tool_call turn tick failed", exc_info=True)
 
@@ -672,23 +717,39 @@ def _subagent_start_hook(
             child,
         )
         return
-    _record_session_engagement(child, eng_dir, kwargs.get("conversation_id"))
     subagent_id = str(kwargs.get("child_subagent_id") or "") or None
     role = str(kwargs.get("child_role") or "") or None
-    lane_id = str(kwargs.get("lane_id") or subagent_id or child).strip()
+    raw_lane_arg = kwargs.get("lane_id") if "lane_id" in kwargs else None
+    candidate_lane = raw_lane_arg if raw_lane_arg is not None else (subagent_id or child)
+    lane_id = _is_valid_lane_id(candidate_lane)
+    if lane_id is None:
+        _LOGGER.warning(
+            "subagent_start rejected invalid lane_id=%r for parent=%r child=%r",
+            candidate_lane,
+            parent,
+            child,
+        )
+        return
     try:
         with state.workflow_lock(eng_dir):
+            active_children = sessions.list_active_children(eng_dir, parent_session_id=None)
+            already_active = any(
+                str(entry.get("session_id") or "") == child for entry in active_children
+            )
+            if not already_active:
+                cap = _max_concurrent_children(eng_dir)
+                if len(active_children) >= cap:
+                    _LOGGER.warning(
+                        "subagent_start rejected child=%r: concurrency cap reached (%d/%d)",
+                        child,
+                        len(active_children),
+                        cap,
+                    )
+                    return
             active = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE)
             lane_phase = str(active.phase or "").strip() or None if active else None
-            sessions.register_child_session(
-                eng_dir,
-                parent_session_id=parent,
-                child_session_id=child,
-                role=role,
-                lane_id=lane_id,
-                lane_phase=lane_phase,
-                child_subagent_id=subagent_id,
-            )
+            prior_lane = state.get_lane(eng_dir, lane_id)
+            registered_new_lane = prior_lane is None or prior_lane.get("status") != "active"
             state.register_lane(
                 eng_dir,
                 lane_id=lane_id,
@@ -696,6 +757,22 @@ def _subagent_start_hook(
                 task_id=active.id if active else None,
                 role=role or "worker",
             )
+            try:
+                sessions.register_child_session(
+                    eng_dir,
+                    parent_session_id=parent,
+                    child_session_id=child,
+                    role=role,
+                    lane_id=lane_id,
+                    lane_phase=lane_phase,
+                    child_subagent_id=subagent_id,
+                )
+            except Exception:
+                if registered_new_lane:
+                    with contextlib.suppress(Exception):
+                        state.stop_lane(eng_dir, lane_id)
+                raise
+            _record_session_engagement(child, eng_dir, kwargs.get("conversation_id"))
             if active is not None:
                 pin_child_binding_snapshot(
                     eng_dir,
@@ -726,12 +803,17 @@ def _subagent_stop_hook(
     if not eng_dir:
         return
     try:
-        child_lane = sessions.lane_for_session(eng_dir, child)
-        sessions.mark_session_stopped(
-            eng_dir, child, reason=str(kwargs.get("child_status") or "stopped")
-        )
-        if child_lane and child_lane != state.DEFAULT_LANE:
-            state.stop_lane(eng_dir, child_lane)
+        with state.workflow_lock(eng_dir):
+            child_lane = sessions.lane_for_session(eng_dir, child)
+            sessions.mark_session_stopped(
+                eng_dir, child, reason=str(kwargs.get("child_status") or "stopped")
+            )
+            if (
+                child_lane
+                and child_lane != state.DEFAULT_LANE
+                and state.get_lane(eng_dir, child_lane) is not None
+            ):
+                state.stop_lane(eng_dir, child_lane)
     except Exception:
         _LOGGER.warning("subagent_stop lineage update failed", exc_info=True)
 
@@ -757,8 +839,12 @@ def _pre_llm_call_hook(
             _record_session_engagement(session_id, resolved_eng, kwargs.get("conversation_id"))
         if is_child:
             return None
-        if _claim_turn_tick(sid, str(kwargs.get("turn_id") or ""), require_turn_id=False):
-            state.tick_message(resolved_eng)
+        _tick_turn_once(
+            resolved_eng,
+            sid,
+            str(kwargs.get("turn_id") or ""),
+            require_turn_id=False,
+        )
         state.record_session_id(resolved_eng, session_id)
         if _session_state.pop_compaction_reminder(sid):
             reminders.append(
@@ -841,13 +927,23 @@ def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwa
     eng_dir = eng_dir or _get_session_engagement(session_id, kwargs.get("conversation_id"))
     if eng_dir:
         try:
-            if session_id and _check_delegated_child(str(eng_dir), str(session_id)):
-                sessions.mark_session_stopped(str(eng_dir), str(session_id), reason="finalized")
+            eng_str = str(eng_dir)
+            if session_id and _check_delegated_child(eng_str, str(session_id)):
+                with state.workflow_lock(eng_str):
+                    child_sid = str(session_id)
+                    child_lane = sessions.lane_for_session(eng_str, child_sid)
+                    sessions.mark_session_stopped(eng_str, child_sid, reason="finalized")
+                    if (
+                        child_lane
+                        and child_lane != state.DEFAULT_LANE
+                        and state.get_lane(eng_str, child_lane) is not None
+                    ):
+                        state.stop_lane(eng_str, child_lane)
                 return
-            pending = state.has_pending_sync(str(eng_dir))
+            pending = state.has_pending_sync(eng_str)
             if pending:
                 state.set_heartbeat_pending(
-                    str(eng_dir),
+                    eng_str,
                     "session finalized with a pending sync lock; run violin_review_batch",
                 )
         except Exception:
