@@ -6,11 +6,8 @@ import ast
 from pathlib import Path
 
 from plugins.violin_guard.core.engagement import (
-    deferred,
     depth_profiles,
     disposition_policy,
-    handoff_graph,
-    handoffs,
     hypotheses,
     hypothesis_policy,
     hypothesis_record,
@@ -82,7 +79,7 @@ def test_hypothesis_to_markdown_preserves_exact_mixed_case_order() -> None:
 
 
 def test_core_engagement_has_no_upward_gates_import() -> None:
-    eng_dir = Path(deferred.__file__).resolve().parent
+    eng_dir = Path(depth_profiles.__file__).resolve().parent
     offenders: list[str] = []
     for py_file in sorted(eng_dir.glob("*.py")):
         tree = ast.parse(py_file.read_text(encoding="utf-8"))
@@ -97,8 +94,6 @@ def test_core_engagement_has_no_upward_gates_import() -> None:
 def test_decomposition_reexports_match_canonical_modules() -> None:
     assert scope_gate.validate_scope is scope_validation.validate_scope
     assert scope_gate.check_scope_authorization is scope_validation.check_scope_authorization
-    assert handoffs.load_handoff_graph is handoff_graph.load_handoff_graph
-    assert handoffs.validate_handoff_graph is handoff_graph.validate_handoff_graph
     assert hypotheses.stored_xss_rejection_errors is hypothesis_policy.stored_xss_rejection_errors
     assert (
         disposition_policy.EXPECTED_METHODOLOGY_GATES is depth_profiles.EXPECTED_METHODOLOGY_GATES

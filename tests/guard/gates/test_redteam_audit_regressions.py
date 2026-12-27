@@ -10,7 +10,6 @@ from plugins.violin_guard.core.evidence.http_observations import (
     parse_http_observations,
     parse_http_statuses,
 )
-from plugins.violin_guard.core.schema_workers import FORBIDDEN_TOOLSETS, ROLE_TOOLSETS
 from plugins.violin_guard.gates.browser_scope import _candidate_args_urls, check_browser_pre_call
 from plugins.violin_guard.gates.hypothesis_gate import _DESTRUCTIVE_PATTERNS
 from plugins.violin_guard.gates.state_write_guard import check_child_write_protection
@@ -86,7 +85,3 @@ def test_http_observations_ignore_missing_keys_and_single_bare_number() -> None:
     assert parse_http_observations('{"type":"http_observation"}') == ()
     assert parse_http_statuses('{"type":"http_observation"}\n128\n') == ()
     assert parse_http_statuses("401 401 429") == (401, 401, 429)
-
-
-def test_worker_role_toolsets_disjoint_from_forbidden() -> None:
-    assert all(FORBIDDEN_TOOLSETS.isdisjoint(tools) for tools in ROLE_TOOLSETS.values())

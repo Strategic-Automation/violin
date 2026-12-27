@@ -176,11 +176,9 @@ def test_execute_code_is_validated_and_recorded(tmp_path) -> None:
     assert state.read_counts(eng) == counts_before_retry
     assert state.sync_credit_remaining(eng, "RECON") == remaining_before_retry
     assert len(state.get_pending_sync(eng)["commands"]) == len(pending["commands"])
-    from plugins.violin_guard.handlers.ptt_rebind import _validate_pending_history
     from plugins.violin_guard.handlers.ptt_review import _validate_review_history
 
     _validate_review_history(str(eng), pending)
-    _validate_pending_history(str(eng), pending)
 
 
 def test_local_execute_code_is_recorded_without_target_sync_credit(tmp_path) -> None:

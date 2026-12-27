@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from plugins.violin_guard import orchestrator
-from plugins.violin_guard.core.engagement import bootstrap, deferred, hypotheses, ptt
+from plugins.violin_guard.core.engagement import bootstrap, hypotheses, ptt
 from plugins.violin_guard.core.evidence import finding_reports, history
 from plugins.violin_guard.handlers import ptt_gates, ptt_review
 
@@ -64,30 +64,11 @@ def test_history_concurrent_append_and_load_never_deadlocks(tmp_path: Path) -> N
     assert {item.execution_id for item in entries} == {f"exec-{idx}" for idx in range(20)}
 
 
-def test_close_readiness_agrees_with_phase_exit_on_deferred_and_researched_likely(
+def test_close_readiness_agrees_with_phase_exit_on_researched_likely(
     tmp_path: Path,
 ) -> None:
     eng = _init_vuln_research_engagement(tmp_path)
     hyp_path = eng / "hypotheses.md"
-    hypotheses.update_hypothesis(
-        hyp_path,
-        id="H-001",
-        title="Deferred candidate",
-        status="Candidate",
-        vuln_class="sqli",
-        evidence="evidence/recon/a.txt",
-        cheapest_test="quote probe",
-    )
-    ev_dir = eng / "evidence" / "recon"
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    (ev_dir / "a.txt").write_text("placeholder", encoding="utf-8")
-    deferred.record_deferred(
-        eng,
-        reason="No credentials yet",
-        hypothesis_id="H-001",
-        activate_when={"capability": "initial_access", "target": "example.test"},
-        evidence=["evidence/recon/a.txt"],
-    )
     hypotheses.update_hypothesis(
         hyp_path,
         id="H-002",
@@ -100,7 +81,7 @@ def test_close_readiness_agrees_with_phase_exit_on_deferred_and_researched_likel
         exploit_research="checked public exploits",
     )
 
-    # Authoritative gate accepts deferred Candidate and researched Likely.
+    # Authoritative gate accepts researched Likely.
     ptt_gates._validate_phase_exit(eng, "PT-102", "[x]")
     vr_ready = ptt_review._build_close_readiness(str(eng), "TESTING")
     assert vr_ready is not None

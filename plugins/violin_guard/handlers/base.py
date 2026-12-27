@@ -9,7 +9,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import handoffs, hypotheses, state
+from ..core.engagement import hypotheses, state
 from ..core.skills.skill_catalog import skill_spec
 from ..core.skills.skill_policy import (
     compute_routing_advisory,
@@ -90,7 +90,7 @@ def _bound_route_context(eng_dir: str | Path, task_id: str) -> tuple[str, str]:
         vuln_class, cand_source = _hypothesis_route_context(eng_dir, hypothesis_id)
         if vuln_class or cand_source:
             return vuln_class, cand_source
-    return handoffs.handoff_route_context(eng_dir, task_id)
+    return "", ""
 
 
 def _resolve_and_record_routing_advisory(

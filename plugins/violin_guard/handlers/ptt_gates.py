@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from ..core.engagement import deferred, hypotheses, ptt
+from ..core.engagement import hypotheses, ptt
 from ..core.engagement.component_inventory import (
     COMPONENT_INVENTORY_RELATIVE_PATH,
     VALID_LAYERS,
@@ -195,34 +195,18 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     return missing
 
 
-def deferred_hypothesis_ids(engagement: Path) -> set[str]:
-    """Return normalized hypothesis IDs currently held in non-resolved deferred entries."""
-    return {
-        str(entry.get("hypothesis_id") or "").strip().upper().removeprefix("H-")
-        for entry in deferred.list_deferred(engagement)
-        if entry.get("hypothesis_id")
-        and str(entry.get("status") or "waiting").strip().lower() != "resolved"
-    }
-
-
 def unresolved_hypotheses(
     engagement: Path,
     board: list[Any] | None = None,
-    *,
-    deferred_hyps: set[str] | None = None,
 ) -> list[str]:
     """Return H-IDs that block TESTING closure under the authoritative rule."""
     resolved_board = (
         board if board is not None else hypotheses.parse_hypotheses(engagement / "hypotheses.md")
     )
-    resolved_deferred = (
-        deferred_hyps if deferred_hyps is not None else deferred_hypothesis_ids(engagement)
-    )
     return [
         f"H-{item.id}"
         for item in resolved_board
-        if item.id.upper().removeprefix("H-") not in resolved_deferred
-        and (
+        if (
             item.canonical_status() == "Candidate"
             or (
                 item.canonical_status() == "Likely"
@@ -230,34 +214,6 @@ def unresolved_hypotheses(
             )
         )
     ]
-
-
-def attach_deferred_surfacing(
-    payload: dict[str, Any],
-    eng_dir: str | Path,
-    eval_result: dict[str, Any] | None = None,
-    *,
-    newly_reactivated: list[dict[str, Any]] | None = None,
-    newly_blocked: list[dict[str, Any]] | None = None,
-) -> None:
-    """Attach newly reactivated/blocked or pending-reactivated deferral notices to payload."""
-    reactivated = (
-        list(newly_reactivated)
-        if newly_reactivated is not None
-        else list((eval_result or {}).get("reactivated") or [])
-    )
-    blocked = (
-        list(newly_blocked)
-        if newly_blocked is not None
-        else list((eval_result or {}).get("blocked") or [])
-    )
-    summary = deferred.deferred_status_summary(eng_dir)
-    if reactivated or blocked or summary["reactivated_count"] > 0:
-        payload["deferred_reactivations"] = {
-            "newly_reactivated": reactivated,
-            "newly_blocked": blocked,
-            "summary": summary,
-        }
 
 
 def check_negative_confidence_for_close(
@@ -383,8 +339,7 @@ def _validate_testing_exit(engagement: Path, board: list[Any]) -> None:
                             )
                         close_errors.append(message + ". " + " ".join(hints))
 
-    deferred_hyps = deferred_hypothesis_ids(engagement)
-    unresolved = unresolved_hypotheses(engagement, board, deferred_hyps=deferred_hyps)
+    unresolved = unresolved_hypotheses(engagement, board)
     if unresolved:
         close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
     else:
@@ -423,8 +378,6 @@ def _validate_testing_exit(engagement: Path, board: list[Any]) -> None:
         untested_disposals: list[str] = []
         for item in board:
             if item.canonical_status() != "Rejected":
-                continue
-            if item.id.upper().removeprefix("H-") in deferred_hyps:
                 continue
             if hypotheses.is_untested_not_implemented_rejection(item):
                 untested_disposals.append(
@@ -547,17 +500,6 @@ def _validate_reporting_exit(engagement: Path, board: list[Any]) -> None:
                 "REPORTING cannot close: no receipt-backed proof command was executed in "
                 f"TESTING or POST_EXPLOITATION. {remedy}"
             )
-    reactivated_deferred = [
-        str(item["id"])
-        for item in deferred.load_deferred_records(engagement)
-        if item.get("status") == "reactivated"
-    ]
-    if reactivated_deferred:
-        raise ValueError(
-            "REPORTING cannot close: reactivated deferred items remain unresolved: "
-            + ", ".join(reactivated_deferred)
-            + ". Complete their queued PTT tasks and resolve them via violin_manage_deferred."
-        )
 
 
 _PHASE_EXIT_VALIDATORS: dict[str, Callable[[Path, list[Any]], None]] = {
@@ -649,9 +591,7 @@ __all__ = [
     "_redact_sensitive_note",
     "_validate_phase_exit",
     "_with_skill_token",
-    "attach_deferred_surfacing",
     "check_negative_confidence_for_close",
-    "deferred_hypothesis_ids",
     "pending_close_errors",
     "recon_exit_missing",
     "unresolved_hypotheses",

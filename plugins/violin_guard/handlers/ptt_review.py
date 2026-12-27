@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
+from ..core.engagement import hypotheses, ptt, state
 from ..core.engagement.openapi_inventory import schema_family_lanes
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence import findings
@@ -23,7 +23,6 @@ from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
-    attach_deferred_surfacing,
     check_negative_confidence_for_close,
     pending_close_errors,
     recon_exit_missing,
@@ -325,45 +324,6 @@ def _execute_batch_review(
         pending = pending_close_errors(engagement, context["task_id"])
         if pending:
             payload["exit_requirements"] = pending
-    if context["status"] in {"[x]", "[-]"}:
-        completion = handoffs.complete_task_handoff_locked(
-            engagement, context["task_id"], task_status=context["status"]
-        )
-        if completion is not None:
-            payload["handoff"] = completion
-
-    newly_reactivated: list[dict[str, Any]] = []
-    newly_blocked: list[dict[str, Any]] = []
-    if evidence_paths:
-        reviewed_task = next(
-            (item for item in ptt.parse_ptt(context["ptt_path"]) if item.id == context["task_id"]),
-            None,
-        )
-        task_phase = (
-            ptt.normalize_phase(reviewed_task.phase).value
-            if reviewed_task is not None and reviewed_task.phase
-            else ""
-        )
-        outcome_norm = str(args.get("outcome") or "").strip().lower()
-        caps_to_eval: list[str] = ["required_artifact_available"]
-        if task_phase == "TESTING" and outcome_norm == "validated":
-            caps_to_eval.insert(0, "initial_access")
-        elif task_phase == "POST_EXPLOITATION" and outcome_norm == "validated":
-            caps_to_eval.insert(0, "privilege_level")
-        for cap in caps_to_eval:
-            ev_res = deferred.evaluate_reactivations_locked(
-                engagement,
-                capability=cap,
-                evidence=evidence_paths,
-            )
-            newly_reactivated.extend(ev_res["reactivated"])
-            newly_blocked.extend(ev_res["blocked"])
-    attach_deferred_surfacing(
-        payload,
-        engagement,
-        newly_reactivated=newly_reactivated,
-        newly_blocked=newly_blocked,
-    )
     if context["status"] == "[~]":
         try:
             review_phase = (

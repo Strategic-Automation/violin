@@ -9,9 +9,7 @@ from pathlib import Path
 from ..core.commands.targets import _callback_hosts, diagnose_callback_route, resolve_target
 from ..core.engagement import (
     bootstrap,
-    deferred,
     depth_profiles,
-    handoffs,
     ptt,
     state,
 )
@@ -354,10 +352,7 @@ def handle_status(args, **kwargs):
     heartbeat_reason = state.get_heartbeat_reason(eng_dir)
 
     active_lanes = state.list_active_lanes(eng_dir)
-    lanes_dir = Path(eng_dir) / "state" / "lanes"
-    worker_lane_count = len(active_lanes) or (
-        sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0
-    )
+    worker_lane_count = len(active_lanes)
     lane_summary = _build_lane_summary(
         eng_dir, args, kwargs, active=active, pending=pending, credit=credit
     )
@@ -431,19 +426,6 @@ def handle_status(args, **kwargs):
     callback_route = _load_status_callback_route(eng_dir)
     if callback_route.get("status") != "not_configured" or callback_route.get("warnings"):
         payload["callback_route"] = callback_route
-    handoff_summary = handoffs.handoff_status_summary(eng_dir)
-    if (
-        handoff_summary.get("active_chain")
-        or handoff_summary.get("queued_children")
-        or handoff_summary.get("current_parent") is not None
-    ):
-        payload["handoffs"] = handoff_summary
-    deferred_summary = deferred.deferred_status_summary(eng_dir)
-    if any(
-        deferred_summary.get(key)
-        for key in ("waiting_count", "reactivated_count", "blocked_count", "resolved_count")
-    ):
-        payload["deferred"] = deferred_summary
     if active_lanes:
         payload["active_lanes"] = active_lanes
     work_items = discover_business_logic_work_items(eng_dir)

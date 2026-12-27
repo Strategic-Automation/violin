@@ -260,3 +260,40 @@ def test_goal_slice_is_substantially_smaller_than_full_tool_catalog() -> None:
     assert slice_payload[0]["id"] in {"ffuf", "feroxbuster"}
     assert len(serialized_slice) < len(catalog_text) * 0.35
     assert len(serialized_slice) < len(registry_text) * 0.15
+
+
+def test_dead_orchestration_tools_and_modules_removed() -> None:
+    import importlib
+
+    from plugins.violin_guard.core.engagement import state
+    from plugins.violin_guard.core.schema_tasks import RecordPttArgsModel
+    from plugins.violin_guard.registry import REGISTERED_TOOLS
+
+    retired = {
+        "violin_manage_deferred",
+        "violin_worker_spawn",
+        "violin_worker_status",
+        "violin_worker_steer",
+        "violin_worker_cancel",
+        "violin_worker_collect",
+    }
+    assert not (set(REGISTERED_TOOLS) & retired)
+    assert len(REGISTERED_TOOLS) == 14
+    for mod in (
+        "plugins.violin_guard.core.engagement.handoffs",
+        "plugins.violin_guard.core.engagement.handoff_graph",
+        "plugins.violin_guard.core.engagement.deferred",
+        "plugins.violin_guard.handlers.worker_handlers",
+        "plugins.violin_guard.handlers.deferred_handlers",
+    ):
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(mod)
+    assert not (
+        {"parent_task_id", "handoff_trigger", "handoff_evidence"}
+        & set(RecordPttArgsModel.model_fields)
+    )
+    assert (
+        callable(state.register_lane)
+        and callable(state.stop_lane)
+        and callable(state.list_active_lanes)
+    )

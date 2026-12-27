@@ -107,23 +107,6 @@ def cmd_review_batch(args: argparse.Namespace) -> int:
     return 0 if out["status"] == "ok" else 1
 
 
-def cmd_rebind_pending_batch(args: argparse.Namespace) -> int:
-    out = json.loads(
-        handlers.handle_rebind_pending_batch(
-            {
-                "eng_dir": args.eng_dir,
-                "batch_id": args.batch_id,
-                "current_task_id": args.current_task_id,
-                "replacement_task_id": args.replacement_task_id,
-                "note": args.note,
-                "confirm": args.confirm,
-            }
-        )
-    )
-    print(json.dumps(out, indent=2))
-    return 0 if out["status"] == "ok" else 1
-
-
 def cmd_status(args: argparse.Namespace) -> int:
     out = json.loads(handlers.handle_status({"eng_dir": args.eng_dir}))
     if args.section == "skill":
@@ -269,15 +252,6 @@ def main() -> int:
         help="Deprecated alias for the current reviewed technique; use --next-technique to pivot",
     )
     p.set_defaults(func=cmd_review_batch)
-
-    p = sub.add_parser("rebind-pending-batch", help="Explicitly rebind a completed pending batch")
-    p.add_argument("--eng-dir", required=True)
-    p.add_argument("--batch-id", required=True)
-    p.add_argument("--current-task-id", required=True)
-    p.add_argument("--replacement-task-id", required=True)
-    p.add_argument("--note", required=True)
-    p.add_argument("--confirm", action="store_true")
-    p.set_defaults(func=cmd_rebind_pending_batch)
 
     p = sub.add_parser("status", help="Explain current phase, task, blockers, and next actions")
     p.add_argument("--eng-dir", required=True)

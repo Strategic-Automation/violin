@@ -138,8 +138,7 @@ def stored_xss_rejection_errors(fields: Mapping[str, Any]) -> list[str]:
             "(load the rendered HTML/view/DOM as a viewing principal and confirm encoding or "
             "non-execution at the rendered sink); a reflected-only or submission-only probe "
             "cannot close stored-XSS testing. If no browser/renderer is available, keep "
-            "status='Candidate' and defer with violin_manage_deferred(hypothesis_id=...) so "
-            "TESTING can close cleanly."
+            "status='Candidate' until the rendered sink can be verified."
         ]
     return []
 

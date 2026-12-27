@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>48 playbooks · 24 references · 13 templates · required execution guard · Hermes-native</b>
+  <b>48 playbooks · 23 references · 13 templates · required execution guard · Hermes-native</b>
 </p>
 
 Violin is a penetration-testing profile for [Hermes Agent](https://hermes-agent.nousresearch.com/). It routes target commands through `violin_guard` to check scope, phase, skill binding, history, and concurrency, and writes Ed25519-signed execution receipts. Violin stores no credentials of its own; providers and tool backends come from Hermes.

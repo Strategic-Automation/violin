@@ -134,48 +134,6 @@ TOOL_DEFINITIONS = (
         handlers.handle_record_checkpoint,
         "💾",
     ),
-    ToolDefinition(
-        "violin_manage_deferred",
-        schemas.ManageDeferredArgsModel,
-        schemas.MANAGE_DEFERRED_SCHEMA,
-        handlers.handle_manage_deferred,
-        "⏳",
-    ),
-    ToolDefinition(
-        "violin_worker_spawn",
-        schemas.WorkerSpawnArgsModel,
-        schemas.WORKER_SPAWN_SCHEMA,
-        handlers.handle_worker_spawn,
-        "🧵",
-    ),
-    ToolDefinition(
-        "violin_worker_status",
-        schemas.WorkerStatusArgsModel,
-        schemas.WORKER_STATUS_SCHEMA,
-        handlers.handle_worker_status,
-        "📡",
-    ),
-    ToolDefinition(
-        "violin_worker_steer",
-        schemas.WorkerSteerArgsModel,
-        schemas.WORKER_STEER_SCHEMA,
-        handlers.handle_worker_steer,
-        "🧭",
-    ),
-    ToolDefinition(
-        "violin_worker_cancel",
-        schemas.WorkerCancelArgsModel,
-        schemas.WORKER_CANCEL_SCHEMA,
-        handlers.handle_worker_cancel,
-        "🛑",
-    ),
-    ToolDefinition(
-        "violin_worker_collect",
-        schemas.WorkerCollectArgsModel,
-        schemas.WORKER_COLLECT_SCHEMA,
-        handlers.handle_worker_collect,
-        "📥",
-    ),
 )
 
 REGISTERED_TOOLS = [definition.name for definition in TOOL_DEFINITIONS]
@@ -239,7 +197,6 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
 
 def register(ctx: Any) -> None:
     """Called once by the plugin loader during discovery."""
-    handlers.set_subagent_lifecycle_resolver(lambda: getattr(ctx, "subagent_lifecycle", None))
     set_in_delegated_child_resolver(getattr(ctx, "in_delegated_child", None))
     set_plugin_state_store(getattr(ctx, "state", None))
     dispatch_tool = getattr(ctx, "dispatch_tool", None)

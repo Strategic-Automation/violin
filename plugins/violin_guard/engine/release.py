@@ -24,7 +24,6 @@ from pathlib import Path
 
 import yaml
 
-from ..core.engagement.handoffs import validate_handoff_graph
 from ..core.results import GuardResult
 from ..core.skills.skill_catalog import catalog_snapshot, validate_catalog
 from ..core.skills.tool_registry import validate_tool_registry
@@ -289,18 +288,6 @@ def _check_tool_registry(root: Path, result: ReleaseCheckResult) -> None:
         result.add_info("tool-registry.yaml is valid and synchronized with tool-catalog.md")
 
 
-def _check_handoff_graph(root: Path, result: ReleaseCheckResult) -> None:
-    """Validate handoff-graph.yaml schema, shipped skills, phases, and skill_policy routes."""
-    repo_root = root.parent.parent
-    graph_path = repo_root / "skills" / "pentest" / "references" / "handoff-graph.yaml"
-    skills_root = repo_root / "skills"
-    errors = validate_handoff_graph(graph_path=graph_path, skills_root=skills_root)
-    if errors:
-        result.errors.extend(errors)
-    else:
-        result.add_info("handoff-graph.yaml is valid and synchronized with skill_policy")
-
-
 def _check_heavy_linter_and_tests(root: Path, result: ReleaseCheckResult) -> None:
     """Execute ruff and pytest heavy release gates unless opted out via env."""
     if os.environ.get("VIOLIN_CHECK_RELEASE_SKIP_HEAVY") == "1":
@@ -371,6 +358,16 @@ def _check_stale_skill_docs(root: Path, result: ReleaseCheckResult) -> None:
         "check-closeout": "nonexistent closeout subcommand",
         "sync-clear": "nonexistent sync-clear subcommand",
         "validate_scope_data": "private legacy scope validator",
+        "violin_worker_spawn": "removed async worker tool",
+        "violin_worker_status": "removed async worker tool",
+        "violin_worker_steer": "removed async worker tool",
+        "violin_worker_cancel": "removed async worker tool",
+        "violin_worker_collect": "removed async worker tool",
+        "violin_manage_deferred": "removed deferred testing tool",
+        "handoff-graph.yaml": "removed scenario handoff graph",
+        "handoff_trigger": "removed scenario handoff argument",
+        "handoff_evidence": "removed scenario handoff argument",
+        "parent_task_id": "removed scenario handoff argument",
     }
     if not skills_root.exists():
         return
@@ -417,7 +414,6 @@ def check_release() -> ReleaseCheckResult:
     _check_isolated_import_and_tools(root, provides_tools, result, provides_hooks=provides_hooks)
     _check_skill_snapshot(root, result)
     _check_tool_registry(root, result)
-    _check_handoff_graph(root, result)
     _check_heavy_linter_and_tests(root, result)
 
     tests_dir = root.parent.parent / "tests"
