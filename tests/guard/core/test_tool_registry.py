@@ -204,32 +204,13 @@ def test_violin_status_on_demand_tool_selection_keeps_default_compact(tmp_path: 
             strict=True,
         )
 
-    goal_validated = schemas.validate_args(
-        schemas.StatusArgsModel,
-        {
-            "eng_dir": str(eng_dir),
-            "tool_goal": "tls cipher audit",
-            "tool_category": "network-services",
-        },
-        strict=True,
-    )
-    goal_out = json.loads(handlers.handle_status(goal_validated.model_dump()))
-    assert "tool_selection" in goal_out
-    selection = goal_out["tool_selection"]
-    assert selection["goal"] == "tls cipher audit"
-    assert selection["category"] == "network-services"
-    assert 1 <= len(selection["tools"]) <= 5
-    assert selection["tools"][0]["id"] == "testssl"
-
-    cat_validated = schemas.validate_args(
-        schemas.StatusArgsModel,
-        {"eng_dir": str(eng_dir), "tool_category": "web-discovery"},
-        strict=True,
-    )
-    cat_out = json.loads(handlers.handle_status(cat_validated.model_dump()))
-    assert "tool_selection" in cat_out
-    assert 1 <= len(cat_out["tool_selection"]["tools"]) <= 5
-    assert all("web-discovery" in item["categories"] for item in cat_out["tool_selection"]["tools"])
+    for removed_key in ("tool_goal", "tool_category"):
+        with pytest.raises(ValidationError):
+            schemas.validate_args(
+                schemas.StatusArgsModel,
+                {"eng_dir": str(eng_dir), removed_key: "recon"},
+                strict=True,
+            )
 
 
 def test_cli_select_tool_command() -> None:

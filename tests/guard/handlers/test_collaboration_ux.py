@@ -51,9 +51,13 @@ def test_status_explains_current_phase_pending_commands_and_skill(tmp_path: Path
     assert result["current_task"] == "PT-010"
     assert result["current_phase"] == "RECON"
     assert result["pending_batch"]["commands"][0]["required_phase"] == "RECON"
-    assert result["phase_requirements"]["EXPLOITATION"]["sync_window"] == 20
+    assert "phase_requirements" not in result
+    assert "command_phase_rule" not in result
+    assert "orchestration_hint" not in result
     assert result["skill"]["binding_ready"] is True
-    assert result["skill"]["legacy_marker_status"] in {"absent", "obsolete"}
+    assert "legacy_marker_status" not in result["skill"]
+    assert "preflight" not in result["runtime"]
+    assert "backend" in result["runtime"]
 
 
 @pytest.mark.parametrize("task_status", ["[~]", "[x]", "[!]", "[-]"])
@@ -124,11 +128,10 @@ def test_review_batch_does_not_replace_execution_skill_binding(tmp_path: Path, m
         "next_technique": "http-enumeration",
     }
 
-    prepared = json.loads(service.handle_review_batch(args))
-    assert prepared["status"] == "skill_prepared"
     reviewed = json.loads(service.handle_review_batch(args))
 
     assert reviewed["status"] == "ok"
+    assert reviewed["skill"]["name"] == "pentest"
     assert reviewed["binding_task_id"] is None
     assert get_binding(eng, "PT-010") == original_binding
 
@@ -221,11 +224,10 @@ def test_review_batch_resolves_the_bound_hypothesis_route_not_the_phase_default(
         "next_technique": "idor",
     }
 
-    prepared = json.loads(service.handle_review_batch(dict(args)))
-    assert prepared["status"] == "skill_prepared"
     reviewed = json.loads(service.handle_review_batch(dict(args)))
 
     assert reviewed["status"] == "ok"
+    assert reviewed["skill"]["name"] == "identity-auth"
     assert get_binding(eng, "PT-010")["skill"] == "identity-auth"
 
 

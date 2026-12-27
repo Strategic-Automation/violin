@@ -462,7 +462,14 @@ def test_status_handler_exposes_runtime_preflight_diagnostics(tmp_path: Path, mo
     )
 
     payload = json.loads(service.handle_status({"eng_dir": str(eng)}))
-    preflight = payload["runtime"]["preflight"]
+    runtime_summary = payload["runtime"]
+    assert "preflight" not in runtime_summary
+    assert runtime_summary["backend"] == "local"
+    assert runtime_summary["native_kali_or_parrot"] is False
+    assert "fallback_reason" in runtime_summary
+
+    full_readiness = runtime_readiness(eng, probes=probes, use_cache=False)
+    preflight = full_readiness["preflight"]
     assert set(preflight["tools"]) == set(CORE_TOOLS)
     assert preflight["uv_fallback"]["uv_missing"] is True
     assert preflight["backends"]["native"]["ready"] is False

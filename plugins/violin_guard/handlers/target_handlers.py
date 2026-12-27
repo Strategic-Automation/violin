@@ -17,8 +17,6 @@ from ..core.engagement import (
 )
 from ..core.engagement.openapi_inventory import discover_schema_families, schema_family_lanes
 from ..core.engagement.phases import (
-    Phase,
-    requires_hypothesis,
     suppresses_heartbeat,
 )
 from ..core.engagement.service_inventory import discover_business_logic_work_items
@@ -27,9 +25,8 @@ from ..core.skills.skill_policy import (
     route_basis,
 )
 from ..core.skills.skill_receipts import binding_readiness
-from ..core.skills.tool_registry import select_tools
 from ..engine import runtime_backend
-from ..gates import command, scope_gate
+from ..gates import scope_gate
 from .base import (
     _bound_route_context,
     _eng_path,
@@ -157,10 +154,7 @@ def _evaluate_status_blockers(
             {
                 "code": "skill_binding_required",
                 "reason": binding_reason,
-                "next_action": (
-                    "Prepare the routed skill, then repeat the PTT update after its tool result "
-                    "returns to the model"
-                ),
+                "next_action": "Call violin_record_ptt to bind the routed skill",
             }
         )
     blockers.extend(
@@ -214,50 +208,33 @@ def _evaluate_status_blockers(
     return blockers
 
 
-def _build_phase_requirements() -> dict:
-    """Build requirement mapping for all phases."""
-    return {
-        phase.value: {
-            "ptt_phase": "EXPLOITATION" if phase is Phase.POST_EXPLOITATION else phase.value,
-            "hypothesis_required": requires_hypothesis(phase),
-            "sync_window": state.sync_credit_limit(phase.value),
-            "accepted_scope_actions": command.accepted_action_aliases(phase),
-            "heartbeat_enabled": not suppresses_heartbeat(phase),
-        }
-        for phase in Phase
-    }
-
-
 def _build_status_skill_summary(
     session_id: str | None,
     binding,
     binding_reason: str | None,
     route,
-    legacy_marker: str | None,
     *,
     current_binding: str | None = None,
     recommended_skill: str | None = None,
     routing_basis: str | None = None,
     routing_advisory: dict | None = None,
 ) -> dict:
-    """Format skill binding and route summary dictionary."""
-    return {
+    """Format compact skill binding and route summary dictionary."""
+    summary: dict[str, object] = {
         "session_id": session_id or None,
-        "binding": binding,
         "binding_ready": binding_reason is None,
-        "binding_reason": binding_reason,
         "current_binding": current_binding,
         "recommended_skill": recommended_skill if recommended_skill is not None else route.selected,
         "routing_basis": routing_basis if routing_basis is not None else route_basis(route),
-        "routing_advisory": routing_advisory,
         "route_candidates": list(route.allowed),
-        "legacy_marker": legacy_marker,
-        "legacy_marker_status": "obsolete" if legacy_marker else "absent",
-        "recovery": (
-            "Select a route candidate with violin_record_ptt; repeat after the preparation "
-            "result returns to the model"
-        ),
     }
+    if binding is not None:
+        summary["binding"] = binding
+    if binding_reason:
+        summary["binding_reason"] = binding_reason
+    if routing_advisory is not None:
+        summary["routing_advisory"] = routing_advisory
+    return summary
 
 
 def _untested_schema_operations(eng_dir: Path) -> dict[str, object] | None:
@@ -312,8 +289,6 @@ def handle_status(args, **kwargs):
     credit = state.sync_credit_remaining(eng_dir, current_phase)
     counts = state.read_counts(eng_dir)
     session_id = state.resolve_session_id(eng_dir)
-    marker = eng_dir / "state" / f".skill-loaded-{session_id}" if session_id else None
-    legacy_marker = str(marker) if marker and marker.is_file() else None
     binding, binding_reason = (
         binding_readiness(eng_dir, task_id=active.id, session_id=session_id)
         if active and session_id
@@ -371,36 +346,17 @@ def handle_status(args, **kwargs):
         current_phase,
         depth_error=depth_error,
     )
-    phase_requirements = _build_phase_requirements()
     pending_commands = [
         {"command": item.get("command", ""), "required_phase": item.get("phase", "")}
         for item in (pending or {}).get("commands") or []
     ]
     heartbeat_pending = state.has_heartbeat_pending(eng_dir)
-    tool_goal = str(args.get("tool_goal") or "").strip()
-    tool_category = str(args.get("tool_category") or "").strip()
-    tool_selection_payload = (
-        {
-            "goal": tool_goal,
-            "category": tool_category,
-            "tools": select_tools(goal=tool_goal, category=tool_category, max_results=5),
-        }
-        if (tool_goal or tool_category)
-        else None
-    )
+    heartbeat_reason = state.get_heartbeat_reason(eng_dir)
 
     active_lanes = state.list_active_lanes(eng_dir)
     lanes_dir = Path(eng_dir) / "state" / "lanes"
     worker_lane_count = len(active_lanes) or (
         sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0
-    )
-    orchestration_hint = (
-        "Parallel native `delegate_task` under violin_guard is supported (no canary needed; "
-        "children auto-receive isolated lanes). Dispatch independent endpoint families from "
-        "untested_schema_ops.recommended_lanes, JS/schema review, and workflow probes in parallel "
-        "batches of up to 4 — see references/platform-delegation.md."
-        if current_phase in {"RECON", "VULN_RESEARCH", "EXPLOITATION"} and worker_lane_count == 0
-        else ""
     )
     lane_summary = _build_lane_summary(
         eng_dir, args, kwargs, active=active, pending=pending, credit=credit
@@ -421,6 +377,18 @@ def handle_status(args, **kwargs):
                     untested_schema_ops["recommended_lanes"] = lanes
         except Exception as exc:
             _LOGGER.warning("failed to compute untested schema operations for %s: %s", eng_dir, exc)
+    rt = runtime_backend.runtime_readiness(eng_dir)
+    auto_rt = rt.get("auto") or {}
+    runtime_summary = {
+        "native_kali_or_parrot": bool(rt.get("native_kali_or_parrot")),
+        "docker_executable": bool(rt.get("docker_executable")),
+        "backend": auto_rt.get("resolved"),
+        **(
+            {"fallback_reason": auto_rt["fallback_reason"]}
+            if auto_rt.get("fallback_reason")
+            else {}
+        ),
+    }
     payload: dict[str, object] = {
         "engagement": str(eng_dir),
         "assessment_depth": assessment_depth,
@@ -429,11 +397,6 @@ def handle_status(args, **kwargs):
         "current_task": active.id if active else None,
         "current_task_title": active.title if active else None,
         "current_phase": current_phase,
-        "command_phase_rule": (
-            "Every target command must declare the active task phase; POST_EXPLOITATION uses an "
-            "EXPLOITATION PTT task"
-        ),
-        "phase_requirements": phase_requirements,
         **({"recon_checklist_missing": recon_checklist_missing} if recon_checklist_missing else {}),
         **({"untested_schema_operations": untested_schema_ops} if untested_schema_ops else {}),
         "blockers": blockers,
@@ -448,31 +411,41 @@ def handle_status(args, **kwargs):
         "sync_credit_remaining": credit,
         "sync_credit_limit": credit_limit,
         "heartbeat_pending": heartbeat_pending,
-        "heartbeat_reason": state.get_heartbeat_reason(eng_dir),
+        **({"heartbeat_reason": heartbeat_reason} if heartbeat_reason else {}),
         "command_count": counts["commands"],
         "message_count": counts["messages"],
         "worker_lane_count": worker_lane_count,
-        "orchestration_hint": orchestration_hint,
         "skill": _build_status_skill_summary(
             session_id,
             binding,
             binding_reason,
             route,
-            legacy_marker,
             current_binding=current_binding,
             recommended_skill=recommended_skill,
             routing_basis=resolved_basis,
             routing_advisory=routing_advisory,
         ),
-        "callback_route": _load_status_callback_route(eng_dir),
-        "handoffs": handoffs.handoff_status_summary(eng_dir),
-        "deferred": deferred.deferred_status_summary(eng_dir),
-        "runtime": runtime_backend.runtime_readiness(eng_dir),
-        "active_lanes": active_lanes,
+        "runtime": runtime_summary,
         "lane": lane_summary,
     }
-    if tool_selection_payload is not None:
-        payload["tool_selection"] = tool_selection_payload
+    callback_route = _load_status_callback_route(eng_dir)
+    if callback_route.get("status") != "not_configured" or callback_route.get("warnings"):
+        payload["callback_route"] = callback_route
+    handoff_summary = handoffs.handoff_status_summary(eng_dir)
+    if (
+        handoff_summary.get("active_chain")
+        or handoff_summary.get("queued_children")
+        or handoff_summary.get("current_parent") is not None
+    ):
+        payload["handoffs"] = handoff_summary
+    deferred_summary = deferred.deferred_status_summary(eng_dir)
+    if any(
+        deferred_summary.get(key)
+        for key in ("waiting_count", "reactivated_count", "blocked_count", "resolved_count")
+    ):
+        payload["deferred"] = deferred_summary
+    if active_lanes:
+        payload["active_lanes"] = active_lanes
     work_items = discover_business_logic_work_items(eng_dir)
     if work_items:
         payload["business_logic_work_items"] = [item.to_dict() for item in work_items]

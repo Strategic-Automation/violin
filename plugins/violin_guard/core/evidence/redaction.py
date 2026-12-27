@@ -35,8 +35,12 @@ PRIVATE_KEY_RE = re.compile(
 )
 
 AUTHORIZATION_RE = re.compile(
-    r"(?i)([\"']?\bauthorization\b[\"']?[ \t]*[:=][ \t]*)(?![ \t]*[\"']?(?:bearer|token)\b)"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,;}]+)"
+    r"(?im)((?:^[ \t]*authorization[ \t]*:|"
+    r"[\"']\bauthorization\b[\"'][ \t]*[:=]|"
+    r"\bauthorization\b[ \t]*=|"
+    r"\bauthorization[ \t]*:[ \t]*(?:basic|digest|negotiate|ntlm|oauth|bot)[ \t]+)[ \t]*)"
+    r"(?![ \t]*[\"']?(?:bearer|token)\b)"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,;}'\"]+)"
 )
 
 COOKIE_RE = re.compile(

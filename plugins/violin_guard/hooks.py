@@ -113,6 +113,23 @@ def _record_session_engagement(
     )
 
 
+def _resolve_active_task(
+    eng_dir: str, session_id: str, caller_lane: str | None = None
+) -> ptt.PttTask | None:
+    """Resolve the active PTT task for a session's lane, falling back to the global [~] task."""
+    tasks = ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md")
+    lane = (
+        caller_lane
+        if caller_lane is not None
+        else (sessions.lane_for_session(eng_dir, session_id) if session_id else state.DEFAULT_LANE)
+    )
+    if lane != state.DEFAULT_LANE:
+        task_id = str((state.get_lane(eng_dir, lane) or {}).get("task_id") or "").strip()
+        if task_id and (found := ptt.find_task_by_id(tasks, task_id)) is not None:
+            return found
+    return ptt.find_active_task(tasks)
+
+
 def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, Any]) -> str | None:
     """Stop target/browser activity until an earlier-turn receipt is bound."""
     hook_session = str(hook.get("session_id") or "")
@@ -127,17 +144,7 @@ def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, An
             f"{tool_name} needs an engagement associated through violin_status or a Violin tool "
             "before browser or target activity is allowed"
         )
-    tasks = ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md")
-    active = None
-    if session_id:
-        caller_lane = sessions.lane_for_session(eng_dir, session_id)
-        if caller_lane != state.DEFAULT_LANE:
-            lane_info = state.get_lane(eng_dir, caller_lane) or {}
-            lane_task_id = str(lane_info.get("task_id") or "").strip()
-            if lane_task_id:
-                active = ptt.find_task_by_id(tasks, lane_task_id)
-    if active is None:
-        active = ptt.find_active_task(tasks)
+    active = _resolve_active_task(eng_dir, session_id)
     if not active:
         return "target activity requires exactly one active [~] PTT task"
     if not hook_session:
@@ -187,6 +194,7 @@ def _pre_execute_code(
     if busy_error:
         return _block(busy_error)
     caller_lane = state.DEFAULT_LANE
+    inferred_phase: str | None = None
     if hook_session_id and resolved_eng_dir:
         try:
             caller_lane = sessions.lane_for_session(resolved_eng_dir, hook_session_id)
@@ -194,6 +202,16 @@ def _pre_execute_code(
             _ec_tracker.cancel_prepare(tool_call_id)
             return _block(
                 f"execute_code blocked because session lineage state is corrupt or unreadable: {exc}"
+            )
+    if resolved_eng_dir and (Path(resolved_eng_dir) / "state" / "ptt.md").exists():
+        try:
+            active_task = _resolve_active_task(resolved_eng_dir, hook_session_id, caller_lane)
+            inferred_phase = str(active_task.phase or "").strip() or None if active_task else None
+        except Exception:
+            _LOGGER.warning(
+                "failed to infer active PTT phase for execute_code in %s",
+                resolved_eng_dir,
+                exc_info=True,
             )
     try:
         metadata, receipt = code_execution_audit.prepare_execution(
@@ -203,6 +221,9 @@ def _pre_execute_code(
             pre_commit_check=lambda meta, _cls: _check_turn_binding(
                 "execute_code", {"eng_dir": meta["eng_dir"]}, kwargs
             ),
+            inferred_eng_dir=resolved_eng_dir or None,
+            inferred_phase=inferred_phase,
+            inferred_session_id=hook_session_id or None,
         )
     except Exception as exc:
         _ec_tracker.cancel_prepare(tool_call_id)
@@ -319,7 +340,7 @@ def _post_tool_call_hook(
                     "failed to record research attempt for %s", tool_name, exc_info=True
                 )
 
-    if tool_name != "violin_record_ptt":
+    if tool_name not in {"violin_record_ptt", "violin_review_batch"}:
         return
     args = args if isinstance(args, dict) else {}
     eng_dir = str(args.get("eng_dir") or "")
@@ -331,9 +352,10 @@ def _post_tool_call_hook(
         payload = json.loads(result) if isinstance(result, str) else result
         if not isinstance(payload, dict):
             return
+        status = payload.get("status")
         skill = payload.get("skill") or {}
-        delivery_id = str(skill.get("delivery_id") or "")
-        if payload.get("status") == "skill_prepared" and delivery_id:
+        delivery_id = str(skill.get("delivery_id") or "") if isinstance(skill, dict) else ""
+        if status in {"ok", "skill_prepared"} and delivery_id:
             record_delivery_turn(
                 eng_dir,
                 delivery_id=delivery_id,
@@ -341,7 +363,7 @@ def _post_tool_call_hook(
                 api_request_id=api_request_id,
             )
         task_id = str(payload.get("task_id") or "")
-        if payload.get("status") == "ok" and task_id:
+        if status == "ok" and task_id:
             record_binding_turn(
                 eng_dir,
                 task_id=task_id,
@@ -350,7 +372,7 @@ def _post_tool_call_hook(
                 session_id=str(kwargs.get("session_id") or "") or None,
             )
     except (json.JSONDecodeError, OSError, ValueError) as exc:
-        _LOGGER.warning("failed to record turn binding from violin_record_ptt: %s", exc)
+        _LOGGER.warning("failed to record turn binding from %s: %s", tool_name, exc)
         return
 
 

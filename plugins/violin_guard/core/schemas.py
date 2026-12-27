@@ -38,7 +38,6 @@ from .schema_execution import (
     ExecCancelArgsModel,
     ExecStatusArgsModel,
     HeartbeatDoneArgsModel,
-    RebindPendingBatchArgsModel,
     StatusArgsModel,
     TargetArgsModel,
 )
@@ -107,7 +106,6 @@ RECORD_BOARD_LOG_SCHEMA = to_tool_schema(RecordBoardLogArgsModel, name="violin_r
 SUBMIT_FINDING_SCHEMA = to_tool_schema(SubmitFindingArgsModel)
 EXEC_SCHEMA = to_tool_schema(ExecArgsModel)
 REVIEW_BATCH_SCHEMA = to_tool_schema(ReviewBatchArgsModel)
-REBIND_PENDING_BATCH_SCHEMA = to_tool_schema(RebindPendingBatchArgsModel)
 HEARTBEAT_DONE_SCHEMA = to_tool_schema(
     HeartbeatDoneArgsModel,
     description=(

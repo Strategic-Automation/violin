@@ -657,10 +657,9 @@ def test_explicit_handoff_transition_surfaces_reactivation_and_zero_polling(
         "handoff_trigger": "initial-access-obtained",
         "handoff_evidence": "evidence/exploitation/shell.txt",
     }
-    prepared = json.loads(handlers.handle_record_ptt(handoff_args))
-    assert prepared["status"] == "skill_prepared", prepared
     bound = json.loads(handlers.handle_record_ptt(handoff_args))
     assert bound["status"] == "ok", bound
+    assert bound["skill"]["name"] == "pentest"
     assert "deferred_reactivations" in bound
     assert bound["deferred_reactivations"]["newly_reactivated"][0]["id"] == "DEF-001"
     assert bound["deferred_reactivations"]["newly_reactivated"][0]["queued_task_id"] == "PT-DEF-001"

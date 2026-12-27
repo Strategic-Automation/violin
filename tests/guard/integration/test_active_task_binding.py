@@ -46,20 +46,8 @@ def test_record_ptt_can_start_pristine_task(tmp_path, monkeypatch):
             }
         )
     )
-    assert result["status"] == "skill_prepared", result
-    result = json.loads(
-        TOOLS.handle_record_ptt(
-            {
-                "eng_dir": str(eng),
-                "id": "PT-010",
-                "status": "[~]",
-                "note": "Start recon",
-                "skill": "pentest",
-                "technique": "recon",
-            }
-        )
-    )
     assert result["status"] == "ok", result
+    assert result["skill"]["name"] == "pentest"
     assert result["task_started"] is True
     assert ptt.find_active_task(ptt.parse_ptt(ptt_path)).id == "PT-010"
 

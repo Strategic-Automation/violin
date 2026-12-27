@@ -218,7 +218,7 @@ def test_single_record_contract_remains_backward_compatible(tmp_path: Path) -> N
     assert created["operation"] == "created"
     assert created["hypothesis"]["id"] == "001"
     assert created["hypothesis"]["confidence"] == "0.6"
-    assert "canonical_schema" in created
+    assert "canonical_schema" not in created
     assert "results" not in created
 
     updated = json.loads(

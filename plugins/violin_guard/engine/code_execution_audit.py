@@ -287,21 +287,95 @@ def _audit_command_text(classification: str, digest: str, target: str) -> str:
     return f"execute_code class={classification} sha256={digest} target={target}"
 
 
+def _resolve_inferred_metadata(
+    tree: ast.AST,
+    *,
+    inferred_eng_dir: str | None,
+    inferred_phase: str | None,
+    inferred_session_id: str | None,
+) -> tuple[dict[str, str] | None, str | None, str]:
+    """Infer metadata for headerless execute_code from bound session/lane state."""
+    eng_raw, sess_raw = str(inferred_eng_dir or "").strip(), str(inferred_session_id or "").strip()
+    if not eng_raw or not sess_raw:
+        return (
+            None,
+            "execute_code requires either a bound session engagement (call violin_status first) "
+            f"or first-line metadata: {_HEADER_FORM}",
+            "",
+        )
+    classification, eng_path = _classify_tree(tree), state.resolve_eng_dir(eng_raw)
+    phase = str(inferred_phase or "").strip()
+    if not phase:
+        if classification != "local_analysis":
+            return (
+                None,
+                "execute_code target-capable code requires an active [~] PTT task phase "
+                f"or explicit first-line metadata: {_HEADER_FORM}",
+                "",
+            )
+        ckpt = state.read_json(eng_path / "state" / "checkpoint.json")
+        ckpt_phase = str(ckpt.get("phase_current") or "").strip() if isinstance(ckpt, dict) else ""
+        # Avoid defaulting to SCOPING when scope.yaml only permits assessment phases.
+        phase = ckpt_phase if ckpt_phase and ckpt_phase.upper() != "SCOPING" else "RECON"
+    try:
+        target = _resolve_target(str(eng_path))
+    except Exception as exc:
+        if classification != "local_analysis":
+            return (
+                None,
+                f"execute_code target-capable code needs explicit target metadata ({exc}): "
+                '{"eng_dir":"<path>","phase":"<phase>","target":"<host>","session_id":"<id>"}',
+                "",
+            )
+        targets_block = _load_scope_data(eng_path).get("targets") or {}
+        target = next(
+            (
+                str(v).strip()
+                for k in ("ip_addresses", "in_scope_urls", "domains")
+                for v in (targets_block.get(k) or [])
+                if str(v).strip()
+            ),
+            "local",
+        )
+    return (
+        {"eng_dir": str(eng_path), "phase": phase, "target": target, "session_id": sess_raw},
+        None,
+        classification,
+    )
+
+
 def _validate_source_and_classify(
     source: object,
     *,
     trusted_session_id: str | None = None,
     lane_id: str = state.DEFAULT_LANE,
+    inferred_eng_dir: str | None = None,
+    inferred_phase: str | None = None,
+    inferred_session_id: str | None = None,
 ) -> tuple[dict[str, str] | None, str | None, str]:
-    """Validate metadata and classify the source in a single parse pass."""
-    metadata, error = parse_metadata(source)
-    if error or metadata is None:
-        return None, error, ""
+    """Validate metadata (explicit header or session inference) and classify source in one pass."""
+    if not isinstance(source, str) or not source.strip():
+        return None, "execute_code requires a non-empty `code` string", ""
+    has_header = source.splitlines()[0].lstrip().startswith("# violin:")
+    if has_header:
+        metadata, error = parse_metadata(source)
+        if error or metadata is None:
+            return None, error, ""
     try:
-        tree = ast.parse(str(source))
+        tree = ast.parse(source)
     except SyntaxError as exc:
         return None, f"execute_code source must parse as Python: {exc.msg}", ""
-    classification = _classify_tree(tree)
+    if has_header:
+        classification = _classify_tree(tree)
+    else:
+        metadata, error, classification = _resolve_inferred_metadata(
+            tree,
+            inferred_eng_dir=inferred_eng_dir,
+            inferred_phase=inferred_phase,
+            inferred_session_id=inferred_session_id or trusted_session_id,
+        )
+        if error or metadata is None:
+            return None, error, ""
     digest = source_digest(source)
     eng_dir = state.resolve_eng_dir(metadata["eng_dir"])
     gate = command.check_command(
@@ -411,19 +485,28 @@ def prepare_execution(
     trusted_session_id: str | None = None,
     lane_id: str = state.DEFAULT_LANE,
     pre_commit_check: Any = None,
+    inferred_eng_dir: str | None = None,
+    inferred_phase: str | None = None,
+    inferred_session_id: str | None = None,
 ) -> tuple[dict[str, str], Path]:
     """Persist intent and account only for target-capable dispatches."""
     effective_lane = lane_id or state.DEFAULT_LANE
     if trusted_session_id and effective_lane == state.DEFAULT_LANE:
+        lane_eng_dir = str(inferred_eng_dir or "").strip()
         parsed_meta, _parse_err = parse_metadata(source)
         if parsed_meta and parsed_meta.get("eng_dir"):
+            lane_eng_dir = parsed_meta["eng_dir"]
+        if lane_eng_dir:
             from ..core.engagement import sessions
 
-            effective_lane = sessions.lane_for_session(parsed_meta["eng_dir"], trusted_session_id)
+            effective_lane = sessions.lane_for_session(lane_eng_dir, trusted_session_id)
     metadata, error, classification = _validate_source_and_classify(
         source,
         trusted_session_id=trusted_session_id,
         lane_id=effective_lane,
+        inferred_eng_dir=inferred_eng_dir,
+        inferred_phase=inferred_phase,
+        inferred_session_id=inferred_session_id,
     )
     if error or metadata is None:
         raise ValueError(error or "execute_code validation failed")
@@ -497,10 +580,6 @@ def record_completion(
     receipt_path: str | Path,
 ) -> Path:
     """Finalize the pre-dispatch receipt and append one explicit history record."""
-    metadata, error = parse_metadata(source)
-    if error or metadata is None:
-        raise ValueError(error or "execute_code metadata is missing")
-    eng_dir = state.resolve_eng_dir(metadata["eng_dir"])
     digest = source_digest(source)
     receipt_file = Path(receipt_path)
     with state.lock_file(receipt_file):
@@ -511,6 +590,11 @@ def record_completion(
             raise ValueError(
                 f"execute_code intent receipt is already finalized as {receipt.get('status')}"
             )
+        stored_eng_dir = str(receipt.get("eng_dir") or "").strip()
+        stored_phase = str(receipt.get("phase") or "").strip()
+        if not stored_eng_dir or not stored_phase:
+            raise ValueError("execute_code intent receipt is missing eng_dir or phase")
+        eng_dir = state.resolve_eng_dir(stored_eng_dir)
 
         # Command identity is created before dispatch and is also stored in the
         # pending sync batch.  Keep it byte-for-byte stable so review/rebind can
@@ -532,7 +616,7 @@ def record_completion(
         history.append_history(
             eng_dir,
             command_text,
-            metadata["phase"],
+            stored_phase,
             summary["exit_code"],
             receipt_rel,
             status=str(completed_receipt["status"]),

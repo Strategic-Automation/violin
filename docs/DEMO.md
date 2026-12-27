@@ -41,7 +41,7 @@ Confirm approved loopback target, assessment_depth=standard, and exclusions.
 violin_record_ptt(id='PT-035', status='[~]', skill='misconfig', hypothesis_id='H-001')
 ```
 
-Two-step skill_prepared -> ok transition binding skill digest to the active task.
+Single-call skill delivery and binding transition (`ok` with delivered skill content; same-turn target execution blocked until the next continuation).
 
 ### 3. Run guarded probe and review batch
 

@@ -141,7 +141,7 @@ def _handoff_fields(args: dict[str, Any]) -> tuple[str, str, str]:
 
 def _validate_hypothesis_context(
     eng_dir: str | Path, phase: ptt.Phase, hypothesis_id: str, requested_status: str
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     if requires_hypothesis(phase) and not hypothesis_id:
         # One obvious canonical hypothesis is not a decision point: bind it instead
         # of bouncing the call. Ambiguity still refuses, now naming what to pass.
@@ -152,19 +152,17 @@ def _validate_hypothesis_context(
             if item.canonical_status() not in {"Validated", "Rejected", "Duplicate"}
         ]
         if len(open_records) == 1:
-            hypothesis_id = f"H-{open_records[0].id}"
+            resolved_id = f"H-{open_records[0].id}"
             record = open_records[0]
-            return routable_context(record.vuln_class, record.candidate_source)
+            vuln_class, cand_source = routable_context(record.vuln_class, record.candidate_source)
+            return resolved_id, vuln_class, cand_source
         transition = {
             "[~]": "start/update",
             "[x]": "close",
             "[-]": "cancel/close",
             "[!]": "block/review",
         }.get(requested_status, "update")
-        existing_ids = [
-            f"H-{item.id}"
-            for item in hypotheses.parse_hypotheses(_eng_path(str(eng_dir)) / "hypotheses.md")[:8]
-        ]
+        existing_ids = [f"H-{item.id}" for item in records[:8]]
         avail = f" (existing: {', '.join(existing_ids)})" if existing_ids else ""
         raise ValueError(
             f"hypothesis_id is required to start, update, or close {phase.value} PTT work "
@@ -172,14 +170,15 @@ def _validate_hypothesis_context(
             "create or select a canonical H-XXX hypothesis first and pass hypothesis_id='H-XXX'"
         )
     if not hypothesis_id:
-        return "", ""
+        return "", "", ""
     record = hypotheses.find_by_id(_eng_path(str(eng_dir)) / "hypotheses.md", hypothesis_id)
     if record is None:
         raise ValueError(
             f"hypothesis {hypothesis_id!r} does not exist; create it with "
             "violin_record_hypothesis before binding the PTT task"
         )
-    return routable_context(record.vuln_class, record.candidate_source)
+    vuln_class, cand_source = routable_context(record.vuln_class, record.candidate_source)
+    return hypothesis_id, vuln_class, cand_source
 
 
 def _validate_record_ptt_inputs(
@@ -230,7 +229,7 @@ def _validate_record_ptt_inputs(
             requested_phase=raw_phase,
         )
         phase = ptt.normalize_phase(prelim_plan.target_phase)
-        vulnerability_class, candidate_source = _validate_hypothesis_context(
+        hypothesis_id, vulnerability_class, candidate_source = _validate_hypothesis_context(
             args["eng_dir"], phase, hypothesis_id, requested_status
         )
         plan = handoffs.validate_handoff_request(
@@ -277,7 +276,7 @@ def _validate_record_ptt_inputs(
     except ValueError as exc:
         raise ValueError(f"PTT task {task!r} must sit below a valid Phase heading") from exc
 
-    vulnerability_class, candidate_source = _validate_hypothesis_context(
+    hypothesis_id, vulnerability_class, candidate_source = _validate_hypothesis_context(
         args["eng_dir"], phase, hypothesis_id, requested_status
     )
     if not vulnerability_class and not candidate_source:
@@ -313,6 +312,8 @@ def _prepare_record_ptt_delivery(
     phase: ptt.Phase,
     vulnerability_class: str,
     candidate_source: str,
+    *,
+    delivered_skill_out: dict[str, Any] | None = None,
 ):
     """Prepare skill delivery reservation and return (reservation, digest, early_response_or_None)."""
     return _prepare_skill_reservation_payload(
@@ -324,6 +325,7 @@ def _prepare_record_ptt_delivery(
         vulnerability_class=vulnerability_class or None,
         candidate_source=candidate_source or None,
         adapter_cls=HermesSkillViewAdapter,
+        delivered_skill_out=delivered_skill_out,
     )
 
 
@@ -416,15 +418,6 @@ def _attach_recommended_lanes(
     )
 
 
-def _attach_deferred_surfacing(
-    payload: dict[str, Any],
-    eng_dir: str | Path,
-    eval_result: dict[str, Any] | None = None,
-) -> None:
-    """Attach newly reactivated/blocked or pending-reactivated deferral notices to payload."""
-    attach_deferred_surfacing(payload, eng_dir, eval_result)
-
-
 def _apply_ptt_task_transition(
     eng_dir: str,
     doc: list[ptt.PttTask],
@@ -511,6 +504,28 @@ def _apply_ptt_task_transition(
     )
 
 
+def _maybe_auto_generate_closeout(eng_path: Path) -> None:
+    """Auto-render closeout artifacts when closing REPORTING if report.md is absent."""
+    scope_path = eng_path / "scope" / "scope.yaml"
+    if (
+        (eng_path / "reporting" / "report.md").exists()
+        or not (eng_path / "evidence" / "findings.jsonl").is_file()
+        or not scope_path.is_file()
+    ):
+        return
+    try:
+        from ..core.commands.targets import resolve_target
+        from ..core.evidence import findings
+        from ..gates import scope_gate
+
+        if target := resolve_target(
+            scope_gate.load_scope(scope_path), None, None, field="host", scope_path=scope_path
+        ):
+            findings.generate_closeout(eng_path, target=target, force=False)
+    except Exception as exc:
+        _LOGGER.warning("auto closeout generation failed for %s: %s", eng_path, exc)
+
+
 @_serialize_errors
 def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
     eng_dir = args["eng_dir"]
@@ -529,8 +544,9 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
         cand_source,
     ) = _validate_record_ptt_inputs(args, doc, pending, validate_phase_exit=False)
 
+    delivered_skill: dict[str, Any] = {}
     reservation, digest, early_response = _prepare_record_ptt_delivery(
-        eng_dir, task, skill, phase, vuln_class, cand_source
+        eng_dir, task, skill, phase, vuln_class, cand_source, delivered_skill_out=delivered_skill
     )
     if early_response is not None:
         return early_response
@@ -538,6 +554,8 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
     with state.workflow_lock(eng_dir):
         doc = ptt.parse_ptt(_eng_path(eng_dir) / "state" / "ptt.md")
         pending = state.get_pending_sync(eng_dir)
+        if status == "[x]" and phase.value == "REPORTING":
+            _maybe_auto_generate_closeout(_eng_path(eng_dir))
         (
             task,
             note,
@@ -603,7 +621,9 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
                 "binding": binding,
                 "handoff": handoff_result,
             }
-            _attach_deferred_surfacing(resp_payload, eng_dir, deferred_eval)
+            if delivered_skill:
+                resp_payload["skill"] = delivered_skill
+            attach_deferred_surfacing(resp_payload, eng_dir, deferred_eval)
             if resp_payload["task_status"] == "[~]":
                 _attach_recommended_lanes(resp_payload, eng_dir, phase.value, str(task))
             return _json("ok", **resp_payload)
@@ -622,6 +642,8 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             result_disposition=args.get("result_disposition"),
             negative_confidence=args.get("negative_confidence"),
         )
+        if delivered_skill:
+            payload["skill"] = delivered_skill
         if status == "[~]":
             handoffs.activate_queued_handoff_locked(eng_dir, str(task))
             _attach_recommended_lanes(payload, eng_dir, phase.value, str(task))
@@ -631,7 +653,7 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             )
             if completion is not None:
                 payload["handoff"] = completion
-            _attach_deferred_surfacing(payload, eng_dir)
+            attach_deferred_surfacing(payload, eng_dir)
             if status == "[x]" and phase.value == "REPORTING":
                 _attach_closeout_checkpoint_hint(payload, eng_dir, str(task))
         return _json("ok", **payload)

@@ -14,11 +14,6 @@ from ..core.schema_tasks import HypothesisBatchItemModel
 from ..gates.scope_gate import load_scope
 from .base import _json, _serialize_errors
 
-_CANONICAL_SCHEMA = (
-    "hypotheses.md needs exactly one '## Active Theories' section; each record is "
-    "'### H-<number>: <title>' followed by '- **Field:** value' lines"
-)
-
 
 def _make_scope_resolver(eng_path: Path):
     """Build a scope resolver caching the parsed scope document."""
@@ -177,6 +172,5 @@ def handle_record_hypothesis(args, **kwargs):
         operation=operation,
         hypothesis=hypothesis_record.to_dict(),
         routed_skill=_routed_skill_for_record(hypothesis_record),
-        canonical_schema=_CANONICAL_SCHEMA,
         **extra,
     )
