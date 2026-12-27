@@ -105,7 +105,7 @@ def test_active_task_checkpoint_and_unmodified_scope_ptt_sync(tmp_path: Path) ->
                 ],
                 "expected_phase": "recon",
                 "expected_task_id": "PT-CTF-001",
-                "expected_revision": 0,
+                "expected_revision": 1,
             }
         )
     )
@@ -113,7 +113,7 @@ def test_active_task_checkpoint_and_unmodified_scope_ptt_sync(tmp_path: Path) ->
     assert resp == {
         "schema_version": 2,
         "status": "ok",
-        "revision": 1,
+        "revision": 2,
         "phase_current": "RECON",
         "active_task_id": "PT-CTF-001",
         "engagement_state": "active",
@@ -123,7 +123,7 @@ def test_active_task_checkpoint_and_unmodified_scope_ptt_sync(tmp_path: Path) ->
 
     ckpt = json.loads((eng_dir / "state" / "checkpoint.json").read_text(encoding="utf-8"))
     assert ckpt["version"] == 2
-    assert ckpt["revision"] == 1
+    assert ckpt["revision"] == 2
     assert ckpt["phase_current"] == "RECON"
     assert ckpt["active_task_id"] == "PT-CTF-001"
     assert ckpt["active_task_title"] == "Enumerate services and attack surface"
@@ -147,7 +147,7 @@ def test_active_task_checkpoint_and_unmodified_scope_ptt_sync(tmp_path: Path) ->
     assert "sk-1234567890abcdef123456" not in json.dumps(ckpt)
 
     summary_text = (eng_dir / "state" / "phase-summary.md").read_text(encoding="utf-8")
-    expected_marker = f"<!-- violin-checkpoint: revision=1 sha256={ckpt['summary_sha256']} -->"
+    expected_marker = f"<!-- violin-checkpoint: revision=2 sha256={ckpt['summary_sha256']} -->"
     assert expected_marker in summary_text
     assert continuity.verify_phase_summary(eng_dir)["consistent"] is True
 
@@ -195,7 +195,7 @@ def test_no_active_task_and_completed_engagement_states(tmp_path: Path) -> None:
         )
     )
     assert res_completed["status"] == "ok"
-    assert res_completed["revision"] == 2
+    assert res_completed["revision"] == 3
     assert res_completed["engagement_state"] == "completed"
     assert res_completed["active_task_id"] is None
     assert res_completed["phase_current"] == "POST_EXPLOITATION"
@@ -236,44 +236,44 @@ def test_expected_phase_and_task_id_mismatch_fail_closed(tmp_path: Path) -> None
     assert not (eng_dir / "state" / "phase-summary.md").exists()
 
 
-def test_v1_to_v2_migration_and_concurrent_revision_guard(tmp_path: Path) -> None:
+def test_v1_rejected_and_concurrent_revision_guard(tmp_path: Path) -> None:
     eng_dir = _init_engagement(tmp_path)
-    v1_data = json.loads((eng_dir / "state" / "checkpoint.json").read_text(encoding="utf-8"))
-    assert v1_data["version"] == 1
-    orig_id = v1_data["engagement_id"]
+    ckpt_path = eng_dir / "state" / "checkpoint.json"
+    v2_init = json.loads(ckpt_path.read_text(encoding="utf-8"))
+    assert v2_init["version"] == 2
+    assert v2_init["revision"] == 1
+    orig_id = v2_init["engagement_id"]
 
-    # Stale expected_revision against v1 (pre-migration revision is 0) must fail closed
-    stale_v1 = json.loads(
+    # v1 checkpoints are rejected non-destructively (clean-break v2 requirement)
+    v1_payload = json.dumps({"version": 1, "engagement_id": orig_id})
+    ckpt_path.write_text(v1_payload, encoding="utf-8")
+    v1_refused = json.loads(
         handlers.handle_record_checkpoint(
             {
                 "eng_dir": str(eng_dir),
-                "summary": "Stale v1",
-                "next_action": "Retry",
-                "expected_revision": 1,
+                "summary": "Should reject v1",
+                "next_action": "Repair",
             }
         )
     )
-    assert stale_v1["status"] == "refused"
-    assert "expected_revision" in stale_v1["error"]
+    assert v1_refused["status"] == "refused"
+    assert "expected version 2" in v1_refused["error"]
+    assert ckpt_path.read_text(encoding="utf-8") == v1_payload
 
-    # Migrate v1 -> v2
-    migrated = json.loads(
+    # Restore valid v2 bootstrap checkpoint and verify optimistic concurrency guard
+    ckpt_path.write_text(json.dumps(v2_init), encoding="utf-8")
+    stale_rev = json.loads(
         handlers.handle_record_checkpoint(
             {
                 "eng_dir": str(eng_dir),
-                "summary": "Migrated from v1 bootstrap checkpoint",
-                "next_action": "Continue recon",
-                "open_items": ["Check ports"],
+                "summary": "Stale rev",
+                "next_action": "Retry",
                 "expected_revision": 0,
             }
         )
     )
-    assert migrated["status"] == "ok"
-    assert migrated["revision"] == 1
-    v2_data = json.loads((eng_dir / "state" / "checkpoint.json").read_text(encoding="utf-8"))
-    assert v2_data["version"] == 2
-    assert v2_data["revision"] == 1
-    assert v2_data["engagement_id"] == orig_id
+    assert stale_rev["status"] == "refused"
+    assert "expected_revision" in stale_rev["error"]
 
     # First writer advances revision 1 -> 2
     writer1 = json.loads(
@@ -288,6 +288,10 @@ def test_v1_to_v2_migration_and_concurrent_revision_guard(tmp_path: Path) -> Non
     )
     assert writer1["status"] == "ok"
     assert writer1["revision"] == 2
+    v2_data = json.loads(ckpt_path.read_text(encoding="utf-8"))
+    assert v2_data["version"] == 2
+    assert v2_data["revision"] == 2
+    assert v2_data["engagement_id"] == orig_id
 
     # Concurrent stale writer with expected_revision=1 fails closed without overwriting rev 2
     writer2 = json.loads(
@@ -302,7 +306,7 @@ def test_v1_to_v2_migration_and_concurrent_revision_guard(tmp_path: Path) -> Non
     )
     assert writer2["status"] == "refused"
     assert "stale expected_revision=1" in writer2["error"]
-    persisted = json.loads((eng_dir / "state" / "checkpoint.json").read_text(encoding="utf-8"))
+    persisted = json.loads(ckpt_path.read_text(encoding="utf-8"))
     assert persisted["revision"] == 2
     assert persisted["summary"] == "Writer 1 update"
 
@@ -312,6 +316,7 @@ def test_v1_to_v2_migration_and_concurrent_revision_guard(tmp_path: Path) -> Non
     [
         "{not valid json",
         "[]",
+        json.dumps({"version": 1, "engagement_id": "legacy"}),
         json.dumps({"version": 3, "revision": 1}),
         json.dumps({"version": True, "revision": 1}),
         json.dumps({"version": "2", "revision": 1}),
@@ -351,7 +356,7 @@ def test_idempotent_retry_does_not_duplicate_open_items(tmp_path: Path) -> None:
     second = json.loads(handlers.handle_record_checkpoint(payload))
     assert first["status"] == "ok"
     assert second["status"] == "ok"
-    assert second["revision"] == 2
+    assert second["revision"] == 3
 
     ckpt = json.loads((eng_dir / "state" / "checkpoint.json").read_text(encoding="utf-8"))
     assert ckpt["open_items"] == ["Item A", "Item B"]
@@ -403,22 +408,22 @@ def test_interrupted_summary_write_detection_and_recovery(
     assert "simulated disk interruption" in interrupted["error"]
     monkeypatch.undo()
 
-    # Detection sees stale revision=1 summary vs revision=2 checkpoint
+    # Detection sees stale revision=2 summary vs revision=3 checkpoint
     check_stale = continuity.verify_phase_summary(eng_dir)
     assert check_stale["consistent"] is False
-    assert check_stale["checkpoint_revision"] == 2
-    assert check_stale["summary_revision"] == 1
+    assert check_stale["checkpoint_revision"] == 3
+    assert check_stale["summary_revision"] == 2
 
     # Also test missing summary and corrupted body detection
     summary_path = eng_dir / "state" / "phase-summary.md"
     summary_path.unlink()
     assert continuity.verify_phase_summary(eng_dir)["consistent"] is False
 
-    # Deterministic recovery restores exact revision=2 phase-summary.md
+    # Deterministic recovery restores exact revision=3 phase-summary.md
     repaired = continuity.repair_phase_summary_from_checkpoint(eng_dir)
     assert repaired["status"] == "ok"
     assert repaired["repaired"] is True
-    assert repaired["revision"] == 2
+    assert repaired["revision"] == 3
     assert continuity.verify_phase_summary(eng_dir)["consistent"] is True
 
     # Corrupting body while keeping marker intact is also detected and repaired

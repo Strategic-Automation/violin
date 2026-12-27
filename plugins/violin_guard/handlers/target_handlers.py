@@ -277,8 +277,21 @@ def handle_status(args, **kwargs):
     eng_dir = state.resolve_eng_dir(args.get("eng_dir", ""))
     bootstrap_result = bootstrap.check_bootstrap(eng_dir, auto_repair=False)
     tasks = ptt.parse_ptt(eng_dir / "state" / "ptt.md")
-    ptt_result = ptt.validate_ptt(tasks)
-    active = ptt.find_active_task(tasks) if not ptt_result.errors else None
+    caller_lane = resolve_lane_id(args, kwargs)
+    active_lanes = state.list_active_lanes(eng_dir)
+    owned_active: set[str] | None = (
+        {str(lane.get("task_id") or "") for lane in active_lanes if lane.get("task_id")}
+        if active_lanes
+        else None
+    )
+    if owned_active is not None and caller_lane == state.DEFAULT_LANE:
+        default_task = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE, tasks=tasks)
+        if default_task is not None:
+            owned_active.add(default_task.id)
+    ptt_result = ptt.validate_ptt(tasks, owned_active_tasks=owned_active)
+    active = (
+        ptt.resolve_lane_task(eng_dir, caller_lane, tasks=tasks) if not ptt_result.errors else None
+    )
     current_phase = active.phase if active else None
     pending = state.get_pending_sync(eng_dir)
     credit_limit = int(

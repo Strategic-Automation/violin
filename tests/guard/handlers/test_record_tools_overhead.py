@@ -689,4 +689,4 @@ def test_reproducible_record_workflow_measures_call_and_payload_reduction(tmp_pa
     )
     assert continuity.verify_phase_summary(after_eng)["consistent"] is True
     after_ckpt = json.loads((after_eng / "state" / "checkpoint.json").read_text("utf-8"))
-    assert after_ckpt["revision"] == 2
+    assert after_ckpt["revision"] == 3

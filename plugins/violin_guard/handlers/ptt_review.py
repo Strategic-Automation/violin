@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import hypotheses, ptt, state
+from ..core.engagement import hypotheses, ptt, state, storage
 from ..core.engagement.openapi_inventory import schema_family_lanes
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence import findings
@@ -43,7 +43,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _task_row_contains(path: Path, task_id: str, marker: str) -> bool:
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in storage.read_text_retry(path).splitlines():
         match = re.match(r"^\|\s*(PT-[\w-]+)\s*\|", line.strip())
         if match and match.group(1) == task_id:
             return marker in line
@@ -98,7 +98,7 @@ def _validate_review_ptt_state(
                 + "; ".join(validation.errors)
             )
         if owned is None:
-            active = ptt.find_active_task(tasks)
+            active = ptt.resolve_lane_task(eng_dir, lane_id, tasks=tasks)
             if not active or active.id != task_id:
                 raise ValueError(f"batch task {task_id!r} must be the sole active [~] task")
         else:
@@ -218,6 +218,58 @@ def _execute_batch_review(
     context = _validate_review_batch(args, pending, lane_id=lane_id)
     result_disposition = args.get("result_disposition")
     negative_confidence = args.get("negative_confidence")
+    if lane_id != state.DEFAULT_LANE:
+        if context["status"] != "[~]":
+            return _json(
+                "refused",
+                released=False,
+                error=(
+                    "delegated child lanes cannot close or block the parent PTT task; "
+                    "pass status='[~]' to refresh lane sync credit and return findings to the orchestrator"
+                ),
+                next_action=(
+                    "Retry violin_review_batch with status='[~]' to refresh lane sync credit "
+                    "and return findings to the orchestrator."
+                ),
+            )
+        supplied_evidence = [str(item) for item in (args.get("evidence_paths") or [])]
+        evidence_paths = sorted(set(supplied_evidence))
+        try:
+            recorded_findings_count: int | None = len(findings.load_findings(engagement))
+        except (OSError, ValueError, KeyError) as exc:
+            _LOGGER.warning("failed to count recorded findings for %s: %s", engagement, exc)
+            recorded_findings_count = None
+        semantic = state.record_semantic_review(
+            engagement,
+            task_id=context["task_id"],
+            hypothesis_id=str(args.get("hypothesis_id") or ""),
+            skill=skill or "review",
+            technique=str(args.get("technique") or "batch-review"),
+            outcome=str(args.get("outcome") or ""),
+            evidence_paths=evidence_paths,
+            next_action=str(args.get("next_action") or "review evidence"),
+            next_technique=str(args.get("next_technique") or ""),
+            result_disposition=(
+                str(result_disposition).strip().lower() if result_disposition is not None else None
+            ),
+            recorded_findings_count=recorded_findings_count,
+        )
+        state.clear_pending_sync(engagement, lane_id=lane_id)
+        child_payload: dict[str, Any] = {
+            "batch_id": context["batch_id"],
+            "task_id": context["task_id"],
+            "task_status": context["status"],
+            "lane_id": lane_id,
+            "lane_review_recorded": True,
+            "ptt_mutated": False,
+            "released": True,
+            "binding_task_id": None,
+            "semantic_progress": semantic,
+        }
+        if delivered_skill:
+            child_payload["skill"] = delivered_skill
+        return _json("ok", **child_payload)
+
     conf_errors = check_negative_confidence_for_close(
         engagement,
         context["task_id"],

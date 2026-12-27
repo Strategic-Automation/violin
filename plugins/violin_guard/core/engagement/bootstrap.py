@@ -147,7 +147,8 @@ def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
         data = {}
     if not isinstance(data, dict):
         data = {}
-    data.setdefault("version", 1)
+    data.setdefault("version", 2)
+    data.setdefault("revision", 1)
     data["engagement_id"] = f"{host}-{datetime.now(UTC).date().isoformat()}"
     data["eng_dir"] = str(eng_dir)
     data["last_checkpoint"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -158,6 +159,7 @@ def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
         ("history_file", "state/history.md"),
         ("hypotheses_file", "hypotheses.md"),
         ("phase_summary_file", "state/phase-summary.md"),
+        ("active_lanes", []),
         ("open_items", []),
     ):
         data.setdefault(key, default)

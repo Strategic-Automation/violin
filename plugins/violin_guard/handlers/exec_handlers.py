@@ -279,9 +279,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
         sync_status = "sync_required" if "sync_required" in result.error_codes else "denied"
         return _json(sync_status, executed=False, **_result(result))
     try:
-        active_task = ptt.find_active_task(
-            ptt.parse_ptt(_eng_path(args["eng_dir"]) / "state" / "ptt.md")
-        )
+        active_task = ptt.resolve_lane_task(_eng_path(args["eng_dir"]), caller_lane)
         res = execution.execute(
             command=args["command"],
             eng_dir=args["eng_dir"],
@@ -1230,10 +1228,10 @@ def handle_exec_burst(args: dict, **kwargs):
     if request_error is not None:
         return request_error
 
-    active_task = ptt.find_active_task(ptt.parse_ptt(_eng_path(eng_dir) / "state" / "ptt.md"))
-    active_task_id = active_task.id if active_task else ""
     trusted_session = str(kwargs.get("session_id") or "").strip() or None
     caller_lane = sessions.lane_for_session(eng_dir, trusted_session or "")
+    active_task = ptt.resolve_lane_task(_eng_path(eng_dir), caller_lane)
+    active_task_id = active_task.id if active_task else ""
 
     preflight, required_slots, preflight_error = _preflight_burst_commands(
         cmds,

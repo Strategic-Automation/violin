@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from ...core.engagement import state
+from ...core.engagement import state, storage
 
 _FILE_NAME = "skills.json"
 _SCHEMA_VERSION = 4
@@ -108,8 +108,8 @@ def _load(path: Path) -> tuple[dict[str, Any], bool]:
     if not path.exists():
         return _empty(), False
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+        raw = storage.read_json(path)
+    except (json.JSONDecodeError, ValueError):
         return _empty(), True
     if not isinstance(raw, dict) or raw.get("schema_version") != _SCHEMA_VERSION:
         return _empty(), True

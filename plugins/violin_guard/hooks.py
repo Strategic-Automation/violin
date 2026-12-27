@@ -117,18 +117,13 @@ def _record_session_engagement(
 def _resolve_active_task(
     eng_dir: str, session_id: str, caller_lane: str | None = None
 ) -> ptt.PttTask | None:
-    """Resolve the active PTT task for a session's lane, falling back to the global [~] task."""
-    tasks = ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md")
+    """Resolve the active PTT task for a session's lane."""
     lane = (
         caller_lane
         if caller_lane is not None
         else (sessions.lane_for_session(eng_dir, session_id) if session_id else state.DEFAULT_LANE)
     )
-    if lane != state.DEFAULT_LANE:
-        task_id = str((state.get_lane(eng_dir, lane) or {}).get("task_id") or "").strip()
-        if task_id and (found := ptt.find_task_by_id(tasks, task_id)) is not None:
-            return found
-    return ptt.find_active_task(tasks)
+    return ptt.resolve_lane_task(eng_dir, lane)
 
 
 def _check_turn_binding(tool_name: str, args: dict[str, Any], hook: dict[str, Any]) -> str | None:
@@ -490,7 +485,7 @@ def _subagent_start_hook(
             lane_id=lane_id,
             child_subagent_id=subagent_id,
         )
-        active = ptt.find_active_task(ptt.parse_ptt(Path(eng_dir) / "state" / "ptt.md"))
+        active = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE)
         state.register_lane(
             eng_dir,
             lane_id=lane_id,

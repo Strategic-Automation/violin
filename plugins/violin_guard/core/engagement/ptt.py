@@ -20,7 +20,7 @@ from ...core.engagement.markdown_structure import (
 )
 from ...core.engagement.phases import Phase, canonical_phase_key, normalize_phase
 from ..results import GuardResult
-from .storage import atomic_text, lock_file
+from .storage import atomic_text, lock_file, read_text_retry, resolve_eng_dir
 
 __all__ = [
     "PttTask",
@@ -32,6 +32,7 @@ __all__ = [
     "validate_ptt",
     "find_active_task",
     "find_task_by_id",
+    "resolve_lane_task",
     "task_matches_phase",
     "update_task",
     "update_tasks",
@@ -86,7 +87,7 @@ def _parse_ptt_unlocked(path: Path) -> list[PttTask]:
     """Parse task rows without acquiring ``lock_file(path)``."""
     if not path.exists():
         return []
-    return parse_ptt_from_text(read_markdown(path))
+    return parse_ptt_from_text(read_text_retry(path))
 
 
 def parse_ptt(path: Path) -> list[PttTask]:
@@ -237,6 +238,45 @@ def find_active_task(tasks: list[PttTask]) -> PttTask | None:
     for task in tasks:
         if task.status == "[~]":
             return task
+    return None
+
+
+def resolve_lane_task(
+    eng_dir: str | Path, lane_id: str, tasks: list[PttTask] | None = None
+) -> PttTask | None:
+    """Return the active PTT task for ``lane_id``.
+
+    For non-default lanes, returns the task assigned to that lane in
+    ``runtime.json["lanes"]`` (never falling back to another lane's task).
+    For ``"default"``, returns the unowned active ``[~]`` task, or the sole
+    active ``[~]`` task when only one exists.
+    """
+    from . import runtime
+
+    root = resolve_eng_dir(eng_dir)
+    all_tasks = tasks if tasks is not None else parse_ptt(root / "state" / "ptt.md")
+    lane = runtime.normalize_lane(lane_id)
+    if lane != runtime.DEFAULT_LANE:
+        lane_info = runtime.get_lane(root, lane) or {}
+        task_id = str(lane_info.get("task_id") or "").strip()
+        if not task_id:
+            return None
+        return find_task_by_id(all_tasks, task_id)
+
+    active_tasks = [task for task in all_tasks if task.status == "[~]"]
+    if not active_tasks:
+        return None
+    if len(active_tasks) == 1:
+        return active_tasks[0]
+    active_lanes = runtime.list_active_lanes(root)
+    owned_ids = {
+        str(entry.get("task_id") or "").strip()
+        for entry in active_lanes
+        if str(entry.get("task_id") or "").strip()
+    }
+    unowned = [task for task in active_tasks if task.id not in owned_ids]
+    if len(unowned) == 1:
+        return unowned[0]
     return None
 
 

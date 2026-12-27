@@ -77,7 +77,7 @@ def _start_ptt_task_payload(
     except ValueError as exc:
         raise ValueError(f"PTT task {task_id!r} must sit below a valid Phase heading") from exc
 
-    active = ptt.find_active_task(tasks)
+    active = ptt.resolve_lane_task(resolved_dir, state.DEFAULT_LANE, tasks=tasks)
     updates = {task_id: (status, note)}
     if active and active.id != task_id:
         if state.has_pending_sync(resolved_dir):
@@ -197,7 +197,7 @@ def _validate_record_ptt_inputs(
 
     hypothesis_id = str(args.get("hypothesis_id") or "").strip()
 
-    active = ptt.find_active_task(doc)
+    active = ptt.resolve_lane_task(_eng_path(args["eng_dir"]), state.DEFAULT_LANE, tasks=doc)
     if requested_status == "[~]" and active and active.id != task and validate_phase_exit:
         _validate_phase_exit(_eng_path(args["eng_dir"]), active.id, "[x]")
     selected = next((item for item in doc if item.id == task), None)
@@ -392,7 +392,7 @@ def _apply_ptt_task_transition(
 
     # Closing an active task (or folding a queued same-phase [ ] sub-task) outside a batch
     if status in {"[x]", "[-]"}:
-        active_task = ptt.find_active_task(doc)
+        active_task = ptt.resolve_lane_task(_eng_path(eng_dir), state.DEFAULT_LANE, tasks=doc)
         same_phase_queued = (
             existing.status == "[ ]"
             and active_task is not None

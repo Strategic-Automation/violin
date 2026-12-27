@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import state
+from . import state, storage
 
 _FILE_NAME = "sessions.json"
 _SCHEMA_VERSION = 1
@@ -67,8 +67,8 @@ def _load(path: Path) -> dict[str, Any]:
     if not path.exists():
         return _empty()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = storage.read_json(path)
+    except (json.JSONDecodeError, ValueError) as exc:
         raise ValueError(f"session lineage store is unreadable or corrupt: {path}") from exc
     if not isinstance(raw, dict) or raw.get("schema_version") != _SCHEMA_VERSION:
         raise ValueError(f"session lineage store has invalid schema_version: {path}")

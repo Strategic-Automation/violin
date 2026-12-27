@@ -220,6 +220,20 @@ def workflow_lock(eng_dir: str | Path):
         yield
 
 
+def read_text_retry(path: Path) -> str:
+    """Read UTF-8 text, retrying transient Windows PermissionError sharing violations."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except PermissionError:
+        for attempt in range(3):
+            time.sleep(0.02 * (attempt + 1))
+            try:
+                return path.read_text(encoding="utf-8")
+            except PermissionError:
+                pass
+        raise
+
+
 def read_json(path: Path) -> dict[str, Any]:
     """Read a JSON object document, returning an empty dict only when the file is missing.
 
@@ -229,20 +243,8 @@ def read_json(path: Path) -> dict[str, Any]:
     """
     if not path.exists():
         return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except PermissionError:
-        # Retry transient Windows sharing violations during atomic replaces.
-        # Corrupt JSON (JSONDecodeError) fails immediately instead of sleeping.
-        for attempt in range(3):
-            time.sleep(0.02 * (attempt + 1))
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                break
-            except PermissionError:
-                pass
-        else:
-            raise
+    # Corrupt JSON (JSONDecodeError) fails immediately instead of sleeping.
+    data = json.loads(read_text_retry(path))
     if not isinstance(data, dict):
         raise ValueError(f"{path.name}: expected JSON object")
     return data
