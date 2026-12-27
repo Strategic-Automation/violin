@@ -33,6 +33,7 @@ def test_child_write_protection_blocks_orchestrator_files_and_foreign_lane(tmp_p
             is_child=True,
             eng_dir=eng,
             lane_id="lane-a",
+            lane_phase="recon",
         )
         assert msg is not None and "blocked" in msg.lower(), rel
 
@@ -43,6 +44,7 @@ def test_child_write_protection_blocks_orchestrator_files_and_foreign_lane(tmp_p
         is_child=True,
         eng_dir=eng,
         lane_id="lane-a",
+        lane_phase="recon",
     )
     assert msg is not None
 
@@ -54,6 +56,7 @@ def test_child_write_protection_blocks_orchestrator_files_and_foreign_lane(tmp_p
             is_child=True,
             eng_dir=eng,
             lane_id="lane-a",
+            lane_phase="recon",
         )
         is None
     )
@@ -64,6 +67,7 @@ def test_child_write_protection_blocks_orchestrator_files_and_foreign_lane(tmp_p
             is_child=True,
             eng_dir=eng,
             lane_id="lane-a",
+            lane_phase="recon",
         )
         is not None
     )
@@ -75,6 +79,7 @@ def test_child_write_protection_blocks_orchestrator_files_and_foreign_lane(tmp_p
             is_child=True,
             eng_dir=eng,
             lane_id="alpha",
+            lane_phase="recon",
         )
         is not None
     )

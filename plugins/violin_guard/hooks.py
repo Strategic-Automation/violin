@@ -26,6 +26,7 @@ from .gates.browser_scope import (
 from .gates.state_write_guard import (
     CHILD_WRITE_TOOLS,
     check_child_write_protection,
+    check_orchestrator_state_write,
     check_state_file_patch,
     check_state_file_write,
 )
@@ -290,8 +291,26 @@ def _pre_tool_call_hook(
                         "delegated child write blocked because lane lineage could not be "
                         f"resolved fail-closed: {exc}"
                     )
+            lane_phase = ""
+            if resolved_eng_dir and lane_id != state.DEFAULT_LANE:
+                try:
+                    active_task = _resolve_active_task(resolved_eng_dir, hook_session_id, lane_id)
+                    lane_phase = str(active_task.phase or "").strip() if active_task else ""
+                except Exception:
+                    _LOGGER.warning(
+                        "failed to resolve lane phase for child write in %s (lane=%s)",
+                        resolved_eng_dir,
+                        lane_id,
+                        exc_info=True,
+                    )
+                    lane_phase = ""
             child_block = check_child_write_protection(
-                tool_name, args, is_child=True, eng_dir=resolved_eng_dir, lane_id=lane_id
+                tool_name,
+                args,
+                is_child=True,
+                eng_dir=resolved_eng_dir,
+                lane_id=lane_id,
+                lane_phase=lane_phase,
             )
             if child_block:
                 return _block(child_block)
@@ -303,6 +322,29 @@ def _pre_tool_call_hook(
         patch_block = check_state_file_patch(args)
         if patch_block:
             return _block(patch_block)
+    if tool_name in _CHILD_WRITE_TOOLS and not is_child_for_write:
+        current_phase = ""
+        if resolved_eng_dir:
+            try:
+                active_task = _resolve_active_task(
+                    resolved_eng_dir, hook_session_id, state.DEFAULT_LANE
+                )
+                current_phase = str(active_task.phase or "").strip() if active_task else ""
+            except Exception:
+                _LOGGER.warning(
+                    "failed to resolve active phase for orchestrator write in %s",
+                    resolved_eng_dir,
+                    exc_info=True,
+                )
+                current_phase = ""
+        orchestrator_block = check_orchestrator_state_write(
+            tool_name,
+            args,
+            eng_dir=resolved_eng_dir,
+            current_phase=current_phase,
+        )
+        if orchestrator_block:
+            return _block(orchestrator_block)
     if tool_name in _TARGET_TOOLS or is_browser_scoped_tool(tool_name):
         blocked = _check_turn_binding(tool_name or "", args, kwargs)
         if blocked:

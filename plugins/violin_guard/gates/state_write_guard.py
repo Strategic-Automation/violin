@@ -28,43 +28,162 @@ from pathlib import Path
 from typing import Any
 
 from ..core.engagement import hypotheses, ptt
+from ..core.engagement.phases import Phase, canonical_phase_key, normalize_phase
 from ..core.engagement.storage import CHILD_WRITE_TOOLS
 
 __all__ = [
     "check_child_write_protection",
+    "check_orchestrator_state_write",
     "check_state_file_patch",
     "check_state_file_write",
 ]
 
-# Orchestrator-owned engagement files a delegated child may never write or patch directly.
-_PROTECTED_ORCHESTRATOR_RELPATHS = frozenset(
+# Guard-owned engagement files the orchestrator may never mutate via raw file tools.
+_ORCHESTRATOR_BLOCKED_RELPATHS: dict[str, str] = {
+    "hypotheses.md": "violin_record_hypothesis (or violin_record_board_log)",
+    "state/ptt.md": "violin_record_ptt (or violin_review_batch)",
+    "state/coverage-matrix.yaml": "violin_record_dispositions",
+    "state/methodology-gates.yaml": "violin_record_dispositions",
+    "state/checkpoint.json": "violin_record_checkpoint",
+    "state/runtime.json": "Violin guard tools (violin_status / violin_exec)",
+    "state/sessions.json": "Violin guard session lineage hooks",
+    "state/skills.json": "Violin guard skill receipt tools (violin_record_ptt)",
+    "state/target-slots.json": "Violin guard execution tools (violin_exec)",
+    "state/history.jsonl": "Violin guard execution tools (violin_exec / execute_code)",
+    "evidence/findings.jsonl": "violin_submit_finding",
+}
+
+# Agent-maintained state files allowed for raw orchestrator edits (scope.yaml is SCOPING-only).
+_ORCHESTRATOR_ALLOWLIST_RELPATHS = frozenset(
     {
-        "hypotheses.md",
-        "scope/scope.yaml",
-        "reporting/report.md",
-        "evidence/findings.jsonl",
-        "state/coverage-matrix.yaml",
-        "state/methodology-gates.yaml",
-        "state/phase-summary.md",
-        "state/checkpoint.json",
-        "state/ptt.md",
-        "state/runtime.json",
-        "state/skills.json",
-        "state/sessions.json",
-        "state/target-slots.json",
+        "state/service-inventory.jsonl",
+        "state/component-inventory.jsonl",
+        "state/framework_feedback.md",
     }
 )
-_PROTECTED_ORCHESTRATOR_BASENAMES = frozenset(
-    Path(rel).name for rel in _PROTECTED_ORCHESTRATOR_RELPATHS
+
+# Orchestrator-owned engagement files a delegated child may never write or patch directly.
+_PROTECTED_ORCHESTRATOR_RELPATHS = frozenset(_ORCHESTRATOR_BLOCKED_RELPATHS) | frozenset(
+    {
+        "scope/scope.yaml",
+        "reporting/report.md",
+        "state/phase-summary.md",
+    }
 )
 
 
-def _child_target_paths(tool_name: str, args: dict[str, Any]) -> list[str]:
-    if tool_name == "write_file":
-        raw = args.get("path")
-        return [str(raw)] if isinstance(raw, str) and raw.strip() else []
-    targets, _, _ = _extract_candidate_paths(args, strict=False)
-    return targets
+def _has_windows_drive_prefix(normalized_path: str) -> bool:
+    return (
+        len(normalized_path) >= 2
+        and normalized_path[1] == ":"
+        and normalized_path[0].isalpha()
+        and (len(normalized_path) == 2 or normalized_path[2] == "/")
+    )
+
+
+def _has_ads(normalized_path: str) -> bool:
+    """Return True if a normalized path carries an NTFS alternate data stream or drive-relative ':'."""
+    if _has_windows_drive_prefix(normalized_path):
+        return ":" in normalized_path[2:]
+    return ":" in normalized_path
+
+
+def _strip_ads(normalized_path: str) -> str:
+    """Strip NTFS alternate data stream suffix while preserving a Windows drive prefix."""
+    if _has_windows_drive_prefix(normalized_path):
+        return normalized_path[:2] + normalized_path[2:].split(":", 1)[0]
+    return normalized_path.split(":", 1)[0]
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    is_junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or (callable(is_junction) and bool(is_junction()))
+
+
+def _resolve_eng_root(eng_dir: str | Path) -> tuple[Path, Path] | None:
+    if not isinstance(eng_dir, (str, Path)):
+        return None
+    raw = str(eng_dir).strip()
+    if not raw:
+        return None
+    try:
+        eng_unresolved = Path(raw.replace("\\", "/"))
+        eng_root = Path(raw).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return eng_root, eng_unresolved
+
+
+def _is_valid_lane_id(lane_id: Any) -> str | None:
+    if not isinstance(lane_id, str):
+        return None
+    clean = lane_id.strip()
+    if (
+        not clean
+        or clean == "default"
+        or clean in {".", ".."}
+        or "/" in clean
+        or "\\" in clean
+        or ":" in clean
+    ):
+        return None
+    return clean
+
+
+def _normalize_lane_phase_slug(lane_phase: Any) -> str | None:
+    if not isinstance(lane_phase, str) or not lane_phase.strip():
+        return None
+    try:
+        phase = normalize_phase(lane_phase)
+    except ValueError:
+        return None
+    return phase.value.lower().replace("_", "-")
+
+
+def _has_symlink_component(raw_abs: Path, eng_root: Path, eng_unresolved: Path) -> bool:
+    """Check symlink/junction components under ``eng_root`` (or all components if outside)."""
+    stop_at: Path | None = None
+    rel: Path | None = None
+    for base in (eng_root, eng_unresolved):
+        try:
+            rel = raw_abs.relative_to(base)
+        except ValueError:
+            continue
+        stop_at = base
+        break
+    try:
+        if stop_at is None or rel is None:
+            current = raw_abs
+            while True:
+                if _is_link_or_junction(current):
+                    return True
+                parent = current.parent
+                if parent == current:
+                    break
+                current = parent
+            return False
+        current = stop_at
+        for part in rel.parts:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if _is_link_or_junction(current):
+                    return True
+                current = current.parent
+                continue
+            current = current / part
+            if _is_link_or_junction(current):
+                return True
+        return False
+    except OSError:
+        return True
+
+
+def _child_target_paths(tool_name: str, args: dict[str, Any]) -> tuple[list[str], str | None]:
+    targets, _, error = _extract_candidate_paths(
+        args, strict=True, scan_content_headers=tool_name != "write_file"
+    )
+    return targets, error
 
 
 def check_child_write_protection(
@@ -74,57 +193,162 @@ def check_child_write_protection(
     is_child: bool,
     eng_dir: str | Path = "",
     lane_id: str = "default",
+    lane_phase: str = "",
 ) -> str | None:
-    """Block delegated children from editing orchestrator files or another lane's evidence."""
+    """Block delegated children outside ``<eng_root>/evidence/<lane_phase_slug>/<lane_id>/``."""
     if not is_child or tool_name not in CHILD_WRITE_TOOLS:
         return None
     if not isinstance(args, dict):
         return "delegated child write blocked: malformed tool arguments"
-    eng_root = Path(eng_dir).resolve() if str(eng_dir or "").strip() else None
-    for raw_target in _child_target_paths(tool_name, args):
+    roots = _resolve_eng_root(eng_dir)
+    if roots is None:
+        return (
+            "delegated child write blocked: engagement directory is unresolved; "
+            "cannot verify lane evidence confinement"
+        )
+    eng_root, eng_unresolved = roots
+    clean_lane = _is_valid_lane_id(lane_id)
+    if clean_lane is None:
+        return (
+            "delegated child write blocked: lane_id must be a specific non-default lane "
+            f"(got {lane_id!r}); cannot determine allowed evidence/<phase>/<lane>/ directory"
+        )
+    phase_slug = _normalize_lane_phase_slug(lane_phase)
+    if phase_slug is None:
+        return (
+            "delegated child write blocked: lane_phase is required to resolve the allowed "
+            f"directory evidence/<phase>/{clean_lane}/ (got {lane_phase!r})"
+        )
+    allowed_prefix = f"evidence/{phase_slug}/{clean_lane}/"
+    allowed_dir = eng_root / "evidence" / phase_slug / clean_lane
+
+    targets, error = _child_target_paths(tool_name, args)
+    if error is not None:
+        return f"delegated child write blocked: {error}; write under {allowed_prefix}"
+
+    verified = 0
+    for raw_target in targets:
         cleaned = raw_target.strip().strip("\"'").replace("\\", "/")
         if not cleaned or cleaned == "/dev/null":
             continue
-        candidate = Path(cleaned)
-        try:
-            resolved = (
-                (eng_root / candidate).resolve()
-                if eng_root is not None and not candidate.is_absolute()
-                else candidate.resolve()
-            )
-        except (OSError, RuntimeError, ValueError):
-            return "delegated child write blocked: destination path could not be resolved"
-        if eng_root is not None:
-            try:
-                rel = resolved.relative_to(eng_root).as_posix()
-            except ValueError:
-                rel = ""
-            if rel:
-                rel_lower = rel.split(":", 1)[0].lower()
-                if rel_lower in _PROTECTED_ORCHESTRATOR_RELPATHS or rel_lower.startswith(
-                    "evidence/executions/"
-                ):
-                    return (
-                        f"delegated child write blocked for orchestrator-owned file {rel!r}; "
-                        f"use the matching violin_* tool or write under evidence/<phase>/{lane_id}/"
-                    )
-                parts = rel.split("/")
-                if (
-                    len(parts) >= 3
-                    and parts[0].lower() == "evidence"
-                    and lane_id
-                    and lane_id != "default"
-                    and parts[2] != lane_id
-                ):
-                    return (
-                        f"delegated child write blocked: lane {lane_id!r} cannot write into "
-                        f"another lane's evidence directory {parts[2]!r}"
-                    )
-                continue
-        if os.path.normcase(resolved.name.split(":", 1)[0]) in _PROTECTED_ORCHESTRATOR_BASENAMES:
+        if _has_ads(cleaned):
             return (
-                f"delegated child write blocked for protected file {resolved.name!r}; "
-                f"use the matching violin_* tool or write under evidence/<phase>/{lane_id}/"
+                f"delegated child write blocked: alternate data streams are not allowed "
+                f"({cleaned!r}); write under {allowed_prefix}"
+            )
+        candidate = Path(cleaned)
+        raw_abs = (eng_root / candidate) if not candidate.is_absolute() else candidate
+        if _has_symlink_component(raw_abs, eng_root, eng_unresolved):
+            return (
+                "delegated child write blocked: symlinks are not allowed; "
+                f"write directly under {allowed_prefix}"
+            )
+        try:
+            resolved = raw_abs.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return (
+                "delegated child write blocked: destination path could not be resolved; "
+                f"write under {allowed_prefix}"
+            )
+        if resolved.is_relative_to(allowed_dir) and resolved != allowed_dir:
+            verified += 1
+            continue
+        try:
+            rel = resolved.relative_to(eng_root).as_posix()
+        except ValueError:
+            rel = ""
+        if rel:
+            rel_lower = _strip_ads(rel).lower()
+            if rel_lower in _PROTECTED_ORCHESTRATOR_RELPATHS or rel_lower.startswith(
+                "evidence/executions/"
+            ):
+                hint = _ORCHESTRATOR_BLOCKED_RELPATHS.get(rel_lower)
+                tool_guidance = f"use {hint}" if hint else "use the matching violin_* tool"
+                return (
+                    f"delegated child write blocked for orchestrator-owned file {rel!r}; "
+                    f"{tool_guidance} or write under {allowed_prefix}"
+                )
+            parts = rel.split("/")
+            if len(parts) >= 3 and parts[0].lower() == "evidence" and parts[2] != clean_lane:
+                return (
+                    f"delegated child write blocked: lane {clean_lane!r} cannot write into "
+                    f"another lane's evidence directory {parts[2]!r}; write under {allowed_prefix}"
+                )
+        return (
+            f"delegated child write blocked: path {rel or cleaned!r} is outside allowed lane "
+            f"directory {allowed_prefix}; write under {allowed_prefix}"
+        )
+
+    if verified == 0:
+        return (
+            "delegated child write blocked: missing explicit destination path; "
+            f"write under {allowed_prefix}"
+        )
+    return None
+
+
+def check_orchestrator_state_write(
+    tool_name: str,
+    args: Any,
+    *,
+    eng_dir: str | Path = "",
+    current_phase: str = "",
+) -> str | None:
+    """Block raw orchestrator writes to guard-owned files and ``scope.yaml`` outside SCOPING."""
+    if tool_name not in CHILD_WRITE_TOOLS:
+        return None
+    if not isinstance(args, dict):
+        return "orchestrator write blocked: malformed tool arguments"
+    if not str(eng_dir or "").strip():
+        return None
+    roots = _resolve_eng_root(eng_dir)
+    if roots is None:
+        return "orchestrator write blocked: engagement directory could not be resolved"
+    eng_root, _eng_unresolved = roots
+
+    targets, _, error = _extract_candidate_paths(
+        args, strict=True, scan_content_headers=tool_name != "write_file"
+    )
+    if error is not None:
+        return f"orchestrator write blocked: {error}"
+
+    phase_key = canonical_phase_key(current_phase)
+    for raw_target in targets:
+        cleaned = raw_target.strip().strip("\"'").replace("\\", "/")
+        if not cleaned or cleaned == "/dev/null":
+            continue
+        cleaned_no_ads = _strip_ads(cleaned)
+        candidate = Path(cleaned_no_ads)
+        raw_abs = (eng_root / candidate) if not candidate.is_absolute() else candidate
+        try:
+            resolved = raw_abs.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return "orchestrator write blocked: destination path could not be resolved"
+        try:
+            rel = resolved.relative_to(eng_root).as_posix()
+        except ValueError:
+            continue
+        rel_lower = _strip_ads(rel).lower()
+        if rel_lower in _ORCHESTRATOR_ALLOWLIST_RELPATHS:
+            continue
+        if rel_lower == "scope/scope.yaml":
+            if phase_key == Phase.SCOPING.value:
+                continue
+            phase_label = phase_key or "unknown"
+            return (
+                "orchestrator write blocked for scope/scope.yaml: it may only be edited during "
+                f"SCOPING (current phase: {phase_label}); ask the operator before re-scoping"
+            )
+        if rel_lower in _ORCHESTRATOR_BLOCKED_RELPATHS:
+            guidance = _ORCHESTRATOR_BLOCKED_RELPATHS[rel_lower]
+            return (
+                f"orchestrator write blocked for guard-owned file {rel!r}; "
+                f"use {guidance} instead of {tool_name}"
+            )
+        if rel_lower.startswith("evidence/executions/"):
+            return (
+                f"orchestrator write blocked for guard-owned receipt {rel!r}; "
+                f"use Violin guard execution tools (violin_exec / execute_code) instead of {tool_name}"
             )
     return None
 
@@ -145,7 +369,7 @@ _PATCH_FILE_HEADER_RE = re.compile(
 
 
 def _extract_candidate_paths(
-    args: dict[str, Any], *, strict: bool
+    args: dict[str, Any], *, strict: bool, scan_content_headers: bool = True
 ) -> tuple[list[str], str, str | None]:
     """Collect file paths referenced by patch/child-write tool arguments.
 
@@ -202,8 +426,9 @@ def _extract_candidate_paths(
         raw = args.get(key)
         if isinstance(raw, str) and raw.strip():
             patch_text += "\n" + raw
-            for match in _PATCH_FILE_HEADER_RE.finditer(raw):
-                targets.extend(g.strip() for g in match.groups() if g and g.strip())
+            if scan_content_headers or key != "content":
+                for match in _PATCH_FILE_HEADER_RE.finditer(raw):
+                    targets.extend(g.strip() for g in match.groups() if g and g.strip())
         elif strict and raw is not None and not isinstance(raw, str):
             return (
                 [],
