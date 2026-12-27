@@ -108,13 +108,15 @@ def _validate_evidence_outputs(
     *,
     lane_id: str = "default",
     lane_phase: str = "",
+    is_child: bool = False,
 ) -> list[str]:
     """Normalize explicit receipt-bound outputs without inspecting command text.
 
     When ``lane_id != "default"``, non-empty ``evidence_outputs`` require a valid
     ``lane_phase`` and are confined under ``evidence/<lane_phase_slug>/<lane_id>/``.
-    This is a cooperative tool-contract guard; OS/container read-only mounts of
-    ``eng_dir`` provide the real shell write boundary.
+    When ``is_child`` is True and ``lane_id == "default"``, non-empty
+    ``evidence_outputs`` fail closed. This is a cooperative tool-contract guard;
+    OS/container read-only mounts of ``eng_dir`` provide the real shell write boundary.
     """
     raw_values = list(values or [])
     if not raw_values:
@@ -122,6 +124,11 @@ def _validate_evidence_outputs(
     clean_lane = str(lane_id or "").strip()
     if not clean_lane:
         raise ValueError("lane_id is required to validate evidence_outputs")
+    if is_child and clean_lane == "default":
+        raise ValueError(
+            "delegated child callers with lane_id='default' cannot declare evidence_outputs; "
+            "a specific non-default lane is required"
+        )
     allowed_lane_dir: Path | None = None
     allowed_lane_prefix = ""
     if clean_lane != "default":

@@ -316,3 +316,43 @@ def test_subagent_start_resolves_default_unowned_task_not_first_active(tmp_path:
     )
     assert child_err is None and child_binding is not None
     assert child_binding["session_id"] == "child-b"
+
+
+def test_child_write_remains_pinned_to_immutable_lane_phase_after_ptt_move(
+    seeded_eng_with_delivered_skill: tuple[Path, str, str],
+) -> None:
+    eng, parent_sid, task_id = seeded_eng_with_delivered_skill
+    hooks._record_session_engagement(parent_sid, str(eng))
+    hooks._subagent_start_hook(
+        parent_session_id=parent_sid,
+        child_session_id="child-pin",
+        lane_id="lane-a",
+        eng_dir=str(eng),
+    )
+    assert sessions.lane_phase_for_session(eng, "child-pin") == "TESTING"
+
+    # Move the parent PTT task to POST_EXPLOITATION after child spawn.
+    _seed_ptt(eng, phase="POST_EXPLOITATION", task_id=task_id)
+
+    # Child write under original pinned TESTING lane dir remains allowed.
+    allowed = hooks._pre_tool_call_hook(
+        "write_file",
+        {
+            "path": str(eng / "evidence" / "testing" / "lane-a" / "note.txt"),
+            "content": "ok",
+        },
+        session_id="child-pin",
+    )
+    assert allowed is None
+
+    # Child write under the moved POST_EXPLOITATION lane dir is blocked.
+    blocked = hooks._pre_tool_call_hook(
+        "write_file",
+        {
+            "path": str(eng / "evidence" / "post-exploitation" / "lane-a" / "note.txt"),
+            "content": "nope",
+        },
+        session_id="child-pin",
+    )
+    assert blocked is not None and blocked["action"] == "block"
+    assert "evidence/testing/lane-a/" in blocked["message"]

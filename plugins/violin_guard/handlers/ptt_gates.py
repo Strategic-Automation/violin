@@ -522,14 +522,14 @@ def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
         return
     if status == "[-]":
         # Allow cancelling a non-final sibling task while another task in the same
-        # phase remains open/active or completed; refuse only when [-] closes the
-        # last/only open task of RECON, TESTING, or REPORTING.
+        # phase remains open/active; refuse only when [-] closes the last/only open
+        # task of RECON, TESTING, or REPORTING.
         same_phase_other = [
             item
             for item in tasks
             if item.id != task_id and ptt.normalize_phase(item.phase) == phase
         ]
-        if any(item.status in {"[ ]", "[~]", "[x]"} for item in same_phase_other):
+        if any(item.status in {"[ ]", "[~]"} for item in same_phase_other):
             return
     board = hypotheses.parse_hypotheses(engagement / "hypotheses.md")
     validator(engagement, board)

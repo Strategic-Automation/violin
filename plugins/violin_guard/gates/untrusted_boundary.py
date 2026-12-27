@@ -102,17 +102,23 @@ def _wrap_reduced_outputs(value: Any, *, tool_name: str, nonce: str) -> Any:
     return _wrap_string_leaves(value, tool_name=tool_name, nonce=nonce)
 
 
-def _wrap_external_leaves(value: Any, *, tool_name: str, nonce: str) -> Any:
+def _wrap_external_leaves(value: Any, *, tool_name: str, nonce: str, _depth: int = 0) -> Any:
     if isinstance(value, str):
         return wrap_untrusted_text(value, tool_name=tool_name, nonce=nonce)
     if isinstance(value, list):
-        return [_wrap_external_leaves(item, tool_name=tool_name, nonce=nonce) for item in value]
+        return [
+            _wrap_external_leaves(item, tool_name=tool_name, nonce=nonce, _depth=_depth)
+            for item in value
+        ]
     if isinstance(value, dict):
         return {
             key: (
                 item
-                if key in _EXTERNAL_CONTROL_FIELDS
-                else _wrap_external_leaves(item, tool_name=tool_name, nonce=nonce)
+                if (_depth == 0 and key in _EXTERNAL_CONTROL_FIELDS)
+                or (_depth == 1 and key == "url")
+                else _wrap_external_leaves(
+                    item, tool_name=tool_name, nonce=nonce, _depth=_depth + 1
+                )
             )
             for key, item in value.items()
         }

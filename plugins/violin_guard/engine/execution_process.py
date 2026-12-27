@@ -614,11 +614,16 @@ def execute(
     target: str = "",
     lane_id: str = "default",
     lane_phase: str = "",
+    is_child: bool = False,
 ) -> dict[str, Any]:
     """Execute with exclusive ownership of each declared output until finalization."""
     engagement = _resolve_engagement(eng_dir)
     declared_outputs = _validate_evidence_outputs(
-        engagement, evidence_outputs, lane_id=lane_id, lane_phase=lane_phase
+        engagement,
+        evidence_outputs,
+        lane_id=lane_id,
+        lane_phase=lane_phase,
+        is_child=is_child,
     )
     for rel in declared_outputs:
         (engagement / rel).parent.mkdir(parents=True, exist_ok=True)

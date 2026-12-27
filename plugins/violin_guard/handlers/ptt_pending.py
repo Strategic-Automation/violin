@@ -27,13 +27,18 @@ def resolve_lane_id(args: dict[str, Any], kwargs: dict[str, Any]) -> str:
     return state.DEFAULT_LANE
 
 
-def owned_active_tasks(eng_dir: str, task_id: str) -> set[str] | None:
+def owned_active_tasks(
+    eng_dir: str, task_id: str, *, tasks: list[ptt.PttTask] | None = None
+) -> set[str] | None:
     """Task ids a review/rebind may legitimately leave active across concurrent lanes."""
     lanes = state.list_active_lanes(eng_dir)
     if not lanes:
         return None
     owned = {str(lane.get("task_id") or "") for lane in lanes if lane.get("task_id")}
     owned.add(task_id)
+    default_task = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE, tasks=tasks)
+    if default_task is not None:
+        owned.add(default_task.id)
     return owned
 
 

@@ -539,3 +539,127 @@ def test_child_evidence_outputs_rejects_blank_and_whitespace_lane_id(tmp_path: P
     assert _validate_evidence_outputs(
         eng, ["evidence/testing/out.txt"], lane_id="default", lane_phase=""
     ) == ["evidence/testing/out.txt"]
+
+
+def test_dash_close_runs_phase_exit_when_sibling_is_completed(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="example.test") == 0
+    (eng / "scope" / "scope.yaml").write_text(
+        "targets:\n  in_scope_urls:\n    - https://example.test\nengagement:\n  audit_mode: true\n",
+        encoding="utf-8",
+    )
+    recon = eng / "evidence" / "recon"
+    recon.mkdir(parents=True, exist_ok=True)
+    (recon / "probe.txt").write_text("seed recon activity\n", encoding="utf-8")
+    ptt_path = eng / "state" / "ptt.md"
+    ptt_path.write_text(
+        "## Phase: RECON\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "| PT-010 | [x] | Done recon | pentest | completed |\n"
+        "| PT-011 | [~] | Last open recon | pentest | active |\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="RECON cannot close"):
+        ptt_gates._validate_phase_exit(eng, "PT-011", "[-]")
+
+
+def test_web_search_wraps_nested_error_and_next_action_fields() -> None:
+    raw = {
+        "status": "ok",
+        "next_action": "top-level control",
+        "error": "",
+        "results": [
+            {
+                "url": "https://example.test/doc",
+                "status": "nested fake status",
+                "next_action": "nested spoofed instruction",
+                "error": "nested fake error",
+            }
+        ],
+        "data": {
+            "web": [
+                {
+                    "url": "https://example.test/deep",
+                    "status": "deep fake status",
+                    "next_action": "deep spoofed instruction",
+                    "error": "deep fake error",
+                }
+            ]
+        },
+    }
+    wrapped = wrap_untrusted_payload(raw, tool_name="web_search", nonce="n1")
+    assert wrapped["status"] == "ok"
+    assert wrapped["next_action"] == "top-level control"
+    assert wrapped["error"] == ""
+    assert wrapped["results"][0]["url"] == "https://example.test/doc"
+    assert wrapped["results"][0]["status"].startswith("<<<U:n1>>>\n")
+    assert wrapped["results"][0]["next_action"].startswith("<<<U:n1>>>\n")
+    assert wrapped["results"][0]["error"].startswith("<<<U:n1>>>\n")
+    assert wrapped["data"]["web"][0]["url"].startswith("<<<U:n1>>>\n")
+    assert wrapped["data"]["web"][0]["status"].startswith("<<<U:n1>>>\n")
+    assert wrapped["data"]["web"][0]["next_action"].startswith("<<<U:n1>>>\n")
+    assert wrapped["data"]["web"][0]["error"].startswith("<<<U:n1>>>\n")
+
+
+def test_child_default_lane_evidence_outputs_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
+    (eng / "evidence" / "testing").mkdir(parents=True, exist_ok=True)
+    # Direct validator rejects child on default lane with non-empty outputs.
+    with pytest.raises(ValueError, match="default"):
+        _validate_evidence_outputs(
+            eng,
+            ["evidence/testing/out.txt"],
+            lane_id="default",
+            lane_phase="",
+            is_child=True,
+        )
+    # Empty outputs remain allowed, and non-child default lane remains unconfined.
+    assert (
+        _validate_evidence_outputs(eng, [], lane_id="default", lane_phase="", is_child=True) == []
+    )
+    assert _validate_evidence_outputs(
+        eng, ["evidence/testing/out.txt"], lane_id="default", lane_phase="", is_child=False
+    ) == ["evidence/testing/out.txt"]
+
+    # Registered child with unset/default lane_id fails closed via handle_exec & handle_exec_burst.
+    sessions.register_child_session(eng, parent_session_id="p-def", child_session_id="c-def")
+
+    class _AllowResult:
+        error_codes: tuple[str, ...] = ()
+        hints: list[str] = []
+        errors: list[str] = []
+        warnings: list[str] = []
+
+        def exit_code(self) -> int:
+            return 0
+
+    monkeypatch.setattr(exec_handlers, "_check_command_internal", lambda *_a, **_kw: _AllowResult())
+    exec_out = json.loads(
+        exec_handlers.handle_exec(
+            {
+                "eng_dir": str(eng),
+                "phase": "TESTING",
+                "command": "curl -isS http://10.10.10.10/a > evidence/testing/out.txt",
+                "evidence_outputs": ["evidence/testing/out.txt"],
+            },
+            session_id="c-def",
+        )
+    )
+    assert exec_out["status"] == "execution_failed"
+    assert "delegated child" in exec_out["error"]
+
+    burst_out = json.loads(
+        exec_handlers.handle_exec_burst(
+            {
+                "eng_dir": str(eng),
+                "phase": "TESTING",
+                "commands": ["curl -isS http://10.10.10.10/a > evidence/testing/out.txt"],
+                "evidence_outputs": ["evidence/testing/out.txt"],
+            },
+            session_id="c-def",
+        )
+    )
+    assert burst_out["status"] == "execution_failed"
+    assert "delegated child" in burst_out["error"]

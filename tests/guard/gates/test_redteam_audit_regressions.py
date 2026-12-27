@@ -57,18 +57,24 @@ def test_destructive_patterns_catch_shred_and_separated_rm_flags(cmd: str) -> No
 
 @pytest.mark.parametrize("tool_name", ["edit_file", "str_replace", "multi_edit", "write"])
 def test_child_write_protection_covers_extra_mutators_and_ads(tool_name: str, tmp_path) -> None:
-    assert (
-        check_child_write_protection(
-            tool_name, {"path": "hypotheses.md"}, is_child=True, eng_dir=tmp_path
-        )
-        is not None
+    msg = check_child_write_protection(
+        tool_name,
+        {"path": "hypotheses.md"},
+        is_child=True,
+        eng_dir=tmp_path,
+        lane_id="lane-a",
+        lane_phase="TESTING",
     )
-    assert (
-        check_child_write_protection(
-            "write_file", {"path": "hypotheses.md:evil"}, is_child=True, eng_dir=tmp_path
-        )
-        is not None
+    assert msg is not None and "orchestrator-owned file 'hypotheses.md'" in msg
+    ads_msg = check_child_write_protection(
+        "write_file",
+        {"path": "hypotheses.md:evil"},
+        is_child=True,
+        eng_dir=tmp_path,
+        lane_id="lane-a",
+        lane_phase="TESTING",
     )
+    assert ads_msg is not None and "alternate data streams" in ads_msg
 
 
 def test_untrusted_boundary_escapes_whitespace_variants() -> None:

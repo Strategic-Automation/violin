@@ -90,7 +90,7 @@ def _validate_review_ptt_state(
     marker = f"[reviewed-batch:{batch_id}]"
     already_recorded = selected.status == status and _task_row_contains(ptt_path, task_id, marker)
     if not already_recorded:
-        owned = _owned_active_tasks(eng_dir, task_id)
+        owned = _owned_active_tasks(eng_dir, task_id, tasks=tasks)
         validation = ptt.validate_ptt(tasks, owned_active_tasks=owned)
         if validation.errors:
             raise ValueError(

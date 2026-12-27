@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .. import hook_session_state as _session_state
 from ..core.engagement import ptt, sessions, state
 from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES
 from ..core.evidence.reducers import infer_command_tool, infer_reducer_spec, reduce_evidence
@@ -281,6 +282,9 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             )
     trusted_session = str(kwargs.get("session_id") or "").strip() or None
     caller_lane = sessions.lane_for_session(args.get("eng_dir", ""), trusted_session or "")
+    caller_is_child = _session_state.check_delegated_child(
+        args.get("eng_dir", ""), trusted_session or ""
+    )
     caller_lane_phase = _resolve_caller_lane_phase(
         args.get("eng_dir", ""), trusted_session, caller_lane
     )
@@ -314,6 +318,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             target=args.get("target", "") or args["command"],
             lane_id=caller_lane,
             lane_phase=caller_lane_phase,
+            is_child=caller_is_child,
         )
         execution_status = res.pop("status", None)
         if (
@@ -456,6 +461,7 @@ def _reconcile_burst_evidence_diagnostics(
     skipped_commands: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
     lane_id: str = state.DEFAULT_LANE,
     lane_phase: str = "",
+    is_child: bool = False,
 ) -> dict[str, Any]:
     """Suppress per-command false warnings for batch-produced or skipped-only files."""
     completed_entries = [
@@ -480,6 +486,7 @@ def _reconcile_burst_evidence_diagnostics(
                 burst_evidence_outputs,
                 lane_id=lane_id,
                 lane_phase=lane_phase,
+                is_child=is_child,
             )
         except ValueError:
             requested = [str(item) for item in burst_evidence_outputs]
@@ -599,6 +606,7 @@ class _BurstContext:
     lane_id: str
     unstarted_count: int
     lane_phase: str = ""
+    is_child: bool = False
     refund_on_exception: bool = False
     executed: int = 0
     lock: threading.Lock | None = None
@@ -644,6 +652,7 @@ def _execute_burst_item(
             target=item["target"],
             lane_id=ctx.lane_id,
             lane_phase=ctx.lane_phase,
+            is_child=ctx.is_child,
         )
     except execution_concurrency.SlotLimitError as exc:
         if not item["local"]:
@@ -716,6 +725,7 @@ def _finalize_burst(
         skipped_commands=resolved_skipped,
         lane_id=ctx.lane_id,
         lane_phase=ctx.lane_phase,
+        is_child=ctx.is_child,
     )
     projected_results = [
         wrap_untrusted_payload(
@@ -768,6 +778,7 @@ def _run_burst(
     required_slots: int,
     lane_id: str = state.DEFAULT_LANE,
     lane_phase: str = "",
+    is_child: bool = False,
     workers: int = 1,
 ) -> tuple[str, dict[str, Any]]:
     """Run burst commands serially (``workers == 1``) or in parallel with shared accounting."""
@@ -788,6 +799,7 @@ def _run_burst(
         lane_id=lane_id,
         unstarted_count=required_slots,
         lane_phase=lane_phase,
+        is_child=is_child,
         refund_on_exception=parallel,
         lock=threading.Lock() if parallel else None,
         stop_event=threading.Event() if parallel else None,
@@ -1175,6 +1187,7 @@ def _dispatch_burst(
     required_slots: int,
     caller_lane: str,
     caller_lane_phase: str = "",
+    caller_is_child: bool = False,
     effective_parallel: int,
     background: bool,
 ) -> str:
@@ -1194,6 +1207,7 @@ def _dispatch_burst(
         "required_slots": required_slots,
         "lane_id": caller_lane,
         "lane_phase": caller_lane_phase,
+        "is_child": caller_is_child,
     }
     if effective_parallel > 1:
         runner: Any = _run_burst_parallel
@@ -1270,6 +1284,7 @@ def handle_exec_burst(args: dict, **kwargs):
 
     trusted_session = str(kwargs.get("session_id") or "").strip() or None
     caller_lane = sessions.lane_for_session(eng_dir, trusted_session or "")
+    caller_is_child = _session_state.check_delegated_child(eng_dir, trusted_session or "")
     caller_lane_phase = _resolve_caller_lane_phase(eng_dir, trusted_session, caller_lane)
     active_task = ptt.resolve_lane_task(_eng_path(eng_dir), caller_lane)
     active_task_id = active_task.id if active_task else ""
@@ -1318,6 +1333,7 @@ def handle_exec_burst(args: dict, **kwargs):
         required_slots=required_slots,
         caller_lane=caller_lane,
         caller_lane_phase=caller_lane_phase,
+        caller_is_child=caller_is_child,
         effective_parallel=effective_parallel,
         background=background,
     )

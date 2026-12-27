@@ -374,3 +374,25 @@ def test_unowned_default_task_allowed_for_child_and_preferred_in_checkpoint(tmp_
     assert any("not owned" in err.lower() for err in bad_cmd.errors)
     with pytest.raises(ValueError, match="unowned active PTT task"):
         continuity.record_checkpoint(eng, summary="Should fail", next_action="Fix PTT")
+
+
+def test_child_review_batch_succeeds_alongside_unowned_default_task(
+    seeded_child_lane_pending_batch,
+) -> None:
+    eng, child_sid, lane_id, task_id = seeded_child_lane_pending_batch
+    # Replace lane-auth ownership so PT-1 becomes the sole unowned default [~] task
+    # while PT-2 remains owned by lane-cart.
+    runtime_path = eng / "state" / "runtime.json"
+    runtime_data = json.loads(runtime_path.read_text(encoding="utf-8"))
+    runtime_data["lanes"].pop("lane-auth", None)
+    runtime_path.write_text(json.dumps(runtime_data), encoding="utf-8")
+
+    ok = json.loads(
+        handle_review_batch(
+            {"eng_dir": str(eng), "id": task_id, "status": "[~]", "note": "batch reviewed"},
+            session_id=child_sid,
+        )
+    )
+    assert ok["status"] == "ok", ok
+    assert not state.has_pending_sync(eng, lane_id=lane_id)
+    assert state.has_pending_sync(eng)
