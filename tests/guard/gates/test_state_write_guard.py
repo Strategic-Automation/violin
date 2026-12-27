@@ -412,6 +412,7 @@ def test_orchestrator_raw_write_blocks_guard_files_and_allows_four_agent_files(
     for win_bypass in (
         f"\\\\?\\{eng}\\state\\runtime.json",
         f"\\\\.\\{eng}\\scope\\scope.yaml",
+        r"\\?\UNC\server\share\state\runtime.json",
         "C:state\\runtime.json",
         "state/ptt.md:evil",
     ):
@@ -421,6 +422,17 @@ def test_orchestrator_raw_write_blocks_guard_files_and_allows_four_agent_files(
                 {"path": win_bypass},
                 eng_dir=eng,
                 current_phase="SCOPING",
+            )
+            is not None
+        ), win_bypass
+        assert (
+            check_child_write_protection(
+                "write_file",
+                {"path": win_bypass},
+                is_child=True,
+                eng_dir=eng,
+                lane_id="lane-a",
+                lane_phase="testing",
             )
             is not None
         ), win_bypass

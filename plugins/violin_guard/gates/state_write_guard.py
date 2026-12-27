@@ -88,11 +88,9 @@ def _has_ads(normalized_path: str) -> bool:
     return ":" in normalized_path
 
 
-def _strip_ads(normalized_path: str) -> str:
-    """Strip NTFS alternate data stream suffix while preserving a Windows drive prefix."""
-    if _has_windows_drive_prefix(normalized_path):
-        return normalized_path[:2] + normalized_path[2:].split(":", 1)[0]
-    return normalized_path.split(":", 1)[0]
+def _has_disallowed_path_syntax(normalized_path: str) -> bool:
+    """Reject device-namespace prefixes (``//?/``, ``//./``), ADS, and drive-relative paths."""
+    return normalized_path.startswith(("//?/", "//./")) or _has_ads(normalized_path)
 
 
 def _is_link_or_junction(path: Path) -> bool:
@@ -231,9 +229,10 @@ def check_child_write_protection(
         cleaned = raw_target.strip().strip("\"'").replace("\\", "/")
         if not cleaned or cleaned == "/dev/null":
             continue
-        if _has_ads(cleaned):
+        if _has_disallowed_path_syntax(cleaned):
             return (
-                f"delegated child write blocked: alternate data streams are not allowed "
+                "delegated child write blocked: alternate data streams, drive-relative paths, "
+                "and device-namespace paths are not allowed "
                 f"({cleaned!r}); write under {allowed_prefix}"
             )
         candidate = Path(cleaned)
@@ -258,7 +257,7 @@ def check_child_write_protection(
         except ValueError:
             rel = ""
         if rel:
-            rel_lower = _strip_ads(rel).lower()
+            rel_lower = rel.lower()
             if rel_lower in _PROTECTED_ORCHESTRATOR_RELPATHS or rel_lower.startswith(
                 "evidence/executions/"
             ):
@@ -317,10 +316,10 @@ def check_orchestrator_state_write(
         cleaned = raw_target.strip().strip("\"'").replace("\\", "/")
         if not cleaned or cleaned == "/dev/null":
             continue
-        if _has_ads(cleaned):
+        if _has_disallowed_path_syntax(cleaned):
             return (
                 "orchestrator write blocked: alternate data streams, drive-relative paths, "
-                f"and extended-length device paths are not allowed ({cleaned!r})"
+                f"and device-namespace paths are not allowed ({cleaned!r})"
             )
         candidate = Path(cleaned)
         raw_abs = (eng_root / candidate) if not candidate.is_absolute() else candidate
@@ -332,7 +331,7 @@ def check_orchestrator_state_write(
             rel = resolved.relative_to(eng_root).as_posix()
         except ValueError:
             continue
-        rel_lower = _strip_ads(rel).lower()
+        rel_lower = rel.lower()
         if rel_lower in _ORCHESTRATOR_ALLOWLIST_RELPATHS:
             continue
         if rel_lower == "scope/scope.yaml":
