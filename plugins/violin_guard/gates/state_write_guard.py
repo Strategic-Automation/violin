@@ -317,8 +317,12 @@ def check_orchestrator_state_write(
         cleaned = raw_target.strip().strip("\"'").replace("\\", "/")
         if not cleaned or cleaned == "/dev/null":
             continue
-        cleaned_no_ads = _strip_ads(cleaned)
-        candidate = Path(cleaned_no_ads)
+        if _has_ads(cleaned):
+            return (
+                "orchestrator write blocked: alternate data streams, drive-relative paths, "
+                f"and extended-length device paths are not allowed ({cleaned!r})"
+            )
+        candidate = Path(cleaned)
         raw_abs = (eng_root / candidate) if not candidate.is_absolute() else candidate
         try:
             resolved = raw_abs.resolve()

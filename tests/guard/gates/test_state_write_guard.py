@@ -409,6 +409,30 @@ def test_orchestrator_raw_write_blocks_guard_files_and_allows_four_agent_files(
         )
         is not None
     )
+    for win_bypass in (
+        f"\\\\?\\{eng}\\state\\runtime.json",
+        f"\\\\.\\{eng}\\scope\\scope.yaml",
+        "C:state\\runtime.json",
+        "state/ptt.md:evil",
+    ):
+        assert (
+            check_orchestrator_state_write(
+                "write_file",
+                {"path": win_bypass},
+                eng_dir=eng,
+                current_phase="SCOPING",
+            )
+            is not None
+        ), win_bypass
+    assert (
+        check_orchestrator_state_write(
+            "write_file",
+            {"path": str(eng / "state/framework_feedback.md")},
+            eng_dir=eng,
+            current_phase="SCOPING",
+        )
+        is None
+    )
     assert (
         check_orchestrator_state_write(
             "patch",
