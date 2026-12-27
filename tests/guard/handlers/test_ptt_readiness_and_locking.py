@@ -6,6 +6,8 @@ import concurrent.futures
 import json
 from pathlib import Path
 
+import pytest
+
 from plugins.violin_guard import orchestrator
 from plugins.violin_guard.core.engagement import bootstrap, hypotheses, ptt
 from plugins.violin_guard.core.evidence import finding_reports, history
@@ -163,3 +165,30 @@ def test_ptt_concurrent_create_and_update_preserve_all_tasks(tmp_path: Path) -> 
     ids = {task.id for task in ptt.parse_ptt(ptt_path)}
     for idx in range(12):
         assert f"PT-{200 + idx}" in ids
+
+
+def test_ptt_gates_handles_corrupt_yaml_coverage_and_methodology_gates(tmp_path: Path) -> None:
+    (tmp_path / "scope").mkdir()
+    (tmp_path / "state").mkdir()
+    (tmp_path / "scope" / "scope.yaml").write_text(
+        "engagement:\n"
+        "  audit_mode: true\n"
+        "  require_methodology_gates: true\n"
+        "authorized_parties: [owner]\n"
+        "authorisation: {confirmed: true}\n"
+        "rules_of_engagement: {allowed_actions: [testing]}\n"
+        "targets: {domains: [target.example]}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "state" / "coverage-matrix.yaml").write_text(":\n  - [unclosed\n", encoding="utf-8")
+    (tmp_path / "state" / "methodology-gates.yaml").write_text(":\n  - [bad\n", encoding="utf-8")
+    (tmp_path / "state" / "ptt.md").write_text(
+        "## Phase: TESTING\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "| PT-200 | [~] | Testing | active |\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "hypotheses.md").write_text("# Hypotheses\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="invalid state/coverage-matrix.yaml") as exc_info:
+        ptt_gates._validate_phase_exit(tmp_path, "PT-200", "[x]")
+    assert "invalid state/methodology-gates.yaml" in str(exc_info.value)

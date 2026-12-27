@@ -4,6 +4,7 @@ from pathlib import Path
 
 from plugins.violin_guard.core.engagement import bootstrap
 from plugins.violin_guard.core.engagement.phases import Phase
+from plugins.violin_guard.core.engagement.scope_policy import extract_scope_target_lists
 from plugins.violin_guard.gates import command
 from plugins.violin_guard.gates.command import check_scope_authorization, validate_scope
 
@@ -172,3 +173,31 @@ def test_scope_authorization_error_message_provides_selection_list() -> None:
     assert "'vulnerability research'" in err
     assert "'cve-research'" in err
     assert "current allowed_actions: ['vulnerability scanning']" in err
+
+
+def test_extract_scope_target_lists_covers_canonical_and_legacy_keys() -> None:
+    scope = {
+        "targets": {
+            "include": ["https://inc.example"],
+            "hosts": ["legacy.example"],
+            "hostnames": ["app.example"],
+            "ips": ["10.0.0.1"],
+            "ranges": ["10.1.0.0/24"],
+            "roles": {
+                "web": ["https://role-web.example"],
+                "api": "api.example",
+                "db": "10.2.0.5",
+            },
+        }
+    }
+    urls, domains, ips = extract_scope_target_lists(scope)
+    assert "https://inc.example" in urls
+    assert "https://role-web.example" in urls
+    assert {"legacy.example", "app.example", "api.example"} <= set(domains)
+    assert {"10.0.0.1", "10.1.0.0/24", "10.2.0.5"} <= set(ips)
+
+    _, v6_domains, v6_ips = extract_scope_target_lists(
+        {"targets": {"roles": {"v6host": "2001:db8::1", "v6net": "[2001:db8::]/32"}}}
+    )
+    assert v6_domains == []
+    assert {"2001:db8::1", "[2001:db8::]/32"} <= set(v6_ips)

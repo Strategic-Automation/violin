@@ -369,6 +369,8 @@ def _check_stale_skill_docs(root: Path, result: ReleaseCheckResult) -> None:
         "handoff_evidence": "removed scenario handoff argument",
         "parent_task_id": "removed scenario handoff argument",
         "VULN_RESEARCH": "removed legacy phase (use TESTING)",
+        "PRIVESC": "removed legacy phase (use POST_EXPLOITATION)",
+        "evidence/vuln-research/": "legacy phase directory (use evidence/testing/)",
         "vuln-research.md": "merged into playbooks/testing.md",
         "playbooks/exploitation.md": "merged into playbooks/testing.md",
     }

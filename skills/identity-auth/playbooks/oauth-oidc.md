@@ -32,7 +32,7 @@ user's code or token.
 ## Evidence
 
 Capture the authorized request/response sequence, redacting codes, cookies and
-tokens. Save decisive responses under `$ENG_DIR/evidence/vuln-research/` with
+tokens. Save decisive responses under `$ENG_DIR/evidence/testing/` with
 `evidence_outputs`, and cite only files sealed by their selected execution
 receipt. Record unavailable provider, browser, or test-account controls as
 limitations. Confirm impact through the protected resource or resulting
