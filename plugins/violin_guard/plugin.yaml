@@ -33,7 +33,6 @@ provides_tools:
   - violin_exec_status
   - violin_exec_cancel
   - violin_review_batch
-  - violin_rebind_pending_batch
   - violin_heartbeat_done
   - violin_exec_burst
   - violin_target

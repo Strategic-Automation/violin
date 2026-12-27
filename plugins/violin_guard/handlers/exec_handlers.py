@@ -136,6 +136,85 @@ def handle_heartbeat_done(args: dict, **kwargs):
     return _json("ok")
 
 
+_EXEC_WIRE_DROP = frozenset(
+    {
+        "schema_version",
+        "receipt_kind",
+        "runtime",
+        "cwd",
+        "backend",
+        "phase",
+        "ptt_task_id",
+        "lane_id",
+        "declared_outputs_before",
+        "evidence_sha256",
+        "receipt_ed25519",
+        "receipt_hmac_sha256",
+        "receipt_signature",
+        "pid_create_time",
+        "intent_at",
+        "started_at",
+        "completed_at",
+        "deadline_at",
+        "timeout_seconds",
+        "startup_window_seconds",
+        "ready_timeout_seconds",
+        "sync_reservation",
+        "sync_reservation_consumed",
+        "sync_reservation_released",
+        "stdout_bytes",
+        "stderr_bytes",
+        "terminal",
+    }
+)
+_EXEC_WIRE_TRUTHY = frozenset(
+    {
+        "background",
+        "cancelled",
+        "timed_out",
+        "output_limited",
+        "accounting_pending",
+        "accounting_error",
+        "finalization_error",
+        "readiness_error",
+        "evidence_warning",
+        "ready_host",
+        "ready_port",
+    }
+)
+_BURST_PREVIEW_LIMIT = 4096
+
+
+def _project_exec_wire(res: dict[str, Any], *, preview_limit: int | None = None) -> dict[str, Any]:
+    """Strip internal audit fields from wire responses; full receipts stay on disk."""
+    projected = {
+        k: v
+        for k, v in res.items()
+        if k not in _EXEC_WIRE_DROP and (k not in _EXEC_WIRE_TRUTHY or bool(v))
+    }
+    if not (res.get("background") and res.get("pid") is not None):
+        projected.pop("pid", None)
+    if not (
+        res.get("accounting_pending")
+        or res.get("accounting_error")
+        or res.get("finalization_error")
+    ):
+        projected.pop("history_recorded", None)
+    if preview_limit is not None:
+        ev = res.get("evidence_paths")
+        stdout_ref = str(ev.get("stdout") or "") if isinstance(ev, dict) else ""
+        for field in ("stdout_preview", "stderr_preview"):
+            val = projected.get(field)
+            if isinstance(val, str) and len(val) > preview_limit:
+                hint = (
+                    f"full output in {stdout_ref}"
+                    if stdout_ref and field == "stdout_preview"
+                    else "see manifest"
+                )
+                projected[field] = f"{val[:preview_limit]}\n... [truncated; {hint}]"
+    return projected
+
+
 def _execution_allowed(exit_code: int) -> bool:
     """Use the same pre-execution authorization for single commands and batches."""
     return exit_code == 0 or (exit_code == 2 and os.environ.get("HERMES_YOLO_MODE") == "1")
@@ -237,7 +316,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
                 or res.get("readiness_error")
                 or res.get("stderr_preview")
                 or "process failed to start",
-                **res,
+                **_project_exec_wire(res),
             )
         hint = (
             "record this result on the hypothesis board now (violin_record_hypothesis: "
@@ -279,7 +358,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             next_action=hint,
             hints=result.hints,
             **extra,
-            **res,
+            **_project_exec_wire(res),
         )
     except execution_concurrency.SlotLimitError as exc:
         # No subprocess was spawned and no sync credit consumed: report the
@@ -607,9 +686,15 @@ def _finalize_burst(
         results if diag_results is None else diag_results,
         skipped_commands=resolved_skipped,
     )
+    projected_results = [
+        _project_exec_wire(entry, preview_limit=_BURST_PREVIEW_LIMIT)
+        if "execution_id" in entry or "evidence_paths" in entry
+        else entry
+        for entry in results
+    ]
     payload: dict[str, Any] = {
         "executed": ctx.executed,
-        "results": results,
+        "results": projected_results,
         "review_required": (
             review_required_extra
             or bool(pending)

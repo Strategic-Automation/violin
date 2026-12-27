@@ -209,10 +209,9 @@ def test_plain_start_transition_runs_phase_exit_gate_once(tmp_path: Path, monkey
         "technique": "recon-enumeration",
         "note": "start next",
     }
-    ptt_handlers.handle_record_ptt(dict(args))  # prime skill delivery
     calls.clear()
     resp = json.loads(ptt_handlers.handle_record_ptt(dict(args)))
 
     assert resp["status"] == "ok" and resp["task_started"] is True
-    # The supersession gate runs once (in-lock), not on the discarded pre-lock pass.
+    # Single-call delivery + binding runs the supersession gate once (in-lock), not twice.
     assert calls == [("PT-001", "[x]")]

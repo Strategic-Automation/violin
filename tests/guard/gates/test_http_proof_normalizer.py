@@ -51,14 +51,14 @@ def test_adds_status_capture_to_redirected_body():
 def test_injects_status_to_stdout_when_curl_writes_body_file():
     cmd = "curl -sS -o body.json https://duck-store.escape.tech/api/v1/users/ && python3 parse.py body.json"
     out = normalize_http_proof_flags(cmd)
-    assert "-w 'HTTP %{http_code}\\n'" in out
+    assert "-w 'HTTP/%{http_version} %{http_code}\\n'" in out
     assert "curl -i" not in out
     assert out.endswith("&& python3 parse.py body.json")
 
 
 def test_injects_status_for_long_output_flag():
     cmd = "curl --output=body.json -sS https://duck-store.escape.tech/api/v1/users/"
-    assert "-w 'HTTP %{http_code}\\n'" in normalize_http_proof_flags(cmd)
+    assert "-w 'HTTP/%{http_version} %{http_code}\\n'" in normalize_http_proof_flags(cmd)
 
 
 def test_injects_i_for_wget_too():
@@ -130,7 +130,7 @@ def test_injects_status_for_probe_followed_by_logical_and():
         "curl -sS -o body.json https://duck-store.escape.tech/openapi.json && wc -c body.json"
     )
     json_out = normalize_http_proof_flags(json_cmd)
-    assert "-w 'HTTP %{http_code}\\n'" in json_out
+    assert "-w 'HTTP/%{http_version} %{http_code}\\n'" in json_out
     assert "curl -i" not in json_out
 
 
@@ -223,3 +223,31 @@ def test_injects_i_when_curl_references_url_variable_from_earlier_segment():
 def test_url_variable_match_respects_identifier_boundary():
     cmd = "B=https://target.example; curl -sS $BASE/local"
     assert normalize_http_proof_flags(cmd) == cmd
+
+
+def test_structured_output_handles_combined_short_flags_fd_redirects_and_jsonl():
+    for cmd, expected in (
+        (
+            "curl -so out.json https://example.test/api",
+            "-w 'HTTP/%{http_version} %{http_code}\\n'",
+        ),
+        (
+            "curl -sSo out.jsonl https://example.test/events",
+            "-w 'HTTP/%{http_version} %{http_code}\\n'",
+        ),
+        (
+            "curl -sSout.json https://example.test/data",
+            "-w 'HTTP/%{http_version} %{http_code}\\n'",
+        ),
+        (
+            "curl -sS https://example.test/api 1>out.json",
+            "-w '%{stderr}HTTP/%{http_version} %{http_code}\\n'",
+        ),
+        (
+            "curl -sS https://example.test/events 1>>out.jsonl",
+            "-w '%{stderr}HTTP/%{http_version} %{http_code}\\n'",
+        ),
+    ):
+        out = normalize_http_proof_flags(cmd)
+        assert expected in out, f"{cmd!r} -> {out!r}"
+        assert "curl -i" not in out, f"{cmd!r} -> {out!r}"

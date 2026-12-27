@@ -19,19 +19,6 @@ def normalize_ready_host(value: str) -> str:
     return normalized
 
 
-class RebindPendingBatchArgsModel(BaseModel):
-    """Explicitly rebind a completed pending batch to the sole active phase-compatible PTT task. This does not review or unlock the batch."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    eng_dir: str
-    batch_id: str
-    current_task_id: str
-    replacement_task_id: str
-    note: str = Field(..., description="Operator reason for rebinding")
-    confirm: bool = Field(..., description="Must be explicitly true")
-
-
 class HeartbeatDoneArgsModel(BaseModel):
     """Call AFTER heartbeat review. Clear sequence: 1) violin_status -> 2) violin_review_batch (if pending batch exists) -> 3) violin_heartbeat_done(eng_dir=...)."""
 
@@ -258,24 +245,10 @@ class TargetArgsModel(BaseModel):
 
 
 class StatusArgsModel(BaseModel):
-    """Read-only status for the required engagement directory (pass ``eng_dir``), current task and phase, command requirements, pending commands, blockers, exact next actions, skill-load and heartbeat state, phase-aware sync credit, and runtime/preflight diagnostics. Optionally pass ``tool_goal`` or ``tool_category`` for an on-demand bounded tool selection slice."""
+    """Read-only status for the engagement directory (`eng_dir`): current task/phase, pending commands, blockers, skill-binding and heartbeat state, sync credit, and active backend."""
 
     model_config = ConfigDict(extra="forbid")
 
     eng_dir: str = Field(
         ..., description="Required engagement directory, e.g. violin_status(eng_dir='$ENG_DIR')"
-    )
-    tool_goal: str = Field(
-        "",
-        description=(
-            "Optional goal query for on-demand bounded tool selection "
-            "(e.g. 'tls cipher audit' or 'http directory fuzzing')"
-        ),
-    )
-    tool_category: str = Field(
-        "",
-        description=(
-            "Optional category filter for on-demand bounded tool selection "
-            "(e.g. 'recon', 'web-discovery', 'network-services')"
-        ),
     )

@@ -145,6 +145,8 @@ def _handle_review_batch_skill_reservation(
     pending: dict[str, Any],
     args: dict[str, Any],
     skill: str,
+    *,
+    delivered_skill_out: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """Handle an optional explicit review-skill reservation."""
     tasks = ptt.parse_ptt(engagement / "state" / "ptt.md")
@@ -165,6 +167,7 @@ def _handle_review_batch_skill_reservation(
         extra_fields={"released": False},
         adapter_cls=HermesSkillViewAdapter,
         tool_name="violin_review_batch",
+        delivered_skill_out=delivered_skill_out,
     )
     if early_resp is not None:
         return args, early_resp
@@ -210,6 +213,7 @@ def _execute_batch_review(
     skill: str,
     *,
     lane_id: str = "default",
+    delivered_skill: dict[str, Any] | None = None,
 ) -> str:
     """Validate and execute the core batch review transition."""
     context = _validate_review_batch(args, pending, lane_id=lane_id)
@@ -377,6 +381,8 @@ def _execute_batch_review(
                 payload["close_readiness"] = readiness
         except Exception as exc:
             _LOGGER.warning("failed to build close readiness for %s: %s", engagement, exc)
+    if delivered_skill:
+        payload["skill"] = delivered_skill
     return _json("ok", **payload)
 
 
@@ -433,13 +439,21 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
                     args.get("technique") or binding.get("technique") or "batch-review"
                 ),
             }
+            delivered_skill: dict[str, Any] = {}
             if skill:
                 args, early_response = _handle_review_batch_skill_reservation(
-                    engagement, pending, args, review_skill
+                    engagement, pending, args, review_skill, delivered_skill_out=delivered_skill
                 )
                 if early_response is not None:
                     return early_response
-            return _execute_batch_review(engagement, pending, args, review_skill, lane_id=lane_id)
+            return _execute_batch_review(
+                engagement,
+                pending,
+                args,
+                review_skill,
+                lane_id=lane_id,
+                delivered_skill=delivered_skill or None,
+            )
     except (OSError, ValueError) as exc:
         return _json(
             "blocked",

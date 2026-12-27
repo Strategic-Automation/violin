@@ -21,7 +21,6 @@ from plugins.violin_guard.gates import (
     state_write_guard,
     terminal_policy,
 )
-from plugins.violin_guard.handlers import base as handlers_base
 from plugins.violin_guard.handlers import ptt_handlers
 from tests.guard.integration.guard_fixture import _cp
 from tests.guard.receipt_fixture import bind_active_task
@@ -202,9 +201,57 @@ def test_execute_code_transform_before_post_hook_is_idempotent(tmp_path: Path) -
     assert call_id not in hooks._EXECUTE_CODE_AUDIT_FAILURES
 
 
-def test_repeat_call_note_names_calling_tool() -> None:
-    assert "violin_review_batch" in handlers_base._repeat_call_note("violin_review_batch")
-    assert "violin_record_ptt" not in handlers_base._repeat_call_note("violin_review_batch")
+def test_single_call_ptt_delivery_blocks_same_turn_target_exec(tmp_path: Path, monkeypatch) -> None:
+    from plugins.violin_guard.core.skills.skill_receipts import SkillViewResult
+    from plugins.violin_guard.handlers import ptt_handlers
+
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10", session_id="s-same-turn") == 0
+
+    class _Adapter:
+        def view(self, *_args, **_kwargs):
+            return SkillViewResult(True, "pentest body")
+
+    monkeypatch.setattr(ptt_handlers, "HermesSkillViewAdapter", _Adapter)
+    ptt_args = {
+        "eng_dir": str(eng),
+        "id": "PT-010",
+        "status": "[~]",
+        "note": "Start recon",
+        "skill": "pentest",
+        "technique": "recon-enum",
+    }
+    res_raw = ptt_handlers.handle_record_ptt(ptt_args)
+    res = json.loads(res_raw)
+    assert res["status"] == "ok" and res["skill"]["delivery_id"]
+
+    hooks._record_session_engagement("s-same-turn", str(eng))
+    hooks._post_tool_call_hook(
+        tool_name="violin_record_ptt",
+        args=ptt_args,
+        result=res_raw,
+        session_id="s-same-turn",
+        turn_id="turn-1",
+        api_request_id="req-1",
+    )
+    blocked = hooks._pre_tool_call_hook(
+        tool_name="violin_exec",
+        args={"eng_dir": str(eng), "command": "curl -i http://10.10.10.10"},
+        session_id="s-same-turn",
+        turn_id="turn-1",
+        api_request_id="req-1",
+    )
+    assert blocked is not None and blocked["action"] == "block"
+    assert "same model call" in blocked["message"]
+
+    allowed = hooks._pre_tool_call_hook(
+        tool_name="violin_exec",
+        args={"eng_dir": str(eng), "command": "curl -i http://10.10.10.10"},
+        session_id="s-same-turn",
+        turn_id="turn-2",
+        api_request_id="req-2",
+    )
+    assert allowed is None
 
 
 def test_bootstrap_derive_host_and_dir_hint_and_ctf_scope(tmp_path: Path) -> None:

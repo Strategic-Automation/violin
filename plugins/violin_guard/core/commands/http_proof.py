@@ -23,6 +23,29 @@ _CLIENT_TOKEN_RE = {
     "wget": re.compile(r"(?<![\w.-])(?:[^\s;&|()]+[\\/])?wget(?:\.exe)?(?=\s|$)", re.I),
 }
 _INJECTED_CAPTURE_FLAG = {"curl": "-i", "wget": "-S"}
+_STRUCTURED_SUFFIXES = (".json", ".jsonl")
+
+
+def _extract_curl_output_targets(tokens: list[str]) -> list[str]:
+    """Extract output file targets from curl flags including combined short flags like -sSo."""
+    targets: list[str] = []
+    idx = 0
+    while idx < len(tokens) and tokens[idx] != "--":
+        tok = tokens[idx]
+        if tok.startswith("--output="):
+            targets.append(tok.split("=", 1)[1])
+        elif tok == "--output" and idx + 1 < len(tokens):
+            targets.append(tokens[idx + 1])
+            idx += 1
+        elif tok.startswith("-") and not tok.startswith("--") and "o" in tok[1:]:
+            inline = tok[tok.index("o", 1) + 1 :]
+            if inline:
+                targets.append(inline)
+            elif idx + 1 < len(tokens):
+                targets.append(tokens[idx + 1])
+                idx += 1
+        idx += 1
+    return targets
 
 
 def _segment_targets_http(raw_text: str, url_vars: set[str]) -> bool:
@@ -67,27 +90,13 @@ def normalize_http_proof_flags(command: str) -> str:
                 tokens = shlex.split(segment.raw_text, posix=True)
             except ValueError:
                 tokens = segment.raw_text.split()
-            out_targets: list[str] = []
-            for idx, token in enumerate(tokens):
-                if token == "--output" and idx + 1 < len(tokens):
-                    out_targets.append(tokens[idx + 1])
-                elif token.startswith("--output="):
-                    out_targets.append(token.split("=", 1)[1])
-                elif token.startswith("-o") and not token.startswith("--"):
-                    out_targets.append(
-                        token[2:] or (tokens[idx + 1] if idx + 1 < len(tokens) else "")
-                    )
+            out_targets = _extract_curl_output_targets(tokens)
             if any(
-                tok.lower().endswith(".json") and (prev in {">", ">>"} or tok.startswith(">"))
-                for prev, tok in zip(["", *tokens], tokens, strict=False)
+                r.strip("'\"").lower().endswith(_STRUCTURED_SUFFIXES) for r in segment.redirects
             ):
-                # Never corrupt redirected JSON artifacts (e.g. openapi.json) with HTTP headers.
                 capture_flag = "-w '%{stderr}HTTP/%{http_version} %{http_code}\\n'"
-            elif out_targets and any(t.lower().endswith(".json") for t in out_targets):
-                capture_flag = "-w 'HTTP %{http_code}\\n'"
-            elif out_targets:
-                # Non-JSON proof files need literal HTTP response headers alongside the body.
-                capture_flag = "-i"
+            elif any(t.strip("'\"").lower().endswith(_STRUCTURED_SUFFIXES) for t in out_targets):
+                capture_flag = "-w 'HTTP/%{http_version} %{http_code}\\n'"
         insertion = (segment.span[0] + client_match.end(), f" {capture_flag}")
         if insertion not in insertions:
             insertions.append(insertion)

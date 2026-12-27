@@ -220,7 +220,9 @@ def test_concurrent_commands_cannot_claim_the_same_evidence_output(tmp_path):
     release.write_text("continue", encoding="utf-8")
     deadline = time.monotonic() + 15
     current = first
-    while current.get("status") == "running" and time.monotonic() < deadline:
+    # The finalizer passes through "finalizing"; only terminal states end the wait.
+    terminal = {"completed", "failed"}
+    while current.get("status") not in terminal and time.monotonic() < deadline:
         time.sleep(0.05)
         current = execution.status(str(eng), first["execution_id"])
 

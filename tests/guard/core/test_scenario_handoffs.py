@@ -44,12 +44,10 @@ def _record_ptt(payload: dict[str, object]) -> dict[str, object]:
 
 
 def _record_ptt_two_step(payload: dict[str, object]) -> dict[str, object]:
-    first = _record_ptt(payload)
-    assert first["status"] == "skill_prepared", first
-    assert first["transition_applied"] is False
-    second = _record_ptt(payload)
-    assert second["status"] == "ok", second
-    return second
+    # Single-call delivery + binding transition (helper name kept for minimal diff).
+    response = _record_ptt(payload)
+    assert response["status"] == "ok", response
+    return response
 
 
 def _seed_hypothesis(

@@ -25,9 +25,10 @@ from plugins.violin_guard.core.evidence.receipt_integrity import RECEIPT_SIGNING
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Observed DeepSeek v4.1 calls average 700-1,300 output tokens; capping at 8,192
-# preserves headroom while cutting degenerate finish_reason='length' tool loops 4x shorter.
-DEFAULT_HERMES_MAX_TOKENS = 8_192
+# deepseek-v4.1-flash advertises max_completion_tokens=943718. The former 8,192 cap
+# truncated long tool-call generations (3x finish_reason='length' then a 30-minute
+# stall); 32,768 leaves room for long calls while still bounding degenerate loops.
+DEFAULT_HERMES_MAX_TOKENS = 32_768
 HERMES_ENV_ALLOWLIST = frozenset(
     {
         "APPDATA",

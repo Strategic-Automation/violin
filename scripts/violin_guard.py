@@ -85,7 +85,7 @@ def cmd_record_ptt(args: argparse.Namespace) -> int:
             }
         )
     )
-    print(out)
+    print(json.dumps(out, indent=2))
     return 0 if out["status"] == "ok" else 1
 
 
@@ -120,14 +120,8 @@ def cmd_rebind_pending_batch(args: argparse.Namespace) -> int:
             }
         )
     )
-    print(out)
+    print(json.dumps(out, indent=2))
     return 0 if out["status"] == "ok" else 1
-
-
-def cmd_heartbeat_done(args: argparse.Namespace) -> int:
-    state.clear_heartbeat_pending(args.eng_dir)
-    print("OK: heartbeat cleared")
-    return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -284,11 +278,6 @@ def main() -> int:
     p.add_argument("--note", required=True)
     p.add_argument("--confirm", action="store_true")
     p.set_defaults(func=cmd_rebind_pending_batch)
-
-    # heartbeat-done
-    p = sub.add_parser("heartbeat-done", help="Clear heartbeat pending")
-    p.add_argument("--eng-dir", required=True)
-    p.set_defaults(func=cmd_heartbeat_done)
 
     p = sub.add_parser("status", help="Explain current phase, task, blockers, and next actions")
     p.add_argument("--eng-dir", required=True)

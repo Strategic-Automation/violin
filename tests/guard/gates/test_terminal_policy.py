@@ -477,10 +477,9 @@ def test_runtime_binding_syncs_to_active_execution_alias(tmp_path: Path, monkeyp
         "technique": "service-enumeration",
     }
 
-    prepared = json.loads(service.handle_record_ptt(ptt_args))
-    assert prepared["status"] == "skill_prepared"
     bound = json.loads(service.handle_record_ptt(ptt_args))
     assert bound["status"] == "ok"
+    assert bound["skill"]["name"] == "pentest"
 
     receipts = json.loads((eng / "state" / "skills.json").read_text(encoding="utf-8"))
     assert receipts["context"]["session_id"] == "runtime-session"

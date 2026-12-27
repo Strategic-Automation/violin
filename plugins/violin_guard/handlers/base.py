@@ -134,13 +134,6 @@ def _resolve_and_record_routing_advisory(
     return candidate, recorded
 
 
-def _repeat_call_note(tool_name: str = "violin_record_ptt") -> str:
-    return (
-        f"the transition is not applied yet - call {tool_name} again with the identical "
-        "arguments to apply it"
-    )
-
-
 def _prepare_skill_reservation_payload(
     eng_dir: str | Path,
     *,
@@ -154,6 +147,7 @@ def _prepare_skill_reservation_payload(
     extra_fields: dict[str, Any] | None = None,
     adapter_cls: Any = HermesSkillViewAdapter,
     tool_name: str = "violin_record_ptt",
+    delivered_skill_out: dict[str, Any] | None = None,
 ) -> tuple[Any, str | None, str | None]:
     if not vulnerability_class and not candidate_source:
         vulnerability_class, candidate_source = _bound_route_context(eng_dir, task_id)
@@ -163,7 +157,7 @@ def _prepare_skill_reservation_payload(
     if policy.mismatch_reasons:
         raise ValueError("; ".join(policy.mismatch_reasons))
 
-    repeat_note = _repeat_call_note(tool_name)
+    retry_note = f"retry {tool_name} once the skill is available"
     spec = skill_spec(skill)
     resolved_session_id = (
         str(session_id or "").strip() or state.resolve_session_id(eng_dir) or session_fallback
@@ -180,7 +174,7 @@ def _prepare_skill_reservation_payload(
         early_resp = _json(
             "skill_preparing",
             transition_applied=False,
-            next_step=repeat_note,
+            next_step=retry_note,
             **(extra_fields or {}),
             skill={"name": skill, "digest": None},
         )
@@ -195,7 +189,7 @@ def _prepare_skill_reservation_payload(
             early_resp = _json(
                 "skill_unavailable",
                 transition_applied=False,
-                next_step=repeat_note,
+                next_step=retry_note,
                 **(extra_fields or {}),
                 skill={
                     "name": skill,
@@ -231,7 +225,7 @@ def _prepare_skill_reservation_payload(
                 early_resp = _json(
                     "skill_preparing",
                     transition_applied=False,
-                    next_step=repeat_note,
+                    next_step=retry_note,
                     **(extra_fields or {}),
                     skill={
                         "name": skill,
@@ -247,23 +241,19 @@ def _prepare_skill_reservation_payload(
         finish_skill_view(eng_dir, view_reservation)
         slot_open = False
         digest = completed.content_digest
-        early_resp = _json(
-            "skill_prepared",
-            transition_applied=False,
-            next_step=repeat_note,
-            **(extra_fields or {}),
-            skill={
-                "name": skill,
-                "digest": digest,
-                "content": viewed.content if viewed.ready else "",
-                "error": viewed.error,
-                "delivery_id": completed.id,
-                "source": spec.source if spec else None,
-                "install_hint": spec.install_hint if spec else None,
-                "trust": spec.trust if spec else None,
-            },
-        )
-        return completed, digest, early_resp
+        if delivered_skill_out is not None:
+            delivered_skill_out.update(
+                {
+                    "name": skill,
+                    "digest": digest,
+                    "content": viewed.content if viewed.ready else "",
+                    "delivery_id": completed.id,
+                    "source": spec.source if spec else None,
+                    "install_hint": spec.install_hint if spec else None,
+                    "trust": spec.trust if spec else None,
+                }
+            )
+        return completed, digest, None
     except Exception:
         # A failed owner must release the slot so the next request can retry.
         if slot_open:

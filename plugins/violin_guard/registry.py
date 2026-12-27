@@ -83,14 +83,14 @@ TOOL_DEFINITIONS = (
         schemas.ExecStatusArgsModel,
         schemas.EXEC_STATUS_SCHEMA,
         handlers.handle_exec_status,
-        "i",
+        "ℹ️",
     ),
     ToolDefinition(
         "violin_exec_cancel",
         schemas.ExecCancelArgsModel,
         schemas.EXEC_CANCEL_SCHEMA,
         handlers.handle_exec_cancel,
-        "x",
+        "❌",
     ),
     ToolDefinition(
         "violin_review_batch",
@@ -98,13 +98,6 @@ TOOL_DEFINITIONS = (
         schemas.REVIEW_BATCH_SCHEMA,
         handlers.handle_review_batch,
         "✅",
-    ),
-    ToolDefinition(
-        "violin_rebind_pending_batch",
-        schemas.RebindPendingBatchArgsModel,
-        schemas.REBIND_PENDING_BATCH_SCHEMA,
-        handlers.handle_rebind_pending_batch,
-        "↔",
     ),
     ToolDefinition(
         "violin_heartbeat_done",

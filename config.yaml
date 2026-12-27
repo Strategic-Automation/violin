@@ -47,6 +47,7 @@ display:
   show_reasoning: false
   streaming: true
   skin: default
+  tool_preview_length: 100
   interim_assistant_messages: true
   tool_progress: new
   long_running_notifications: true

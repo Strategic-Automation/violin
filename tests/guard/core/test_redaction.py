@@ -136,3 +136,17 @@ def test_redaction_preserves_bearer_prose_json_structure_and_uppercase_url_creds
         parsed = json.loads(redacted_json)
         assert REDACTED_TOKEN in parsed["Authorization"]
         assert redact_text(redacted_json) == redacted_json
+
+
+def test_redaction_preserves_mid_sentence_authorization_prose_and_masks_headers() -> None:
+    for prose in (
+        "Missing authorization: any authenticated user can create products",
+        "Broken function-level authorization: low-privilege user reads admin users",
+    ):
+        assert redact_text(prose) == prose
+        assert redact_single_line(prose) == prose
+
+    assert "secret-val" not in redact_text("Authorization: secret-val")
+    assert "secret-val" not in redact_text('{"authorization": "secret-val"}')
+    assert "secret-val" not in redact_text("authorization=secret-val")
+    assert "dXNlcjpwYXNz" not in redact_text("curl -H 'Authorization: Basic dXNlcjpwYXNz'")

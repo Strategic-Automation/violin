@@ -188,22 +188,8 @@ def test_stale_active_ptt_task_auto_superseded(ctf_eng, monkeypatch):
         }
     )
     res1 = json.loads(res_str1)
-    assert res1.get("status") == "skill_prepared", res1
-
-    # Step 2: confirm binding and apply PTT transition
-    res_str2 = service.handle_record_ptt(
-        {
-            "eng_dir": str(ctf_eng),
-            "id": "PT-002",
-            "status": "[~]",
-            "skill": "pentest",
-            "technique": "cobbler-rce",
-            "hypothesis_id": "H-001",
-            "note": "Starting exploitation task",
-        }
-    )
-    res2 = json.loads(res_str2)
-    assert res2.get("status") == "ok", res2
+    assert res1.get("status") == "ok", res1
+    assert res1.get("skill", {}).get("name") == "pentest"
 
     updated_tasks = ptt.parse_ptt(ctf_eng / "state" / "ptt.md")
     new_active = ptt.find_active_task(updated_tasks)

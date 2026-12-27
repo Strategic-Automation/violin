@@ -1,7 +1,6 @@
 """Cli tool surface regression tests."""
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -69,15 +68,9 @@ def test_status_skill_section_reports_load_state_and_exit_code(eng):
     loaded_data = json.loads(loaded.stdout)
     assert loaded.returncode == 0
     assert loaded_data["binding_ready"] is True
-    assert loaded_data["legacy_marker_status"] == "obsolete"
-
-    marker = Path(loaded_data["legacy_marker"])
-    marker.unlink()
-    missing = _run("status", "--eng-dir", str(eng), "--section", "skill")
-    missing_data = json.loads(missing.stdout)
-    assert missing.returncode == 0
-    assert missing_data["binding_ready"] is True
-    assert missing_data["legacy_marker_status"] == "absent"
+    assert "legacy_marker" not in loaded_data
+    assert "legacy_marker_status" not in loaded_data
+    assert "recovery" not in loaded_data
 
 
 @pytest.mark.parametrize(

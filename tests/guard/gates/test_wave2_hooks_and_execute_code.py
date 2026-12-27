@@ -155,3 +155,56 @@ def test_post_compaction_and_finalize_respect_runtime_child_resolver(
     state.reserve_sync_credit(eng, "RECON", 1)
     hooks._on_session_finalize_hook(session_id="child-runtime", eng_dir=str(eng))
     assert not state.has_heartbeat_pending(eng)
+
+
+def test_headerless_execute_code_infers_session_and_completes_from_receipt(
+    tmp_path: Path,
+) -> None:
+    eng = _init_eng(tmp_path, "sess-headerless")
+    hooks._record_session_engagement("sess-headerless", str(eng))
+    src = "import json\nprint(json.dumps({'ok': True}))\n"
+    call_id = "tc-headerless-1"
+    pre = hooks._pre_tool_call_hook(
+        "execute_code", {"code": src}, session_id="sess-headerless", tool_call_id=call_id
+    )
+    assert pre is None
+    receipt_path = Path(hooks._EXECUTE_CODE_RECEIPTS[call_id][1])
+    intent = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert intent["execution_class"] == "local_analysis"
+    assert intent["phase"] == "RECON"
+    assert intent["target"] == "10.10.10.10"
+
+    hooks._post_tool_call_hook(
+        "execute_code",
+        {"code": src},
+        json.dumps({"ok": True}),
+        7,
+        session_id="sess-headerless",
+        tool_call_id=call_id,
+    )
+    completed = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert completed["status"] == "completed"
+
+
+def test_headerless_execute_code_fails_closed_when_unbound_or_foreign_target(
+    tmp_path: Path,
+) -> None:
+    unbound = hooks._pre_tool_call_hook(
+        "execute_code",
+        {"code": "print(1)"},
+        session_id="sess-unbound-never-seen",
+        tool_call_id="tc-unbound",
+    )
+    assert unbound is not None and unbound["action"] == "block"
+    assert "first-line metadata" in unbound["message"]
+
+    eng = _init_eng(tmp_path, "sess-foreign")
+    hooks._record_session_engagement("sess-foreign", str(eng))
+    foreign = hooks._pre_tool_call_hook(
+        "execute_code",
+        {"code": "url = 'https://10.10.10.99/admin'\nprint(url)\n"},
+        session_id="sess-foreign",
+        tool_call_id="tc-foreign",
+    )
+    assert foreign is not None and foreign["action"] == "block"
+    assert "10.10.10.99" in foreign["message"]

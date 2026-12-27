@@ -215,7 +215,7 @@ def test_deduplication_emits_once_in_state_and_violin_status(tmp_path: Path) -> 
     skill_second = status_second["skill"]
     assert skill_second["current_binding"] == "pentest"
     assert skill_second["recommended_skill"] == "network-services"
-    assert skill_second["routing_advisory"] is None
+    assert skill_second.get("routing_advisory") is None
 
 
 def test_record_ptt_advisory_and_receipt_backed_rebind_compatibility(
@@ -223,20 +223,6 @@ def test_record_ptt_advisory_and_receipt_backed_rebind_compatibility(
 ) -> None:
     monkeypatch.setattr(ptt_handlers, "HermesSkillViewAdapter", _ReadySkillAdapter)
     eng = _setup_engagement(tmp_path)
-
-    prep = json.loads(
-        handlers.handle_record_ptt(
-            {
-                "eng_dir": str(eng),
-                "id": "PT-010",
-                "status": "[~]",
-                "note": "Probe WinRM service",
-                "skill": "pentest",
-                "technique": "evil-winrm",
-            }
-        )
-    )
-    assert prep["status"] == "skill_prepared"
 
     started = json.loads(
         handlers.handle_record_ptt(
@@ -251,6 +237,7 @@ def test_record_ptt_advisory_and_receipt_backed_rebind_compatibility(
         )
     )
     assert started["status"] == "ok"
+    assert started["skill"]["name"] == "pentest"
     assert started["task_started"] is True
     assert started["routing_advisory"]["recommended_skill"] == "network-services"
     assert started["routing_advisory"]["rebind_required"] is False
@@ -258,7 +245,7 @@ def test_record_ptt_advisory_and_receipt_backed_rebind_compatibility(
 
     # Subsequent status read must not repeat the already-emitted advisory.
     status_after = json.loads(handlers.handle_status({"eng_dir": str(eng)}))
-    assert status_after["skill"]["routing_advisory"] is None
+    assert status_after["skill"].get("routing_advisory") is None
 
     # Close PT-010, move to PT-030 bound to pentest, then update H-001 to sqli.
     closed = json.loads(
@@ -307,22 +294,7 @@ def test_record_ptt_advisory_and_receipt_backed_rebind_compatibility(
     assert rebind_status["skill"]["recommended_skill"] == "web-app"
     assert rebind_status["skill"]["routing_advisory"]["rebind_required"] is True
 
-    # Rebinding through receipt-backed delivery flow succeeds cleanly and clears advisory.
-    rebind_prep = json.loads(
-        handlers.handle_record_ptt(
-            {
-                "eng_dir": str(eng),
-                "id": "PT-030",
-                "status": "[~]",
-                "note": "Switch to web-app for SQLi",
-                "skill": "web-app",
-                "technique": "sqli",
-                "hypothesis_id": "H-001",
-            }
-        )
-    )
-    assert rebind_prep["status"] == "skill_prepared"
-
+    # Rebinding through receipt-backed delivery flow succeeds cleanly in one call and clears advisory.
     rebind_done = json.loads(
         handlers.handle_record_ptt(
             {
@@ -337,13 +309,14 @@ def test_record_ptt_advisory_and_receipt_backed_rebind_compatibility(
         )
     )
     assert rebind_done["status"] == "ok"
+    assert rebind_done["skill"]["name"] == "web-app"
     assert rebind_done["task_refreshed"] is True
     assert "routing_advisory" not in rebind_done
 
     final_status = json.loads(handlers.handle_status({"eng_dir": str(eng)}))
     assert final_status["skill"]["current_binding"] == "web-app"
     assert final_status["skill"]["recommended_skill"] == "web-app"
-    assert final_status["skill"]["routing_advisory"] is None
+    assert final_status["skill"].get("routing_advisory") is None
     assert ptt.find_active_task(ptt.parse_ptt(eng / "state" / "ptt.md")).id == "PT-030"
 
 

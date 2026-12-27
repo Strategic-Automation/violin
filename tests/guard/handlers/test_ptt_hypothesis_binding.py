@@ -84,7 +84,7 @@ def test_existing_canonical_hypothesis_reaches_normal_skill_reservation(tmp_path
     monkeypatch.setattr(
         ptt_handlers,
         "_prepare_record_ptt_delivery",
-        lambda *args: captured.append(args) or (None, None, '{"status":"reserved"}'),
+        lambda *args, **_kwargs: captured.append(args) or (None, None, '{"status":"reserved"}'),
     )
     result = json.loads(
         ptt_handlers.handle_record_ptt(
@@ -101,3 +101,60 @@ def test_existing_canonical_hypothesis_reaches_normal_skill_reservation(tmp_path
     )
     assert result["status"] == "reserved"
     assert len(captured) == 1
+
+
+def test_single_open_hypothesis_auto_links_id_into_task_binding(tmp_path, monkeypatch):
+    from plugins.violin_guard.core.skills.skill_receipts import SkillViewResult, get_binding
+
+    assert bootstrap.init_engagement(tmp_path, host="10.10.10.10") == 0
+    (tmp_path / "hypotheses.md").write_text(
+        "# Hypotheses\n\n## Active Theories\n\n"
+        "### H-007: IDOR on orders\n- **Status:** Candidate\n- **Vuln Class:** idor\n",
+        encoding="utf-8",
+    )
+
+    class _Adapter:
+        def view(self, *_args, **_kwargs):
+            return SkillViewResult(True, "identity-auth guidance")
+
+    monkeypatch.setattr(ptt_handlers, "HermesSkillViewAdapter", _Adapter)
+    result = json.loads(
+        ptt_handlers.handle_record_ptt(
+            {
+                "eng_dir": str(tmp_path),
+                "id": "PT-030",
+                "status": "[~]",
+                "note": "Begin IDOR check",
+                "skill": "identity-auth",
+                "technique": "idor-probe",
+            }
+        )
+    )
+    assert result["status"] == "ok", result
+    assert result["skill"]["name"] == "identity-auth"
+    binding = get_binding(tmp_path, "PT-030")
+    assert binding is not None and binding["hypothesis_id"] == "H-007"
+
+
+def test_multiple_open_hypotheses_fail_closed_when_id_omitted(tmp_path):
+    assert bootstrap.init_engagement(tmp_path, host="10.10.10.10") == 0
+    (tmp_path / "hypotheses.md").write_text(
+        "# Hypotheses\n\n## Active Theories\n\n"
+        "### H-001: First\n- Status: Candidate\n- Vulnerability Class: idor\n\n"
+        "### H-002: Second\n- Status: Candidate\n- Vulnerability Class: sqli\n",
+        encoding="utf-8",
+    )
+    result = json.loads(
+        ptt_handlers.handle_record_ptt(
+            {
+                "eng_dir": str(tmp_path),
+                "id": "PT-030",
+                "status": "[~]",
+                "note": "Ambiguous probe",
+                "skill": "pentest",
+                "technique": "probe",
+            }
+        )
+    )
+    assert result["status"] == "refused"
+    assert "hypothesis_id is required" in result["error"]
