@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import re
+import stat
 import time
 import uuid
 from contextlib import contextmanager
@@ -48,6 +49,47 @@ class ConfinedPathError(ValueError):
         self.reason = reason
 
 
+def _has_windows_drive_prefix(normalized_path: str) -> bool:
+    return (
+        len(normalized_path) >= 2
+        and normalized_path[1] == ":"
+        and normalized_path[0].isalpha()
+        and (len(normalized_path) == 2 or normalized_path[2] == "/")
+    )
+
+
+def _has_ads(normalized_path: str) -> bool:
+    """Return True if a normalized path carries an NTFS alternate data stream or drive-relative ':'."""
+    if _has_windows_drive_prefix(normalized_path):
+        return ":" in normalized_path[2:]
+    return ":" in normalized_path
+
+
+def has_disallowed_path_syntax(normalized_path: str) -> bool:
+    """Reject UNC/device-namespace prefixes (``//``, ``//?/``, ``//./``), ADS, and drive-relative paths."""
+    return normalized_path.startswith("//") or _has_ads(normalized_path)
+
+
+def is_link_or_junction(path: Path) -> bool:
+    """Return True if ``path`` is a symlink or a Windows junction/reparse point (incl. Py 3.11)."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if callable(is_junction) and bool(is_junction()):
+        return True
+    if os.name == "nt":
+        try:
+            attrs = os.lstat(path).st_file_attributes
+        except (FileNotFoundError, NotADirectoryError, AttributeError):
+            return False
+        except OSError:
+            return True
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        if reparse_flag and (attrs & reparse_flag):
+            return True
+    return False
+
+
 def _is_cross_platform_absolute(raw_text: str) -> bool:
     normalized = raw_text.replace("\\", "/")
     return (
@@ -70,24 +112,30 @@ def resolve_confined_path(
     """Resolve ``raw_path`` inside ``root`` (and optional ``subdir``) fail-closed.
 
     Rejects cross-platform absolute paths (leading ``/``/``\\`` or drive
-    letters), path traversal escapes, and symlinks on the target or any
-    intermediate directory relative to ``root`` (never the process CWD).
+    letters), disallowed path syntax (NTFS ADS, UNC/device prefixes), path
+    traversal escapes, and symlinks/junctions on the target or any intermediate
+    directory relative to ``root`` (never the process CWD).
     """
     raw_text = str(raw_path or "").strip()
     if not raw_text:
         raise ConfinedPathError("empty", "path must not be empty")
+    normalized = raw_text.replace("\\", "/")
     if _is_cross_platform_absolute(raw_text):
         raise ConfinedPathError("absolute", f"path must be engagement-relative: {raw_text}")
+    if has_disallowed_path_syntax(normalized):
+        raise ConfinedPathError(
+            "invalid", f"path uses disallowed syntax (ADS or UNC/device prefix): {raw_text}"
+        )
 
     eng_root = Path(root).resolve()
     confined_root = (eng_root / subdir).resolve() if subdir else eng_root
-    relative = Path(raw_text.replace("\\", "/"))
+    relative = Path(normalized)
     raw_target = eng_root / relative
 
     if reject_symlinks:
         current = raw_target
         while current != eng_root and current != current.parent:
-            if current.is_symlink():
+            if is_link_or_junction(current):
                 raise ConfinedPathError("symlink", f"path must not traverse symlinks: {raw_text}")
             current = current.parent
 

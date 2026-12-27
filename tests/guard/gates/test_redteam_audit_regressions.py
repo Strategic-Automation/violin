@@ -56,7 +56,10 @@ def test_destructive_patterns_catch_shred_and_separated_rm_flags(cmd: str) -> No
 
 
 @pytest.mark.parametrize("tool_name", ["edit_file", "str_replace", "multi_edit", "write"])
-def test_child_write_protection_covers_extra_mutators_and_ads(tool_name: str, tmp_path) -> None:
+def test_child_write_protection_covers_extra_mutators_and_ads(
+    tool_name: str, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     msg = check_child_write_protection(
         tool_name,
         {"path": "hypotheses.md"},

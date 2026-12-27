@@ -11,7 +11,7 @@ from typing import Any
 
 from . import execute_code_tracker as _ec_tracker
 from . import hook_session_state as _session_state
-from .core.engagement import ptt, sessions, state
+from .core.engagement import ptt, sessions, state, storage
 from .core.skills.skill_receipts import (
     advance_context_generation,
     binding_readiness,
@@ -27,6 +27,8 @@ from .gates.browser_scope import (
     is_browser_scoped_tool,
 )
 from .gates.state_write_guard import (
+    _PATH_ARG_KEYS,
+    _WRITE_GUARD_TOOLS,
     CHILD_WRITE_TOOLS,
     check_child_write_protection,
     check_orchestrator_state_write,
@@ -304,6 +306,13 @@ def _pre_execute_code(
     return _block(cancelled_msg) if cancelled_msg else None
 
 
+def _same_dir(left: str, right: str) -> bool:
+    try:
+        return Path(left).resolve() == Path(right).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def _pre_tool_call_hook(
     tool_name: str | None = None, args: Any = None, **kwargs: Any
 ) -> dict[str, str] | None:
@@ -311,21 +320,10 @@ def _pre_tool_call_hook(
     args = args if isinstance(args, dict) else {}
     hook_session_id = str(kwargs.get("session_id") or "")
     hook_conversation_id = str(kwargs.get("conversation_id") or "")
-    eng_dir = str(args.get("eng_dir") or "")
-    if hook_session_id and eng_dir:
-        _record_session_engagement(hook_session_id, eng_dir, hook_conversation_id)
-        try:
-            is_child_for_record = _check_delegated_child(eng_dir, hook_session_id)
-        except ValueError:
-            _LOGGER.warning(
-                "skipping parent session_id record due to corrupt sessions.json at %s",
-                eng_dir,
-                exc_info=True,
-            )
-            is_child_for_record = True
-        if not is_child_for_record:
-            state.record_session_id(eng_dir, hook_session_id)
-    resolved_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
+    raw_arg_eng_dir = args.get("eng_dir")
+    arg_eng_dir = str(raw_arg_eng_dir).strip() if raw_arg_eng_dir is not None else ""
+    bound_eng_dir = _get_session_engagement(hook_session_id, hook_conversation_id)
+    resolved_eng_dir = bound_eng_dir or arg_eng_dir
     is_child_caller: bool | None = None
     is_child_error: ValueError | None = None
     if tool_name is not None:
@@ -333,6 +331,23 @@ def _pre_tool_call_hook(
             is_child_caller = _check_delegated_child(resolved_eng_dir, hook_session_id)
         except ValueError as exc:
             is_child_error = exc
+    is_violin_tool = bool(tool_name and tool_name.startswith("violin_"))
+    if hook_session_id and is_violin_tool and is_child_error is None and not is_child_caller:
+        if not bound_eng_dir and arg_eng_dir:
+            _record_session_engagement(hook_session_id, arg_eng_dir, hook_conversation_id)
+            state.record_session_id(arg_eng_dir, hook_session_id)
+        elif bound_eng_dir:
+            state.record_session_id(bound_eng_dir, hook_session_id)
+    if (
+        is_child_caller is True
+        and bound_eng_dir
+        and arg_eng_dir
+        and not _same_dir(bound_eng_dir, arg_eng_dir)
+    ):
+        return _block(
+            f"delegated child caller cannot override bound engagement directory "
+            f"({bound_eng_dir!r} != {arg_eng_dir!r})"
+        )
     if (
         is_child_error is not None
         and tool_name is not None
@@ -390,7 +405,8 @@ def _pre_tool_call_hook(
                 "list/steer/stop/continue"
             )
         return None
-    if tool_name in _CHILD_WRITE_TOOLS:
+    is_child_for_write = bool(is_child_caller)
+    if tool_name in _WRITE_GUARD_TOOLS:
         if is_child_error is not None:
             _LOGGER.error(
                 "blocking write tool %s due to corrupt session lineage store: %s",
@@ -402,7 +418,6 @@ def _pre_tool_call_hook(
                 "write blocked because session lineage state (state/sessions.json) "
                 f"is corrupt or unreadable: {is_child_error}"
             )
-        is_child_for_write = bool(is_child_caller)
         if is_child_for_write:
             lane_id = state.DEFAULT_LANE
             if resolved_eng_dir and hook_session_id:
@@ -446,15 +461,22 @@ def _pre_tool_call_hook(
             )
             if child_block:
                 return _block(child_block)
-    if tool_name == "write_file":
-        write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
-        if write_block:
-            return _block(write_block)
+    if tool_name in {"write_file", "create_file"}:
+        if "path" in args or not any(key in args for key in _PATH_ARG_KEYS):
+            write_block = check_state_file_write(args.get("path", ""), args.get("content", ""))
+            if write_block:
+                return _block(write_block)
+        for path_key in _PATH_ARG_KEYS:
+            if path_key == "path" or path_key not in args:
+                continue
+            write_block = check_state_file_write(args.get(path_key), args.get("content", ""))
+            if write_block:
+                return _block(write_block)
     if tool_name == "patch":
         patch_block = check_state_file_patch(args)
         if patch_block:
             return _block(patch_block)
-    if tool_name in _CHILD_WRITE_TOOLS and not is_child_for_write:
+    if tool_name in _WRITE_GUARD_TOOLS and not is_child_for_write:
         current_phase = ""
         if resolved_eng_dir:
             try:
@@ -469,6 +491,19 @@ def _pre_tool_call_hook(
                     exc_info=True,
                 )
                 current_phase = ""
+            if not current_phase:
+                try:
+                    checkpoint = storage.read_json(
+                        Path(resolved_eng_dir) / "state" / "checkpoint.json"
+                    )
+                    current_phase = str(checkpoint.get("phase_current") or "").strip()
+                except Exception:
+                    _LOGGER.warning(
+                        "failed to resolve checkpoint phase for orchestrator write in %s",
+                        resolved_eng_dir,
+                        exc_info=True,
+                    )
+                    current_phase = ""
         orchestrator_block = check_orchestrator_state_write(
             tool_name,
             args,

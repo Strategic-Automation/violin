@@ -167,6 +167,8 @@ def _validate_evidence_outputs(
                 raise ValueError("evidence_outputs paths must be engagement-relative") from exc
             if exc.reason == "symlink":
                 raise ValueError("evidence_outputs paths must not traverse symlinks") from exc
+            if exc.reason == "invalid":
+                raise ValueError(f"evidence_outputs path is invalid: {exc}") from exc
             raise ValueError("evidence_outputs paths must stay beneath evidence/") from exc
         canonical = candidate.relative_to(engagement.resolve()).as_posix()
         if allowed_lane_dir is not None:

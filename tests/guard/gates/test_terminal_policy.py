@@ -435,11 +435,11 @@ def test_ptt_pre_tool_hook_persists_real_runtime_session(tmp_path) -> None:
         _pre_tool_call_hook(
             tool_name="violin_record_ptt",
             args={"eng_dir": str(eng), "session_id": "untrusted-argument"},
-            session_id="runtime-session",
+            session_id="runtime-session-persist",
         )
         is None
     )
-    assert state.resolve_session_id(eng) == "runtime-session"
+    assert state.resolve_session_id(eng) == "runtime-session-persist"
 
 
 class _ReadySkillAdapter:
