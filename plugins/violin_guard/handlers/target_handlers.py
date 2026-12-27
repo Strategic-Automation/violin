@@ -248,7 +248,7 @@ def _untested_schema_operations(eng_dir: Path) -> dict[str, object] | None:
         "untested_count": len(untested),
         "sample": untested[:16],
         "hint": (
-            "Review untested endpoint families before closing VULN_RESEARCH; fan out "
+            "Review untested endpoint families before closing TESTING; fan out "
             "independent groups in parallel via Hermes delegate_task under violin_guard."
         ),
     }
@@ -368,7 +368,7 @@ def handle_status(args, **kwargs):
             recon_checklist_missing = recon_exit_missing(Path(eng_dir), force=True)
         except Exception as exc:
             _LOGGER.warning("failed to compute recon checklist for %s: %s", eng_dir, exc)
-    elif current_phase == "VULN_RESEARCH":
+    elif current_phase == "TESTING":
         try:
             untested_schema_ops = _untested_schema_operations(Path(eng_dir))
             if untested_schema_ops:

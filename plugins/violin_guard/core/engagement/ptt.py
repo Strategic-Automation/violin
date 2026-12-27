@@ -244,8 +244,7 @@ def task_matches_phase(task: PttTask, phase: Phase | str) -> bool:
     """Whether a task belongs to the requested execution phase."""
     requested = normalize_phase(phase) if isinstance(phase, str) else phase
     actual = normalize_phase(task.phase)
-    exploitation = {Phase.EXPLOITATION, Phase.POST_EXPLOITATION}
-    return actual == requested or {actual, requested} <= exploitation
+    return actual == requested
 
 
 def update_tasks(path: Path, updates: dict[str, tuple[str, str]]) -> dict[str, PttTask]:

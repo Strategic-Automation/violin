@@ -16,5 +16,5 @@ def test_supersession_rejects_incomplete_phase_without_mutation(tmp_path):
     )
     before = path.read_bytes()
     with pytest.raises(ValueError, match="unresolved hypotheses"):
-        _start_ptt_task(path, ptt.parse_ptt(path), "PT-040", "[~]", "Next task")
+        _start_ptt_task(path, ptt.parse_ptt(path), "PT-050", "[~]", "Next task")
     assert path.read_bytes() == before

@@ -36,7 +36,7 @@ def test_recon_does_not_require_hypothesis(tmp_path):
     research = command.check_command(
         command.CheckCommandArgs(
             command="nmap -sV 10.10.10.10",
-            phase="vuln-research",
+            phase="testing",
             eng_dir=str(eng),
             scope=str(eng / "scope" / "scope.yaml"),
             session_id="ts",
@@ -49,7 +49,7 @@ def test_recon_does_not_require_hypothesis(tmp_path):
     ts = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
     _append_active_theories(
         eng / "hypotheses.md",
-        f"### H-001: SMB share exposed\n- **Status:** Candidate\n- **Phase:** VULN_RESEARCH\n"
+        f"### H-001: SMB share exposed\n- **Status:** Candidate\n- **Phase:** TESTING\n"
         f"- **Target:** 10.10.10.10\n- **Updated:** {ts} UTC",
     )
     ptt_path = eng / "state" / "ptt.md"
@@ -63,7 +63,7 @@ def test_recon_does_not_require_hypothesis(tmp_path):
     research2 = command.check_command(
         command.CheckCommandArgs(
             command="nmap -sV 10.10.10.10",
-            phase="vuln-research",
+            phase="testing",
             eng_dir=str(eng),
             scope=str(eng / "scope" / "scope.yaml"),
             session_id="ts",
@@ -75,7 +75,7 @@ def test_recon_does_not_require_hypothesis(tmp_path):
     osv_research = command.check_command(
         command.CheckCommandArgs(
             command="curl -s https://api.osv.dev/v1/query",
-            phase="vuln-research",
+            phase="testing",
             eng_dir=str(eng),
             target="api.osv.dev",
             session_id="ts",
@@ -88,13 +88,13 @@ def test_recon_does_not_require_hypothesis(tmp_path):
     old_ts = "2020-01-01 00:00"
     _append_active_theories(
         eng / "hypotheses.md",
-        f"### H-002: Old hypothesis\n- **Status:** Candidate\n- **Phase:** VULN_RESEARCH\n"
+        f"### H-002: Old hypothesis\n- **Status:** Candidate\n- **Phase:** TESTING\n"
         f"- **Target:** 10.10.10.10\n- **Updated:** {old_ts} UTC",
     )
     research3 = command.check_command(
         command.CheckCommandArgs(
             command="nmap -sV 10.10.10.10",
-            phase="vuln-research",
+            phase="testing",
             eng_dir=str(eng),
             scope=str(eng / "scope" / "scope.yaml"),
             session_id="ts",
@@ -115,10 +115,10 @@ def test_exploit_phase_does_not_gate_on_research(tmp_path):
     ts = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
     _append_active_theories(
         eng / "hypotheses.md",
-        f"### H-001: JWT alg none\n- **Status:** Validated\n- **Phase:** EXPLOITATION\n"
+        f"### H-001: JWT alg none\n- **Status:** Validated\n- **Phase:** TESTING\n"
         f"- **Target:** duck-store.escape.tech\n- **CVE Research:** NVD queried; no CVE\n"
         f"- **Exploit Research:** ExploitDB; none applicable\n- **Updated:** {ts} UTC\n\n"
-        f"### H-002: No research done\n- **Status:** Candidate\n- **Phase:** EXPLOITATION\n"
+        f"### H-002: No research done\n- **Status:** Candidate\n- **Phase:** TESTING\n"
         f"- **Target:** duck-store.escape.tech\n- **Updated:** {ts} UTC",
     )
     ptt_path = eng / "state" / "ptt.md"
@@ -134,7 +134,7 @@ def test_exploit_phase_does_not_gate_on_research(tmp_path):
     named = command.check_command(
         command.CheckCommandArgs(
             command="curl -sk -i https://duck-store.escape.tech/api/v1/admin",
-            phase="exploitation",
+            phase="testing",
             eng_dir=str(eng),
             scope=str(eng / "scope" / "scope.yaml"),
             hypothesis_id="H-002",
@@ -147,7 +147,7 @@ def test_exploit_phase_does_not_gate_on_research(tmp_path):
     unnamed = command.check_command(
         command.CheckCommandArgs(
             command="curl -sk -i https://duck-store.escape.tech/api/v1/admin",
-            phase="exploitation",
+            phase="testing",
             eng_dir=str(eng),
             scope=str(eng / "scope" / "scope.yaml"),
             session_id="ts",
@@ -165,14 +165,14 @@ def test_exploitation_hints_when_research_missing_but_does_not_block(tmp_path):
 ### H-001: Queue service validation
 - **Target:** 10.129.47.140:1515
 - **Status:** Likely
-- **Phase:** VULN_RESEARCH
+- **Phase:** TESTING
 - **CVE Research:** web_search queue service 1515 CVE; NVD; no results
 """,
         encoding="utf-8",
     )
 
     result = command.check_hypothesis_freshness(
-        tmp_path, command.Phase.EXPLOITATION, "python3 exploit.py 10.129.47.140 1515"
+        tmp_path, command.Phase.TESTING, "python3 exploit.py 10.129.47.140 1515"
     )
     # Missing Exploit Research yields a hint, never a block.
     assert not result.errors, result.errors
@@ -184,7 +184,7 @@ def test_exploitation_hints_when_research_missing_but_does_not_block(tmp_path):
         encoding="utf-8",
     )
     allowed = command.check_hypothesis_freshness(
-        tmp_path, command.Phase.EXPLOITATION, "python3 exploit.py 10.129.47.140 1515"
+        tmp_path, command.Phase.TESTING, "python3 exploit.py 10.129.47.140 1515"
     )
     assert not any("hint:" in h.lower() and "exploit research" in h.lower() for h in allowed.hints)
 
@@ -198,7 +198,7 @@ def test_check_command_routes_research_hint_to_active_task_hypothesis(tmp_path):
     (tmp_path / "scope").mkdir(parents=True, exist_ok=True)
     (tmp_path / "scope" / "scope.yaml").write_text(
         "targets:\n  ip_addresses:\n    - 10.129.47.140\n"
-        "rules_of_engagement:\n  allowed_actions: [RECON, EXPLOITATION]\n"
+        "rules_of_engagement:\n  allowed_actions: [RECON, TESTING]\n"
         "engagement:\n  name: Test\n"
         "authorized_parties: [Tester]\n"
         "authorisation:\n  confirmed: true\n",
@@ -206,7 +206,7 @@ def test_check_command_routes_research_hint_to_active_task_hypothesis(tmp_path):
     )
     (tmp_path / "state").mkdir(parents=True, exist_ok=True)
     (tmp_path / "state" / "ptt.md").write_text(
-        "## Phase: EXPLOITATION\n\n"
+        "## Phase: TESTING\n\n"
         "| ID | Status | Task | Notes |\n|---|---|---|---|\n"
         "| PT-001 | [~] | Exploit Task | testing H-002 |\n",
         encoding="utf-8",
@@ -218,13 +218,13 @@ def test_check_command_routes_research_hint_to_active_task_hypothesis(tmp_path):
         "### H-001: First\n"
         "- **Target:** 10.129.47.140\n"
         "- **Status:** Validated\n"
-        "- **Phase:** EXPLOITATION\n"
+        "- **Phase:** TESTING\n"
         "- **CVE Research:** Done\n"
         "- **Exploit Research:** Done\n\n"
         "### H-002: Linked Task Hypothesis\n"
         "- **Target:** 10.129.47.140\n"
         "- **Status:** Candidate\n"
-        "- **Phase:** EXPLOITATION\n"
+        "- **Phase:** TESTING\n"
         "- **CVE Research:** \n"
         "- **Exploit Research:** \n",
         encoding="utf-8",
@@ -232,7 +232,7 @@ def test_check_command_routes_research_hint_to_active_task_hypothesis(tmp_path):
 
     cmd_args = command.CheckCommandArgs(
         command="python3 exploit.py 10.129.47.140",
-        phase="EXPLOITATION",
+        phase="TESTING",
         eng_dir=str(tmp_path),
         scope=str(tmp_path / "scope" / "scope.yaml"),
         session_id="test-session",

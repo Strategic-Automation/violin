@@ -33,7 +33,7 @@ def test_batch_multi_create_returns_distinct_sequential_ids_in_input_order(tmp_p
                     {
                         "title": "IDOR on user profile",
                         "target": "10.10.10.10",
-                        "phase": "VULN_RESEARCH",
+                        "phase": "TESTING",
                         "vuln_class": "IDOR",
                         "confidence": 0.7,
                         "port": 443,
@@ -42,7 +42,7 @@ def test_batch_multi_create_returns_distinct_sequential_ids_in_input_order(tmp_p
                         "title": "SQLi in search filter",
                         "status": "Likely",
                         "target": "10.10.10.10",
-                        "phase": "VULN_RESEARCH",
+                        "phase": "TESTING",
                         "vuln_class": "sqli",
                     },
                     {
@@ -117,7 +117,7 @@ def test_batch_mixed_create_and_update_preserves_omitted_fields(tmp_path: Path) 
                 "id": "H-001",
                 "title": "Existing SQLi hypothesis",
                 "status": "Candidate",
-                "phase": "VULN_RESEARCH",
+                "phase": "TESTING",
                 "target": "10.10.10.10",
                 "confidence": "0.8",
                 "vuln_class": "sqli",
@@ -182,7 +182,7 @@ def test_batch_mixed_create_and_update_preserves_omitted_fields(tmp_path: Path) 
     assert h1.status == "Validated"
     assert h1.runtime_evidence == "evidence/executions/sqli-proof.json"
     assert h1.confidence == "0.8"
-    assert h1.phase == "VULN_RESEARCH"
+    assert h1.phase == "TESTING"
     assert h1.target == "10.10.10.10"
     assert h1.vuln_class == "sqli"
     assert h1.cheapest_test == "SLEEP(5) timing probe"
@@ -338,7 +338,7 @@ def test_batch_late_invalid_item_leaves_board_and_research_state_unchanged(
                         "id": "H-001",
                         "title": "Valid earlier item",
                         "target": "10.10.10.10",
-                        "phase": "VULN_RESEARCH",
+                        "phase": "TESTING",
                         "research_attempted": True,
                     },
                     bad_item,
@@ -372,7 +372,7 @@ def test_batch_preserves_sections_unrelated_records_and_extra_table_columns(
         "### H-002: Existing to update\n"
         "- **Status:** Candidate\n"
         "- **Target:** 10.10.10.10\n"
-        "- **Phase:** VULN_RESEARCH\n"
+        "- **Phase:** TESTING\n"
         "- **Confidence:** 0.4\n\n"
         "| ID | Status | Owner | Extra Priority | Notes |\n"
         "|---|---|---|---|---|\n"
@@ -503,14 +503,14 @@ def test_lost_response_retry_with_explicit_id_is_idempotent_and_documented(tmp_p
                         "id": "H-001",
                         "title": "Auth bypass on /admin",
                         "target": "10.10.10.10",
-                        "phase": "VULN_RESEARCH",
+                        "phase": "TESTING",
                         "confidence": "0.7",
                     },
                     {
                         "id": "H-002",
                         "title": "JWT alg=none",
                         "target": "10.10.10.10",
-                        "phase": "VULN_RESEARCH",
+                        "phase": "TESTING",
                     },
                 ],
             }
@@ -528,13 +528,13 @@ def test_lost_response_retry_with_explicit_id_is_idempotent_and_documented(tmp_p
                         "id": "H-001",
                         "title": "Auth bypass on /admin",
                         "target": "10.10.10.10",
-                        "phase": "VULN_RESEARCH",
+                        "phase": "TESTING",
                     },
                     {
                         "id": "H-002",
                         "title": "JWT alg=none",
                         "target": "10.10.10.10",
-                        "phase": "VULN_RESEARCH",
+                        "phase": "TESTING",
                     },
                 ],
             }

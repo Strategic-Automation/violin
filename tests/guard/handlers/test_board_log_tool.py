@@ -54,7 +54,7 @@ def test_records_all_three_entry_kinds_with_auto_ids_on_canonical_template(tmp_p
                         "entry_kind": "decoy",
                         "approach": "PUT /api/v1/users/me/role mass assignment",
                         "why_killed": "Server strips role field before persistence",
-                        "evidence": "evidence/vuln-research/role-put.txt",
+                        "evidence": "evidence/testing/role-put.txt",
                         "linked_hypotheses": ["H-003"],
                     },
                 ],
@@ -79,7 +79,7 @@ def test_records_all_three_entry_kinds_with_auto_ids_on_canonical_template(tmp_p
         in board_text
     )
     assert (
-        "| DEC-001 | PUT /api/v1/users/me/role mass assignment | Server strips role field before persistence | evidence/vuln-research/role-put.txt | H-003 |"
+        "| DEC-001 | PUT /api/v1/users/me/role mass assignment | Server strips role field before persistence | evidence/testing/role-put.txt | H-003 |"
         in board_text
     )
     # Canonical template sections and authoring comment remain intact.
@@ -434,7 +434,7 @@ def test_preserves_hypotheses_crlf_unrelated_rows_and_extra_columns_byte_for_byt
     hypothesis_block = (
         "### H-001: Stored XSS in bio\r\n"
         "- **Status:** Likely\r\n"
-        "- **Phase:** VULN_RESEARCH\r\n"
+        "- **Phase:** TESTING\r\n"
         "- **Target:** 10.10.10.10\r\n"
         "- **Custom Note:** keep   exact   spacing\r\n"
     )
@@ -542,7 +542,7 @@ def test_board_logs_never_alter_hypothesis_status_auth_research_or_evidence(
         id="001",
         title="SQLi in filter",
         status="Candidate",
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         target="10.10.10.10",
     )
     before_hyps = hypotheses.parse_hypotheses(tmp_path / "hypotheses.md")
@@ -596,7 +596,7 @@ def test_board_logs_never_alter_hypothesis_status_auth_research_or_evidence(
     cmd_res = command.check_command(
         command.CheckCommandArgs(
             command="curl https://10.10.10.10/filter",
-            phase="EXPLOITATION",
+            phase="TESTING",
             eng_dir=str(tmp_path),
             target="10.10.10.10",
         )

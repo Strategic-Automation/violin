@@ -38,13 +38,14 @@ class RecordPttArgsModel(BaseModel):
     skill: str = Field(
         "",
         description=(
-            "Selected Violin skill on every PTT update. Optional in VULN_RESEARCH/EXPLOITATION "
+            "Selected Violin skill on every PTT update. Optional in TESTING/POST_EXPLOITATION "
             "when hypothesis_id is supplied (auto-routed from the hypothesis vuln_class)."
         ),
     )
     technique: str = Field(..., description="Concrete technique required on every PTT update")
     hypothesis_id: str = Field(
-        "", description="Required for every VULN_RESEARCH PTT start, update, or close"
+        "",
+        description="Required for every TESTING or POST_EXPLOITATION PTT start, update, or close",
     )
     result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
         default=None,
@@ -131,7 +132,7 @@ class HypothesisBatchItemModel(BaseModel):
     phase: str = Field(
         "",
         description=(
-            "Canonical engagement phase (e.g. 'VULN_RESEARCH', 'EXPLOITATION'). "
+            "Canonical engagement phase (e.g. 'TESTING', 'POST_EXPLOITATION'). "
             "Explicit phase and target bindings are required for guarded command admission; "
             "incomplete records are denied rather than silently inferred."
         ),
@@ -341,7 +342,8 @@ class ReviewBatchArgsModel(BaseModel):
         description="Required on every update; defaults to the active execution binding (or fp-check if specified)",
     )
     hypothesis_id: str = Field(
-        "", description="Required for every VULN_RESEARCH PTT start, update, or close"
+        "",
+        description="Required for every TESTING or POST_EXPLOITATION PTT start, update, or close",
     )
     result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
         default=None,

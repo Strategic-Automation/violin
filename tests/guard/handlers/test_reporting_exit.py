@@ -14,7 +14,7 @@ from plugins.violin_guard.handlers.ptt_gates import (
 
 def test_reporting_exit_accepts_uppercase_phase_token_in_audit_mode(tmp_path: Path) -> None:
     """REPORTING gate must match the canonical UPPERCASE phase token that
-    violin_exec records verbatim (phase=EXPLOITATION), not only lowercase."""
+    violin_exec records verbatim (phase=POST_EXPLOITATION), not only lowercase."""
     engagement = tmp_path / "engagement"
     assert bootstrap.init_engagement(engagement, host="10.10.10.10") == 0
     scope = engagement / "scope" / "scope.yaml"
@@ -23,8 +23,8 @@ def test_reporting_exit_accepts_uppercase_phase_token_in_audit_mode(tmp_path: Pa
         encoding="utf-8",
     )
     history.append_history(engagement, "curl x", "RECON", 0)
-    history.append_history(engagement, "curl y", "EXPLOITATION", 0)
-    # Uppercase EXPLOITATION must be recognised by the phase-history gate.
+    history.append_history(engagement, "curl y", "POST_EXPLOITATION", 0)
+    # Uppercase POST_EXPLOITATION must be recognised by the phase-history gate.
     # With no Validated hypothesis on the board, the exit may pass entirely or
     # raise a *different* (downstream) error — the point is it must NOT raise
     # the "no receipt-backed proof command was executed in" phase-history error.
@@ -61,8 +61,8 @@ def test_reporting_exit_allows_exploitation_history_in_audit_mode(
         encoding="utf-8",
     )
     history.append_history(engagement, "curl x", "recon", 0)
-    history.append_history(engagement, "curl y", "exploitation", 0)
-    evidence = engagement / "evidence" / "exploitation" / "proof.txt"
+    history.append_history(engagement, "curl y", "post-exploitation", 0)
+    evidence = engagement / "evidence" / "post-exploitation" / "proof.txt"
     evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence.write_text("decisive runtime proof\n", encoding="utf-8")
     hypotheses.update_hypothesis(
@@ -70,7 +70,7 @@ def test_reporting_exit_allows_exploitation_history_in_audit_mode(
         id="001",
         title="Validated issue",
         status="Validated",
-        runtime_evidence="evidence/exploitation/proof.txt",
+        runtime_evidence="evidence/post-exploitation/proof.txt",
     )
     with pytest.raises(ValueError, match="validated hypotheses without a receipt-backed finding"):
         _validate_phase_exit(engagement, "PT-050", "[x]")
@@ -79,7 +79,7 @@ def test_reporting_exit_allows_exploitation_history_in_audit_mode(
             "execution_id": "reporting-proof",
             "status": "completed",
             "exit_code": 0,
-            "evidence_paths": {"stdout": "evidence/exploitation/proof.txt"},
+            "evidence_paths": {"stdout": "evidence/post-exploitation/proof.txt"},
         },
         engagement,
     )
@@ -115,9 +115,9 @@ def test_reporting_exit_accepts_hypothesis_with_superset_runtime_evidence(
         scope.read_text(encoding="utf-8") + "\nengagement:\n  audit_mode: true\n",
         encoding="utf-8",
     )
-    history.append_history(engagement, "curl y", "exploitation", 0)
+    history.append_history(engagement, "curl y", "post-exploitation", 0)
     for name in ("proof.txt", "extra.txt"):
-        path = engagement / "evidence" / "exploitation" / name
+        path = engagement / "evidence" / "post-exploitation" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("decisive runtime proof\n", encoding="utf-8")
     # Hypothesis records BOTH files; the finding's receipt authenticates only one.
@@ -126,14 +126,14 @@ def test_reporting_exit_accepts_hypothesis_with_superset_runtime_evidence(
         id="001",
         title="Validated issue",
         status="Validated",
-        runtime_evidence="evidence/exploitation/proof.txt, evidence/exploitation/extra.txt",
+        runtime_evidence="evidence/post-exploitation/proof.txt, evidence/post-exploitation/extra.txt",
     )
     receipt = receipt_integrity.seal_execution_receipt(
         {
             "execution_id": "reporting-proof",
             "status": "completed",
             "exit_code": 0,
-            "evidence_paths": {"stdout": "evidence/exploitation/proof.txt"},
+            "evidence_paths": {"stdout": "evidence/post-exploitation/proof.txt"},
         },
         engagement,
     )
@@ -150,12 +150,12 @@ def test_reporting_exit_accepts_hypothesis_with_superset_runtime_evidence(
     _validate_phase_exit(engagement, "PT-050", "[x]")  # no exception despite superset
 
 
-def test_reporting_close_accepts_receipt_backed_vuln_research_proof(
+def test_reporting_close_accepts_receipt_backed_testing_proof(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#175: validation PoCs legitimately run under VULN_RESEARCH, so a receipt-backed
-    one satisfies the reporting close — while a receipt-less one is refused by naming
-    the exact command whose receipt would satisfy it."""
+    """Validation PoCs run under TESTING, so a receipt-backed one satisfies the
+    reporting close — while a receipt-less one is refused by naming the exact
+    command whose receipt would satisfy it."""
     monkeypatch.setattr(receipt_integrity, "_RUNTIME_KEY", b"r" * 32)
     monkeypatch.setattr(receipt_integrity, "_RUNTIME_SIGNING_KEY", None)
     engagement = tmp_path / "engagement"
@@ -166,7 +166,7 @@ def test_reporting_close_accepts_receipt_backed_vuln_research_proof(
         encoding="utf-8",
     )
     command_text = "curl -sS http://10.10.10.10/validate"
-    evidence = engagement / "evidence" / "vuln_research" / "proof.txt"
+    evidence = engagement / "evidence" / "testing" / "proof.txt"
     evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence.write_text("decisive validation proof\n", encoding="utf-8")
     hypotheses.update_hypothesis(
@@ -174,14 +174,14 @@ def test_reporting_close_accepts_receipt_backed_vuln_research_proof(
         id="001",
         title="Validated issue",
         status="Validated",
-        runtime_evidence="evidence/vuln_research/proof.txt",
+        runtime_evidence="evidence/testing/proof.txt",
     )
     receipt = receipt_integrity.seal_execution_receipt(
         {
             "execution_id": "validation-proof",
             "status": "completed",
             "exit_code": 0,
-            "evidence_paths": {"stdout": "evidence/vuln_research/proof.txt"},
+            "evidence_paths": {"stdout": "evidence/testing/proof.txt"},
         },
         engagement,
     )
@@ -195,7 +195,7 @@ def test_reporting_close_accepts_receipt_backed_vuln_research_proof(
         summary="Reproduced with authenticated validation evidence.",
         receipt_paths=["evidence/executions/validation-proof.json"],
     )
-    history.append_history(engagement, command_text, "VULN_RESEARCH", 0)
+    history.append_history(engagement, command_text, "TESTING", 0)
 
     with pytest.raises(ValueError) as failure:
         _validate_phase_exit(engagement, "PT-050", "[x]")
@@ -204,7 +204,7 @@ def test_reporting_close_accepts_receipt_backed_vuln_research_proof(
     history.append_history(
         engagement,
         command_text,
-        "VULN_RESEARCH",
+        "TESTING",
         0,
         receipt_path="evidence/executions/validation-proof.json",
     )

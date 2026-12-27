@@ -30,15 +30,15 @@ def test_create_task_inserts_into_requested_phase_table(tmp_path: Path) -> None:
         path,
         "PT-099",
         "Validate requested exploit",
-        "EXPLOITATION",
-        "evidence/exploitation/",
+        "TESTING",
+        "evidence/testing/",
     )
 
-    assert created.phase == "EXPLOITATION"
+    assert created.phase == "TESTING"
     text = path.read_text(encoding="utf-8")
     assert text.index("| PT-099 |") < text.index("## Phase: REPORTING")
     row = next(line for line in text.splitlines() if "| PT-099 |" in line)
-    assert len(row.strip().strip("|").split("|")) == 7
+    assert len(row.strip().strip("|").split("|")) == 4
 
 
 def test_status_explains_current_phase_pending_commands_and_skill(tmp_path: Path) -> None:
@@ -258,7 +258,7 @@ def test_invalid_review_batch_leaves_sync_lock_active(
     elif mutation == "phase":
 
         def change_pending_phase(runtime):
-            runtime.sync.pending.commands[0].phase = "EXPLOITATION"
+            runtime.sync.pending.commands[0].phase = "TESTING"
 
         state._mutate_runtime(eng, change_pending_phase)
 
@@ -302,5 +302,5 @@ def test_review_batch_retry_reuses_marker_after_partial_failure(
 
 def test_sync_windows_are_phase_aware() -> None:
     assert state.sync_credit_limit("RECON") == 10
-    assert state.sync_credit_limit("EXPLOITATION") == 20
-    assert state.sync_credit_limit("PRIVESC") == 20
+    assert state.sync_credit_limit("TESTING") == 15
+    assert state.sync_credit_limit("POST_EXPLOITATION") == 20

@@ -56,7 +56,7 @@ def test_ptt_gates_handles_corrupt_yaml_coverage_and_methodology_gates(tmp_path:
     (tmp_path / "state" / "coverage-matrix.yaml").write_text(":\n  - [unclosed\n", encoding="utf-8")
     (tmp_path / "state" / "methodology-gates.yaml").write_text(":\n  - [bad\n", encoding="utf-8")
     (tmp_path / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
         "| PT-200 | [~] | Research | active |\n",
         encoding="utf-8",
     )
@@ -82,7 +82,7 @@ def test_deferred_evaluate_reactivations_never_nests_ptt_and_deferred_locks(
         encoding="utf-8",
     )
     (tmp_path / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
         "| PT-100 | [~] | Active | ok |\n",
         encoding="utf-8",
     )

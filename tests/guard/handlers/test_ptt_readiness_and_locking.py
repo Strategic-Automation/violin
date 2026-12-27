@@ -17,7 +17,7 @@ def _init_vuln_research_engagement(tmp_path: Path) -> Path:
     assert bootstrap.init_engagement(eng, host="example.test") == 0
     (eng / "state" / "ptt.md").write_text(
         "# Pentesting Task Tree\n\n"
-        "## Phase: VULN_RESEARCH\n\n"
+        "## Phase: TESTING\n\n"
         "| ID | Status | Task | Notes |\n"
         "|---|---|---|---|\n"
         "| PT-102 | [~] | Research | active |\n",
@@ -102,9 +102,9 @@ def test_close_readiness_agrees_with_phase_exit_on_deferred_and_researched_likel
 
     # Authoritative gate accepts deferred Candidate and researched Likely.
     ptt_gates._validate_phase_exit(eng, "PT-102", "[x]")
-    vr_ready = ptt_review._build_close_readiness(str(eng), "VULN_RESEARCH")
+    vr_ready = ptt_review._build_close_readiness(str(eng), "TESTING")
     assert vr_ready is not None
-    assert vr_ready["phase"] == "VULN_RESEARCH"
+    assert vr_ready["phase"] == "TESTING"
     assert vr_ready["unresolved_hypotheses"] == []
     assert vr_ready["ready_to_close"] is True
 
@@ -120,7 +120,7 @@ def test_close_readiness_agrees_with_phase_exit_on_deferred_and_researched_likel
     )
     errors = ptt_gates.pending_close_errors(eng, "PT-102")
     assert errors and "H-003" in errors[0]
-    vr_unready = ptt_review._build_close_readiness(str(eng), "VULN_RESEARCH")
+    vr_unready = ptt_review._build_close_readiness(str(eng), "TESTING")
     assert vr_unready is not None
     assert vr_unready["unresolved_hypotheses"] == ["H-003"]
     assert vr_unready["ready_to_close"] is False
@@ -136,7 +136,7 @@ def test_finding_reports_overwrite_atomically_with_force(tmp_path: Path) -> None
             "severity": "High",
             "summary": "Confirmed issue.",
             "receipt_paths": ["evidence/executions/r1.json"],
-            "evidence_paths": ["evidence/vuln-research/r1.txt"],
+            "evidence_paths": ["evidence/testing/r1.txt"],
         }
     ]
     yaml_path = finding_reports.generate_findings_yaml(eng, records)

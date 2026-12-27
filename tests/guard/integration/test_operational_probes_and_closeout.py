@@ -3,7 +3,7 @@
 Tests:
 1. Recency hints suppressed during burst and active batch.
 2. Advisory hints do not deny handle_exec even with HERMES_YOLO_MODE unset.
-3. EXPLOITATION requires hypotheses (no PT-103/PT-104 exemption).
+3. TESTING requires hypotheses (no PT-103/PT-104 exemption).
 4. generate-closeout.py works via CLI and venv discovery.
 """
 
@@ -31,7 +31,7 @@ authorized_parties: ["test owner"]
 authorisation:
   confirmed: true
 rules_of_engagement:
-  allowed_actions: [recon, vuln-research, exploitation]
+  allowed_actions: [recon, testing]
   forbidden_actions: []
 engagement:
   name: e2e-test
@@ -60,7 +60,7 @@ def _init_test_engagement(tmp_path: Path) -> Path:
 |---|---|---|---|
 | PT-101 | [x] | Recon | done |
 
-## Phase: EXPLOITATION
+## Phase: TESTING
 
 | ID | Status | Task | Notes |
 |---|---|---|---|
@@ -86,7 +86,7 @@ def test_handle_exec_allows_pure_hints_without_yolo(monkeypatch, tmp_path):
 ### H-001: Test target validation
 - **Target:** 10.10.10.10
 - **Status:** Candidate
-- **Phase:** EXPLOITATION
+- **Phase:** TESTING
 - **Updated:** 2026-08-01 10:00 UTC
 """,
         encoding="utf-8",
@@ -114,7 +114,7 @@ def test_handle_exec_allows_pure_hints_without_yolo(monkeypatch, tmp_path):
     # Command against 10.10.10.10 without curl -i will produce hints/warnings
     args = {
         "eng_dir": str(eng),
-        "phase": "exploitation",
+        "phase": "testing",
         "command": "curl -sS -i http://10.10.10.10:8080/test",
         "target": "10.10.10.10",
         "session_id": "test-session-p1",
@@ -126,7 +126,7 @@ def test_handle_exec_allows_pure_hints_without_yolo(monkeypatch, tmp_path):
 
 
 def test_exploitation_operational_probes_without_hypothesis(monkeypatch, tmp_path):
-    """No PT-103/PT-104 exemption: EXPLOITATION probes on an empty board still require a hypothesis."""
+    """No PT-103/PT-104 exemption: TESTING probes on an empty board still require a hypothesis."""
     monkeypatch.delenv("HERMES_YOLO_MODE", raising=False)
     eng = _init_test_engagement(tmp_path)
 
@@ -136,7 +136,7 @@ def test_exploitation_operational_probes_without_hypothesis(monkeypatch, tmp_pat
     # Execute an operational curl check under PT-103
     args = {
         "eng_dir": str(eng),
-        "phase": "exploitation",
+        "phase": "testing",
         "command": "curl -sS -i http://10.10.10.10:8080/cors-check",
         "target": "10.10.10.10",
         "session_id": "test-session-p1",
@@ -151,7 +151,7 @@ def test_exploitation_operational_probes_without_hypothesis(monkeypatch, tmp_pat
             session_id=args["session_id"],
         )
     )
-    # Empty board in EXPLOITATION must now fail without a hypothesis
+    # Empty board in TESTING must now fail without a hypothesis
     assert any("requires at least one hypothesis" in err for err in res.errors)
 
 

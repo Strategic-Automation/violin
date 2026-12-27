@@ -37,11 +37,8 @@ DEFAULT_LANE = "default"
 _RUNTIME_FILE = "runtime.json"
 PHASE_SYNC_CREDIT = {
     "RECON": 10,
-    "VULN_RESEARCH": 10,
-    "EXPLOITATION": 20,
+    "TESTING": 15,
     "POST_EXPLOITATION": 20,
-    "PRIVESC": 20,
-    "FLAGS": 20,
 }
 
 

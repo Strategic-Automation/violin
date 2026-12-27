@@ -159,14 +159,14 @@ def test_rebind_rejects_incomplete_or_phase_incompatible_batch(tmp_path: Path) -
     assert "not yet in exact history" in incomplete["error"]
 
     eng2 = _engagement(tmp_path / "other")
-    batch_id = _completed_batch_with_active_replacement(eng2, "PT-042")
+    batch_id = _completed_batch_with_active_replacement(eng2, "PT-030")
     incompatible = json.loads(
         service.handle_rebind_pending_batch(
             {
                 "eng_dir": str(eng2),
                 "batch_id": batch_id,
                 "current_task_id": "PT-010",
-                "replacement_task_id": "PT-042",
+                "replacement_task_id": "PT-030",
                 "note": "wrong phase",
                 "confirm": True,
             }

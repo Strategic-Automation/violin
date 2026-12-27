@@ -81,7 +81,7 @@ def test_compute_routing_advisory_reports_dynamic_interactive_tool(
         "Use non-interactive alternative.",
     )
     advisory = skill_policy.compute_routing_advisory(
-        phase="EXPLOITATION",
+        phase="TESTING",
         active_skill="pentest",
         technique="custom-tty-tool",
         execution_channel="non-interactive",

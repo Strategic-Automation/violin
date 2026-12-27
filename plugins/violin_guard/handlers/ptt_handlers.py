@@ -387,7 +387,7 @@ def _attach_recommended_lanes(
                 "is genuinely absent or excluded by RoE."
             )
         return
-    if phase_value != "VULN_RESEARCH":
+    if phase_value != "TESTING":
         return
     try:
         from ..core.engagement.component_inventory import discover_component_lanes

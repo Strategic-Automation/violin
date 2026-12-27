@@ -45,7 +45,7 @@ def test_subagent_start_auto_registers_isolated_lane(tmp_path: Path) -> None:
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
         "| PT-102 | [~] | Research | web-app | x |\n",
         encoding="utf-8",
     )
@@ -88,8 +88,8 @@ def test_status_returns_completed_without_ptt_blocker(tmp_path: Path) -> None:
 def test_reserve_sync_credit_auto_creates_named_lane_partition(tmp_path: Path) -> None:
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
-    res_a = runtime.reserve_sync_credit(eng, "VULN_RESEARCH", 2, lane_id="api-admin")
-    res_b = runtime.reserve_sync_credit(eng, "VULN_RESEARCH", 2, lane_id="api-uploads")
+    res_a = runtime.reserve_sync_credit(eng, "TESTING", 2, lane_id="api-admin")
+    res_b = runtime.reserve_sync_credit(eng, "TESTING", 2, lane_id="api-uploads")
     assert res_a != res_b
     assert runtime.get_lane(eng, "api-admin") is not None
     assert runtime.get_lane(eng, "api-uploads") is not None
@@ -99,7 +99,7 @@ def test_check_turn_binding_uses_lane_owned_task_id(tmp_path: Path) -> None:
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
         "| PT-102 | [ ] | Admin | identity-auth | x |\n",
         encoding="utf-8",
     )
@@ -146,7 +146,7 @@ def test_vuln_research_close_flags_untested_openapi_families(tmp_path: Path) -> 
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="example.test") == 0
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
         "| PT-102 | [~] | Research | web-app | x |\n",
         encoding="utf-8",
     )
@@ -160,7 +160,7 @@ def test_vuln_research_close_flags_untested_openapi_families(tmp_path: Path) -> 
     )
     with pytest.raises(ValueError, match="OWASP API9 inventory gap"):
         _validate_phase_exit(eng, "PT-102", "[x]")
-    note = eng / "evidence" / "vuln-research" / "untested-routes.md"
+    note = eng / "evidence" / "testing" / "untested-routes.md"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("admin and uploads deferred out-of-scope for this test.\n", encoding="utf-8")
     _validate_phase_exit(eng, "PT-102", "[x]")
@@ -188,6 +188,6 @@ def test_submit_finding_rejects_redaction_marker_and_ptt_attaches_lanes(tmp_path
         json.dumps({"paths": {"/api/v1/admin/users": {"get": {}}}}), encoding="utf-8"
     )
     payload: dict = {}
-    ptt_handlers._attach_recommended_lanes(payload, str(tmp_path), "VULN_RESEARCH")
+    ptt_handlers._attach_recommended_lanes(payload, str(tmp_path), "TESTING")
     assert payload["recommended_lanes"][0]["lane_id"] == "api-admin"
     assert "delegate_task" in payload["parallel_hint"]

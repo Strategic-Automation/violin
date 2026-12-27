@@ -27,7 +27,7 @@ def test_pre_tool_hook_blocks_destructive_write_file_to_hypotheses(tmp_path: Pat
         title="SQLi on search",
         service="http",
         target="example.test",
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         status="Candidate",
         rationale="error leaked",
         evidence="500 trace",

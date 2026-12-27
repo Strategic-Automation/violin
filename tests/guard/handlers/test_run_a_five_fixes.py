@@ -28,7 +28,7 @@ def _write_receipt(eng: Path, name: str, body: bytes) -> str:
             "execution_id": name,
             "status": "completed",
             "command": f"curl -i https://example.test/{name}",
-            "phase": "VULN_RESEARCH",
+            "phase": "TESTING",
             "executed": True,
             "exit_code": 0,
             "declared_evidence_outputs": [out_rel],
@@ -197,7 +197,7 @@ def test_deferred_candidate_hypothesis_does_not_deadlock_vuln_research_close(
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
         "| PT-102 | [~] | Research | pentest | x |\n",
         encoding="utf-8",
     )
@@ -223,8 +223,8 @@ def test_deferred_candidate_hypothesis_does_not_deadlock_vuln_research_close(
                             "capability": "required_artifact_available",
                             "target": "rendered DOM",
                         },
-                        "evidence": ["evidence/vuln-research/xss.txt"],
-                        "origin_phase": "VULN_RESEARCH",
+                        "evidence": ["evidence/testing/xss.txt"],
+                        "origin_phase": "TESTING",
                         "created_at": "2026-12-20T00:00:00+00:00",
                     }
                 ],
@@ -241,7 +241,7 @@ def test_record_ptt_rejects_conflicting_phase_on_existing_task(tmp_path: Path) -
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: EXPLOITATION\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
         "| PT-103 | [ ] | Exploit | pentest | x |\n",
         encoding="utf-8",
     )
@@ -259,14 +259,14 @@ def test_record_ptt_rejects_conflicting_phase_on_existing_task(tmp_path: Path) -
         )
     )
     assert resp["status"] == "refused"
-    assert "EXPLOITATION" in resp["error"] and "REPORTING" in resp["error"]
+    assert "TESTING" in resp["error"] and "REPORTING" in resp["error"]
 
 
 def test_status_surfaces_untested_openapi_operations_in_vuln_research(tmp_path: Path) -> None:
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
         "| PT-102 | [~] | Research | pentest | x |\n",
         encoding="utf-8",
     )
@@ -297,7 +297,7 @@ def test_status_surfaces_untested_openapi_operations_in_vuln_research(tmp_path: 
 
 
 def test_opaque_script_warning_flags_wrapper_scripts_only() -> None:
-    assert exec_handlers._opaque_script_warning("sh evidence/vuln-research/probe-auth.sh")
+    assert exec_handlers._opaque_script_warning("sh evidence/testing/probe-auth.sh")
     assert exec_handlers._opaque_script_warning("bash /tmp/req.sh GET /api/v1/users/")
     assert (
         exec_handlers._opaque_script_warning("curl -isS https://example.test/api/v1/users/") is None

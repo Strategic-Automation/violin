@@ -89,7 +89,7 @@ def test_discover_component_lanes_routes_skills_and_skips_dispositioned(tmp_path
         "coverage:\n"
         "  component:auth:sessions:\n"
         "    status: tested\n"
-        "    evidence_or_reason: evidence/vuln-research/auth.txt\n",
+        "    evidence_or_reason: evidence/testing/auth.txt\n",
         encoding="utf-8",
     )
 
@@ -100,20 +100,20 @@ def test_discover_component_lanes_routes_skills_and_skips_dispositioned(tmp_path
     }
 
     payload: dict[str, object] = {}
-    _attach_recommended_lanes(payload, str(tmp_path), "VULN_RESEARCH")
+    _attach_recommended_lanes(payload, str(tmp_path), "TESTING")
     assert any(lane["lane_id"] == "component-api-graphql" for lane in payload["recommended_lanes"])
 
 
 def test_component_tested_requires_explicit_result_disposition(tmp_path: Path) -> None:
     from plugins.violin_guard.core.engagement.disposition_policy import disposition_entry_errors
 
-    ev = tmp_path / "evidence" / "vuln-research" / "worker.txt"
+    ev = tmp_path / "evidence" / "testing" / "worker.txt"
     ev.parent.mkdir(parents=True)
     ev.write_text("probed\n", encoding="utf-8")
 
     missing = disposition_entry_errors(
         "component:worker:scanner",
-        {"status": "tested", "evidence_or_reason": "evidence/vuln-research/worker.txt"},
+        {"status": "tested", "evidence_or_reason": "evidence/testing/worker.txt"},
         eng_dir=tmp_path,
     )
     assert missing and "result_disposition" in missing[0]
@@ -123,7 +123,7 @@ def test_component_tested_requires_explicit_result_disposition(tmp_path: Path) -
         {
             "status": "tested",
             "result_disposition": "negative",
-            "evidence_or_reason": "evidence/vuln-research/worker.txt",
+            "evidence_or_reason": "evidence/testing/worker.txt",
         },
         eng_dir=tmp_path,
     )
@@ -134,7 +134,7 @@ def test_component_tested_requires_explicit_result_disposition(tmp_path: Path) -
         {
             "status": "tested",
             "result_disposition": "positive",
-            "evidence_or_reason": "evidence/vuln-research/worker.txt",
+            "evidence_or_reason": "evidence/testing/worker.txt",
         },
         eng_dir=tmp_path,
     )
@@ -153,7 +153,7 @@ def test_openapi_apps_drop_redundant_api_component_lanes(tmp_path: Path) -> None
     _write_openapi(tmp_path, {"/api/v1/admin/users": {"get": {}}})
 
     payload: dict[str, object] = {}
-    _attach_recommended_lanes(payload, str(tmp_path), "VULN_RESEARCH")
+    _attach_recommended_lanes(payload, str(tmp_path), "TESTING")
     lanes = payload["recommended_lanes"]
 
     assert any(lane["lane_id"] == "api-admin" for lane in lanes)
@@ -168,7 +168,7 @@ def test_non_openapi_apps_keep_api_component_lanes(tmp_path: Path) -> None:
     _write_components(tmp_path, [{"layer": "api", "name": "graphql"}])
 
     payload: dict[str, object] = {}
-    _attach_recommended_lanes(payload, str(tmp_path), "VULN_RESEARCH")
+    _attach_recommended_lanes(payload, str(tmp_path), "TESTING")
 
     assert [lane["lane_id"] for lane in payload["recommended_lanes"]] == ["component-api-graphql"]
 

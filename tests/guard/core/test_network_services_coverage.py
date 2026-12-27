@@ -2,7 +2,7 @@
 
 ``#151`` adds a network-services specialist skill plus a dynamic coverage gate:
 each discovered ``(host, transport, port)`` service instance becomes a set of
-``service:<host>:<transport>:<port>:<check>`` obligations the VULN_RESEARCH close
+``service:<host>:<transport>:<port>:<check>`` obligations the TESTING close
 must disposition. These tests pin the skill's existence and routing, the
 obligation generator (dedup, TCP/UDP, IPv6 canonicalization, unknown fallback,
 gated authentication) and its wiring into ``_validate_phase_exit``.
@@ -80,7 +80,7 @@ def test_network_services_snapshot_entry_matches_catalog() -> None:
 def test_network_services_is_routable(
     vulnerability_class: str | None, candidate_source: str | None
 ) -> None:
-    decision = resolve_skill_route("vuln_research", vulnerability_class, candidate_source)
+    decision = resolve_skill_route("testing", vulnerability_class, candidate_source)
     assert decision.selected == "network-services"
     assert decision.allowed == ("network-services",)
     assert not decision.mismatch_reasons

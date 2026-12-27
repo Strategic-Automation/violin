@@ -75,7 +75,7 @@ def test_child_inherits_parent_binding_and_unrelated_session_rejected(tmp_path: 
         skill="web-app",
         content="# w",
         task_id="PT-101",
-        phase="vuln_research",
+        phase="testing",
         vulnerability_class="sqli",
     )
     parent_bound = skill_receipts.get_binding(tmp_path, "PT-101", parent)

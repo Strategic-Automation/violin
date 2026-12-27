@@ -80,13 +80,9 @@ _GUARD_STATE_REL = (
 ARTIFACT_DIRECTORIES = (
     "exploits",
     "evidence/recon",
-    "evidence/vuln-research",
-    "evidence/exploitation",
+    "evidence/testing",
     "evidence/post-exploitation",
-    "evidence/privesc",
-    "evidence/flags",
     "evidence/reporting",
-    "evidence/retrospective",
     "evidence/executions",
     "reporting",
     "retrospective",
@@ -270,20 +266,15 @@ def _ctf_ptt(host: str) -> str:
 |----|--------|------|------------------|
 | PT-CTF-001 | [~] | Enumerate services and attack surface | evidence/recon/ |
 
-## Phase: EXPLOITATION
+## Phase: TESTING
 | ID | Status | Task | Evidence / Notes |
 |----|--------|------|------------------|
-| PT-CTF-002 | [ ] | Validate an in-scope foothold | evidence/exploitation/ |
+| PT-CTF-002 | [ ] | Validate an in-scope foothold | evidence/testing/ |
 
-## Phase: PRIVESC
+## Phase: POST_EXPLOITATION
 | ID | Status | Task | Evidence / Notes |
 |----|--------|------|------------------|
-| PT-CTF-003 | [ ] | Enumerate and validate privilege escalation | evidence/exploitation/ |
-
-## Phase: FLAGS
-| ID | Status | Task | Evidence / Notes |
-|----|--------|------|------------------|
-| PT-CTF-004 | [ ] | Capture user.txt and root.txt | evidence/flags/ |
+| PT-CTF-003 | [ ] | Escalate privileges and capture flags | evidence/post-exploitation/ |
 """
 
 
@@ -293,7 +284,7 @@ def seed_coverage_matrix(eng_dir: Path, scope_data: dict) -> None:
     Seeds coverage with the shared engagement shape (lowercased obligation
     keys, ``pending`` status, or ``blocked`` with guard reason when ROE prohibits
     a depth-expanded action) so a fresh engagement's matrix matches the keys the
-    VULN_RESEARCH close gate expects instead of placeholder example paths.
+    TESTING close gate expects instead of placeholder example paths.
     """
     expansion = expand_coverage_obligations(eng_dir, scope_data or {})
     if not expansion.obligations:

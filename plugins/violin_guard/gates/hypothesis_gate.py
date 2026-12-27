@@ -268,28 +268,11 @@ def check_hypothesis_freshness(
         return result
 
     acceptable_phases = {
-        Phase.VULN_RESEARCH: {Phase.RECON, Phase.VULN_RESEARCH},
-        Phase.EXPLOITATION: {Phase.RECON, Phase.VULN_RESEARCH, Phase.EXPLOITATION},
+        Phase.TESTING: {Phase.RECON, Phase.TESTING},
         Phase.POST_EXPLOITATION: {
             Phase.RECON,
-            Phase.VULN_RESEARCH,
-            Phase.EXPLOITATION,
+            Phase.TESTING,
             Phase.POST_EXPLOITATION,
-        },
-        Phase.PRIVESC: {
-            Phase.RECON,
-            Phase.VULN_RESEARCH,
-            Phase.EXPLOITATION,
-            Phase.POST_EXPLOITATION,
-            Phase.PRIVESC,
-        },
-        Phase.FLAGS: {
-            Phase.RECON,
-            Phase.VULN_RESEARCH,
-            Phase.EXPLOITATION,
-            Phase.POST_EXPLOITATION,
-            Phase.PRIVESC,
-            Phase.FLAGS,
         },
     }.get(phase, {phase})
     scope_path = eng_dir / "scope" / "scope.yaml"
@@ -356,12 +339,7 @@ def check_hypothesis_freshness(
         result.add_error(msg)
         return result
 
-    if phase in {
-        Phase.EXPLOITATION,
-        Phase.POST_EXPLOITATION,
-        Phase.PRIVESC,
-        Phase.FLAGS,
-    }:
+    if phase in {Phase.TESTING, Phase.POST_EXPLOITATION}:
         any_research = any(
             hypothesis.cve_research.strip() and hypothesis.exploit_research.strip()
             for hypothesis in relevant

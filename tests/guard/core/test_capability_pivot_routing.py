@@ -41,7 +41,7 @@ def test_unchanged_route_returns_none() -> None:
     )
     assert (
         compute_routing_advisory(
-            phase="VULN_RESEARCH",
+            phase="TESTING",
             active_skill="web-app",
             vuln_class="sqli",
             technique="paired boolean probe",
@@ -50,7 +50,7 @@ def test_unchanged_route_returns_none() -> None:
     )
     assert (
         compute_routing_advisory(
-            phase="EXPLOITATION",
+            phase="TESTING",
             active_skill="network-services",
             candidate_source="smb",
             technique="nxc winrm",
@@ -63,7 +63,7 @@ def test_unchanged_route_returns_none() -> None:
 
 def test_advisory_pivot_for_specialist_techniques_and_winrm_channel() -> None:
     sqli_advisory = compute_routing_advisory(
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         active_skill="pentest",
         technique="sqlmap union probe",
     )
@@ -75,7 +75,7 @@ def test_advisory_pivot_for_specialist_techniques_and_winrm_channel() -> None:
     assert "web-app" in sqli_advisory["advisory"]
 
     winrm_advisory = compute_routing_advisory(
-        phase="EXPLOITATION",
+        phase="TESTING",
         active_skill="pentest",
         technique="evil-winrm",
         execution_channel="non-interactive",
@@ -87,7 +87,7 @@ def test_advisory_pivot_for_specialist_techniques_and_winrm_channel() -> None:
     assert "nxc winrm" in winrm_advisory["advisory"]
 
     channel_only = compute_routing_advisory(
-        phase="EXPLOITATION",
+        phase="TESTING",
         active_skill="network-services",
         candidate_source="service-enumeration",
         technique="evil-winrm",
@@ -99,7 +99,7 @@ def test_advisory_pivot_for_specialist_techniques_and_winrm_channel() -> None:
     assert "nxc winrm" in channel_only["advisory"]
 
     interactive_ok = compute_routing_advisory(
-        phase="EXPLOITATION",
+        phase="TESTING",
         active_skill="network-services",
         candidate_source="service-enumeration",
         technique="evil-winrm",
@@ -110,7 +110,7 @@ def test_advisory_pivot_for_specialist_techniques_and_winrm_channel() -> None:
 
 def test_mandatory_rebind_required_when_policy_disallows_active_binding() -> None:
     advisory = compute_routing_advisory(
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         active_skill="pentest",
         vuln_class="sqli",
     )
@@ -121,7 +121,7 @@ def test_mandatory_rebind_required_when_policy_disallows_active_binding() -> Non
     assert "vulnerability_class" in advisory["routing_basis"]
 
     cross_specialist = compute_routing_advisory(
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         active_skill="web-app",
         vuln_class="jwt",
     )
@@ -264,7 +264,7 @@ def test_record_ptt_advisory_and_receipt_backed_rebind_compatibility(
 
     (eng / "hypotheses.md").write_text(
         "# Hypotheses\n\n## Active Theories\n\n"
-        "### H-001: Search query\n- Status: Candidate\n- Phase: VULN_RESEARCH\n- Target: 10.10.10.10\n",
+        "### H-001: Search query\n- Status: Candidate\n- Phase: TESTING\n- Target: 10.10.10.10\n",
         encoding="utf-8",
     )
     pt30 = json.loads(
@@ -285,7 +285,7 @@ def test_record_ptt_advisory_and_receipt_backed_rebind_compatibility(
     # Hypothesis acquires a formal vuln_class -> violin_status flags mandatory rebind once.
     (eng / "hypotheses.md").write_text(
         "# Hypotheses\n\n## Active Theories\n\n"
-        "### H-001: Search query\n- Status: Candidate\n- Phase: VULN_RESEARCH\n"
+        "### H-001: Search query\n- Status: Candidate\n- Phase: TESTING\n"
         "- Target: 10.10.10.10\n- Vuln Class: sqli\n",
         encoding="utf-8",
     )

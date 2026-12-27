@@ -14,7 +14,7 @@ _STALE_HYP = """## Active Theories
 ### H-001: Queue service validation
 - **Target:** 10.129.47.140:1515
 - **Status:** Validated
-- **Phase:** EXPLOITATION
+- **Phase:** TESTING
 - **CVE Research:** web_search queue 1515 CVE; NVD; no results
 - **Exploit Research:** web_search queue 1515 exploit; GitHub; no results
 - **Updated:** 2026-08-01 10:00
@@ -25,7 +25,7 @@ _FRESH_HYP = """## Active Theories
 ### H-001: Queue service validation
 - **Target:** 10.129.47.140:1515
 - **Status:** Validated
-- **Phase:** EXPLOITATION
+- **Phase:** TESTING
 - **CVE Research:** web_search queue 1515 CVE; NVD; no results
 - **Exploit Research:** web_search queue 1515 exploit; GitHub; no results
 - **Updated:** {updated}
@@ -50,7 +50,7 @@ def test_recency_gate_hints_during_exploitation(tmp_path: Path) -> None:
     """Evidence 2h old, board updated a month ago -> hint (warning), not a block."""
     eng = _make_engagement(tmp_path, _STALE_HYP, evidence_age=2 * 3600)
     result = command.check_hypothesis_freshness(
-        eng, Phase.EXPLOITATION, "python3 exploit.py 10.129.47.140 1515"
+        eng, Phase.TESTING, "python3 exploit.py 10.129.47.140 1515"
     )
     assert not result.errors  # must not hard-block mid-exploitation
     assert any("predates the latest execution" in h for h in result.hints)
@@ -64,7 +64,7 @@ def test_recency_gate_passes_when_board_fresh(tmp_path: Path) -> None:
     now = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
     eng = _make_engagement(tmp_path, _FRESH_HYP.format(updated=now), evidence_age=60)
     result = command.check_hypothesis_freshness(
-        eng, Phase.EXPLOITATION, "python3 exploit.py 10.129.47.140 1515"
+        eng, Phase.TESTING, "python3 exploit.py 10.129.47.140 1515"
     )
     assert not any("not been updated since" in err for err in result.errors)
 
@@ -76,7 +76,7 @@ def test_recency_gate_grace_window(tmp_path: Path) -> None:
     updated_str = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - 300))
     eng = _make_engagement(tmp_path, _FRESH_HYP.format(updated=updated_str), evidence_age=600)
     result = command.check_hypothesis_freshness(
-        eng, Phase.EXPLOITATION, "python3 exploit.py 10.129.47.140 1515"
+        eng, Phase.TESTING, "python3 exploit.py 10.129.47.140 1515"
     )
     assert not any("not been updated since" in err for err in result.errors)
 
@@ -87,7 +87,7 @@ def test_recency_gate_noop_without_evidence(tmp_path: Path) -> None:
     eng.mkdir(parents=True, exist_ok=True)
     (eng / "hypotheses.md").write_text(_STALE_HYP, encoding="utf-8")
     result = command.check_hypothesis_freshness(
-        eng, Phase.EXPLOITATION, "python3 exploit.py 10.129.47.140 1515"
+        eng, Phase.TESTING, "python3 exploit.py 10.129.47.140 1515"
     )
     assert not any("not been updated since" in err for err in result.errors)
 
@@ -104,7 +104,7 @@ def test_recency_gate_suppressed_during_burst(tmp_path: Path) -> None:
     eng = _make_engagement(tmp_path, _STALE_HYP, evidence_age=2 * 3600)
     result = command.check_hypothesis_freshness(
         eng,
-        Phase.EXPLOITATION,
+        Phase.TESTING,
         "python3 exploit.py 10.129.47.140 1515",
         is_burst=True,
     )
@@ -119,11 +119,11 @@ def test_recency_gate_suppressed_when_batch_in_progress(tmp_path: Path) -> None:
     eng = _make_engagement(tmp_path, _STALE_HYP, evidence_age=2 * 3600)
     # Simulate an active pending sync batch
     state.commit_execution_start(
-        eng, "curl http://10.129.47.140/probe", "EXPLOITATION", "PT-103", "recency-pending"
+        eng, "curl http://10.129.47.140/probe", "TESTING", "PT-030", "recency-pending"
     )
     result = command.check_hypothesis_freshness(
         eng,
-        Phase.EXPLOITATION,
+        Phase.TESTING,
         "python3 exploit.py 10.129.47.140 1515",
     )
     assert not result.errors
@@ -140,7 +140,7 @@ def test_operational_task_in_exploitation_requires_hypothesis(tmp_path: Path) ->
     for task_id in ("PT-103", "PT-104"):
         result = command.check_hypothesis_freshness(
             eng,
-            Phase.EXPLOITATION,
+            Phase.TESTING,
             "curl -i http://10.129.47.140:1515/api/cors-test",
             primary_target="10.129.47.140:1515",
             task_id=task_id,
@@ -157,7 +157,7 @@ def test_non_operational_task_in_exploitation_requires_hypothesis(tmp_path: Path
 
     result = command.check_hypothesis_freshness(
         eng,
-        Phase.EXPLOITATION,
+        Phase.TESTING,
         "curl -i http://10.129.47.140:1515/api/exploit",
         primary_target="10.129.47.140:1515",
         task_id="PT-102",
@@ -173,7 +173,7 @@ def test_hypothesis_zero_parsing(tmp_path: Path) -> None:
         "# Hypotheses\n\n"
         "### H-0\n"
         "- Status: Formulated\n"
-        "- Phase: VULN_RESEARCH\n"
+        "- Phase: TESTING\n"
         "- Target: 10.0.0.1\n"
         "- CVE Research: N/A\n"
         "- Exploit Research: N/A\n",
@@ -182,7 +182,7 @@ def test_hypothesis_zero_parsing(tmp_path: Path) -> None:
 
     res = command.check_hypothesis_freshness(
         eng_dir=tmp_path,
-        phase=Phase.VULN_RESEARCH,
+        phase=Phase.TESTING,
         command="nmap 10.0.0.1",
         primary_target="10.0.0.1",
         hypothesis_id="H-0",

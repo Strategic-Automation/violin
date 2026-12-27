@@ -70,7 +70,7 @@ def test_every_phase_has_one_deterministic_default_route(phase: Phase) -> None:
 def test_vulnerability_class_routes_are_deterministic(
     vulnerability_class: str, expected: str
 ) -> None:
-    decision = resolve_skill_route("vuln-research", vulnerability_class)
+    decision = resolve_skill_route("testing", vulnerability_class)
 
     assert decision.selected == expected
     assert decision.allowed == (expected,)
@@ -95,7 +95,7 @@ def test_candidate_source_routes_are_deterministic(candidate_source: str, expect
 
 
 def test_unknown_policy_input_fails_closed() -> None:
-    decision = resolve_skill_route("vuln-research", "template-language-injection")
+    decision = resolve_skill_route("testing", "template-language-injection")
 
     assert decision.selected == "pentest"
     assert not decision.allowed
@@ -126,7 +126,7 @@ def test_unknown_policy_input_fails_closed() -> None:
     ],
 )
 def test_unknown_vulnerability_class_suggests_a_near_match(value: str, expected: str) -> None:
-    decision = resolve_skill_route("vuln-research", value)
+    decision = resolve_skill_route("testing", value)
 
     message = "\n".join(decision.mismatch_reasons)
     assert not decision.allowed
@@ -139,7 +139,7 @@ def test_unknown_vulnerability_class_suggests_a_near_match(value: str, expected:
     ("bogus-injection", "bogus-bypass", "path-injection", "abuse-access", "abuse-bypass"),
 )
 def test_ambiguous_vulnerability_suffix_gets_no_misleading_suggestion(value: str) -> None:
-    decision = resolve_skill_route("vuln-research", value)
+    decision = resolve_skill_route("testing", value)
 
     message = "\n".join(decision.mismatch_reasons)
     assert not decision.allowed
@@ -148,7 +148,7 @@ def test_ambiguous_vulnerability_suffix_gets_no_misleading_suggestion(value: str
 
 
 def test_skill_name_as_vulnerability_class_explains_the_distinction() -> None:
-    decision = resolve_skill_route("vuln-research", "web-app")
+    decision = resolve_skill_route("testing", "web-app")
 
     assert not decision.allowed
     message = "\n".join(decision.mismatch_reasons)
@@ -184,7 +184,7 @@ def test_unapproved_or_competing_skills_are_rejected(selected: str) -> None:
 
 
 def test_selection_must_match_the_vulnerability_route() -> None:
-    decision = validate_skill_selection("pentest", "vuln-research", "sqli")
+    decision = validate_skill_selection("pentest", "testing", "sqli")
 
     assert not decision.allowed
     assert decision.selected == "web-app"
@@ -192,7 +192,7 @@ def test_selection_must_match_the_vulnerability_route() -> None:
 
 
 def test_skill_mismatch_explains_the_route_basis_and_exact_fix() -> None:
-    decision = validate_skill_selection("pentest", "vuln-research", "jwt")
+    decision = validate_skill_selection("pentest", "testing", "jwt")
 
     message = decision.mismatch_reasons[-1]
     assert "expected 'identity-auth'" in message
@@ -253,7 +253,7 @@ def test_every_shipped_vulnerability_playbook_stem_is_routable() -> None:
         stem = playbook.stem
         if skill_name == "pentest" and stem in phase_playbooks:
             continue
-        decision = resolve_skill_route("vuln-research", stem)
+        decision = resolve_skill_route("testing", stem)
         assert decision.selected == skill_name, (
             f"{stem} routed to {decision.selected}, expected {skill_name}"
         )
@@ -263,7 +263,7 @@ def test_every_shipped_vulnerability_playbook_stem_is_routable() -> None:
 
 @pytest.mark.parametrize("vuln_class", ["rate-limit", "rate-limiting", "anti-automation"])
 def test_rate_limit_and_anti_automation_route_to_pentest(vuln_class: str) -> None:
-    decision = resolve_skill_route("vuln-research", vuln_class)
+    decision = resolve_skill_route("testing", vuln_class)
     assert decision.selected == "pentest"
     assert decision.allowed == ("pentest",)
     assert not decision.mismatch_reasons

@@ -216,7 +216,7 @@ def test_fp_check_delivery_does_not_create_extra_review_state(tmp_path: Path) ->
     _deliver(
         tmp_path,
         skill="fp-check",
-        phase="retrospective",
+        phase="reporting",
         content_digest=skill_content_digest(_SKILL_CONTENT),
     )
     data = json.loads((tmp_path / "state" / "skills.json").read_text(encoding="utf-8"))

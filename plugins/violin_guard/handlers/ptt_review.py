@@ -161,7 +161,7 @@ def _handle_review_batch_skill_reservation(
     _, digest, early_resp = _prepare_skill_reservation_payload(
         engagement,
         skill=skill,
-        phase="RETROSPECTIVE" if skill == "fp-check" else phase.value,
+        phase="REPORTING" if skill == "fp-check" else phase.value,
         task_id=task_id,
         session_fallback="review",
         extra_fields={"released": False},
@@ -185,19 +185,19 @@ def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | N
             "ready_to_close": not missing,
             "missing_recon": missing,
         }
-    if phase_value == "VULN_RESEARCH":
+    if phase_value == "TESTING":
         untested = [
             {"family": lane["family"], "skill": lane["skill"], "count": lane["op_count"]}
             for lane in schema_family_lanes(root)
         ]
         unresolved = unresolved_hypotheses(root)
         return {
-            "phase": "VULN_RESEARCH",
+            "phase": "TESTING",
             "ready_to_close": not untested and not unresolved,
             "untested_api_families": untested,
             "unresolved_hypotheses": unresolved,
             "depth_reminder": (
-                "Before closing VULN_RESEARCH, verify weak/default creds (report any login "
+                "Before closing TESTING, verify weak/default creds (report any login "
                 "success as a standalone finding), JWT/MFA bypass, repeated failed-login rate-limit "
                 "check, discount/referral/negative-input business logic, SQLi/SSRF/stored-XSS, "
                 "and non-REST/agent surfaces (e.g. MCP/JSON-RPC /mcp/, /sse, tools/list)."
@@ -346,9 +346,9 @@ def _execute_batch_review(
         )
         outcome_norm = str(args.get("outcome") or "").strip().lower()
         caps_to_eval: list[str] = ["required_artifact_available"]
-        if task_phase in {"VULN_RESEARCH", "EXPLOITATION"} and outcome_norm == "validated":
+        if task_phase == "TESTING" and outcome_norm == "validated":
             caps_to_eval.insert(0, "initial_access")
-        elif task_phase == "PRIVESC" and outcome_norm == "validated":
+        elif task_phase == "POST_EXPLOITATION" and outcome_norm == "validated":
             caps_to_eval.insert(0, "privilege_level")
         for cap in caps_to_eval:
             ev_res = deferred.evaluate_reactivations_locked(

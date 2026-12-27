@@ -46,7 +46,7 @@ def test_exploitation_is_not_blocked_by_post_exploitation_forbidden_action() -> 
                 "forbidden_actions": ["post-exploitation"],
             }
         },
-        Phase.EXPLOITATION,
+        Phase.TESTING,
     )
     assert not result.errors
 
@@ -60,7 +60,7 @@ def test_scope_actions_reject_negations_and_containing_phrases() -> None:
                     "forbidden_actions": [],
                 }
             },
-            Phase.EXPLOITATION,
+            Phase.TESTING,
         )
         assert result.errors, value
 
@@ -80,7 +80,7 @@ def test_credential_stuffing_does_not_match_hydra_by_substring() -> None:
 
 def test_scope_denial_requires_operator_approval_for_amendment() -> None:
     scope = {"rules_of_engagement": {"allowed_actions": ["recon"]}}
-    result = check_scope_authorization(scope, Phase.PRIVESC)
+    result = check_scope_authorization(scope, Phase.POST_EXPLOITATION)
 
     assert result.errors
     message = " ".join(result.errors)
@@ -133,7 +133,7 @@ def test_parenthetical_scope_actions_are_permitted() -> None:
             "forbidden_actions": [],
         }
     }
-    res = check_scope_authorization(scope, Phase.EXPLOITATION)
+    res = check_scope_authorization(scope, Phase.TESTING)
     assert not res.errors
 
 
@@ -147,7 +147,7 @@ def test_vulnerability_research_permits_vuln_research_phase() -> None:
             "forbidden_actions": [],
         }
     }
-    res = check_scope_authorization(scope, Phase.VULN_RESEARCH)
+    res = check_scope_authorization(scope, Phase.TESTING)
     assert not res.errors
 
 
@@ -161,12 +161,12 @@ def test_scope_authorization_error_message_provides_selection_list() -> None:
             "forbidden_actions": [],
         }
     }
-    res = check_scope_authorization(scope, Phase.VULN_RESEARCH)
+    res = check_scope_authorization(scope, Phase.TESTING)
     assert len(res.errors) == 1
     err = res.errors[0]
     assert "scope/scope.yaml" in err
     assert (
-        "An approved amendment to rules_of_engagement.allowed_actions must explicitly authorize VULN_RESEARCH"
+        "An approved amendment to rules_of_engagement.allowed_actions must explicitly authorize TESTING"
         in err
     )
     assert "'vulnerability research'" in err

@@ -85,7 +85,7 @@ class DispositionEntryInputModel(BaseModel):
         ...,
         description=(
             "Disposition status: 'tested', 'not_applicable', 'blocked', 'deferred', or 'pending'. "
-            "Pending cells may be recorded incrementally but still block VULN_RESEARCH close. "
+            "Pending cells may be recorded incrementally but still block TESTING close. "
             "'deferred' requires a valid DEF-NNN record created via violin_manage_deferred."
         ),
     )

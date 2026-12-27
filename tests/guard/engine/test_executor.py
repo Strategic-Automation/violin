@@ -378,8 +378,8 @@ def test_executor_normalizes_phase_alias_in_receipt(tmp_path):
     receipt = execution.execute(
         "echo ok",
         eng_dir=str(eng),
-        phase="vuln-research",
+        phase="testing",
         argv=[sys.executable, "-c", "print('ok')"],
     )
-    assert receipt["phase"] == "VULN_RESEARCH"
-    assert _manifest_record(eng, receipt)["phase"] == "VULN_RESEARCH"
+    assert receipt["phase"] == "TESTING"
+    assert _manifest_record(eng, receipt)["phase"] == "TESTING"

@@ -112,7 +112,7 @@ HEARTBEAT_DONE_SCHEMA = to_tool_schema(
         f"Call AFTER heartbeat review. Required clear sequence: 1) violin_status -> 2) violin_review_batch "
         f"(if pending batch exists) -> 3) violin_heartbeat_done(eng_dir=...). Re-read skills/pentest/SKILL.md "
         f"and review scope.yaml / state/ptt.md / hypotheses.md / state/history.md. Cadence is {state.COMMAND_INTERVAL}"
-        " executed target commands; exploitation/post-exploitation/PRIVESC/FLAGS suppress"
+        " executed target commands; TESTING/POST_EXPLOITATION suppress"
         " heartbeat. Clears heartbeat lock so violin_exec may release the next command."
     ),
 )

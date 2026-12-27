@@ -116,10 +116,8 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
     result.errors.extend(target_result.errors)
     result.warnings.extend(target_result.warnings)
     if research_primary:
-        if phase is not Phase.VULN_RESEARCH:
-            result.add_error(
-                "research_hosts may be explicit execution targets only during VULN_RESEARCH"
-            )
+        if phase is not Phase.TESTING:
+            result.add_error("research_hosts may be explicit execution targets only during TESTING")
         else:
             result.add_info(
                 f"authorized research endpoint: {normalize_target(args.target or '')} "

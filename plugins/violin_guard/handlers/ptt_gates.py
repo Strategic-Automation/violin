@@ -36,9 +36,9 @@ from ..core.evidence.redaction import redact_single_line
 from ..gates import scope_gate
 
 # A REPORTING close is satisfied by a command that produced authenticated proof of
-# impact: one executed in an exploitation/later phase, or one executed under VULN_RESEARCH
+# impact: one executed in POST_EXPLOITATION, or one executed under TESTING
 # with a trusting receipt (validation proof-of-concepts legitimately live there).
-_LATER_PROOF_PHASES = frozenset({"EXPLOITATION", "POST_EXPLOITATION", "PRIVESC", "FLAGS"})
+_LATER_PROOF_PHASES = frozenset({"POST_EXPLOITATION"})
 
 
 @dataclass(frozen=True)
@@ -211,7 +211,7 @@ def unresolved_hypotheses(
     *,
     deferred_hyps: set[str] | None = None,
 ) -> list[str]:
-    """Return H-IDs that block VULN_RESEARCH closure under the authoritative rule."""
+    """Return H-IDs that block TESTING closure under the authoritative rule."""
     resolved_board = (
         board if board is not None else hypotheses.parse_hypotheses(engagement / "hypotheses.md")
     )
@@ -299,7 +299,7 @@ def _validate_recon_exit(engagement: Path, _board: list[Any]) -> None:
         )
 
 
-def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
+def _validate_testing_exit(engagement: Path, board: list[Any]) -> None:
     scope_path = engagement / "scope" / "scope.yaml"
     scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
     close_errors: list[str] = []
@@ -325,9 +325,7 @@ def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
             )
         matrix_path = engagement / "state" / "coverage-matrix.yaml"
         if not matrix_path.is_file():
-            close_errors.append(
-                "VULN_RESEARCH cannot close until state/coverage-matrix.yaml exists"
-            )
+            close_errors.append("TESTING cannot close until state/coverage-matrix.yaml exists")
         else:
             matrix, matrix_err = _safe_load_yaml(matrix_path, "state/coverage-matrix.yaml")
             if matrix_err is not None:
@@ -390,7 +388,7 @@ def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
     if unresolved:
         close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
     else:
-        untested_note = engagement / "evidence" / "vuln-research" / "untested-routes.md"
+        untested_note = engagement / "evidence" / "testing" / "untested-routes.md"
         note_text = (
             untested_note.read_text(encoding="utf-8", errors="replace").lower()
             if untested_note.is_file()
@@ -418,7 +416,7 @@ def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
                 "method + URL path in evidence/executions/*.json receipts. "
                 "Dispatch untested families in parallel batches of "
                 "up to 4 via native delegate_task under violin_guard (no canary needed), "
-                "or justify each deferred family by name in evidence/vuln-research/untested-routes.md "
+                "or justify each deferred family by name in evidence/testing/untested-routes.md "
                 "(note: low-privilege probes against admin PUT/DELETE routes test authorization safely "
                 "without mutating state when enforced — test those rather than deferring as destructive)."
             )
@@ -456,7 +454,7 @@ def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
 
     if close_errors:
         raise ValueError(
-            "VULN_RESEARCH cannot close — fix ALL of the following (they are listed "
+            "TESTING cannot close — fix ALL of the following (they are listed "
             "together so you can resolve them in one pass):\n  - " + "\n  - ".join(close_errors)
         )
 
@@ -527,27 +525,27 @@ def _validate_reporting_exit(engagement: Path, board: list[Any]) -> None:
         for entry in history.load_history(engagement):
             entry_phase = canonical_phase_key(entry.phase)
             if entry_phase in _LATER_PROOF_PHASES or (
-                entry_phase == "VULN_RESEARCH" and bool(entry.receipt)
+                entry_phase == "TESTING" and bool(entry.receipt)
             ):
                 proof_commands.append(entry.command)
-            elif entry_phase == "VULN_RESEARCH":
+            elif entry_phase == "TESTING":
                 unreceipted.append(entry.command)
         if not proof_commands:
             if unreceipted:
                 command = unreceipted[-1]
                 remedy = (
                     f"Record a trusting receipt for validation command {command!r} "
-                    "(run it under VULN_RESEARCH) — its output is already cited by "
+                    "(run it under TESTING) — its output is already cited by "
                     "the findings."
                 )
             else:
                 remedy = (
-                    "Run a proof-capture command under EXPLOITATION (or a later "
-                    "phase), or under VULN_RESEARCH with a trusting receipt."
+                    "Run a proof-capture command under POST_EXPLOITATION, "
+                    "or under TESTING with a trusting receipt."
                 )
             raise ValueError(
                 "REPORTING cannot close: no receipt-backed proof command was executed in "
-                f"VULN_RESEARCH, EXPLOITATION, or a later phase. {remedy}"
+                f"TESTING or POST_EXPLOITATION. {remedy}"
             )
     reactivated_deferred = [
         str(item["id"])
@@ -564,7 +562,7 @@ def _validate_reporting_exit(engagement: Path, board: list[Any]) -> None:
 
 _PHASE_EXIT_VALIDATORS: dict[str, Callable[[Path, list[Any]], None]] = {
     "RECON": _validate_recon_exit,
-    "VULN_RESEARCH": _validate_vuln_research_exit,
+    "TESTING": _validate_testing_exit,
     "REPORTING": _validate_reporting_exit,
 }
 
@@ -611,11 +609,11 @@ def _methodology_gate_errors(
             "  gates:\n"
             "    authentication-session:\n"
             "      status: tested\n"
-            "      evidence_or_reason: 'evidence/vuln-research/login.txt' (e.g. no lockout,\n"
+            "      evidence_or_reason: 'evidence/testing/login.txt' (e.g. no lockout,\n"
             "        no 429 after N rapid attempts if claiming a rate-limit finding)\n"
             "    client-side:\n"
             "      status: not_applicable\n"
-            "      evidence_or_reason: 'evidence/vuln-research/redirect-probe.txt' shows\n"
+            "      evidence_or_reason: 'evidence/testing/redirect-probe.txt' shows\n"
             "        no unvalidated redirect sink\n"
             "    business-logic:\n"
             "      status: blocked\n"

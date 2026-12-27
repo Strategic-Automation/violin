@@ -19,7 +19,7 @@ def test_hypothesis_id_and_target_are_canonicalized_without_false_collisions(tmp
         id="H-001",
         title="Scoped endpoint test",
         status="Candidate",
-        phase="EXPLOITATION",
+        phase="TESTING",
         target="http://10.10.15.65:4445",
         cve_research="web_search scoped endpoint CVE; NVD; not applicable",
         exploit_research="web_search scoped endpoint exploit; GitHub; no results",
@@ -32,7 +32,7 @@ def test_hypothesis_id_and_target_are_canonicalized_without_false_collisions(tmp
 
     result = command.check_hypothesis_freshness(
         tmp_path,
-        command.Phase.EXPLOITATION,
+        command.Phase.TESTING,
         "bash -c 'echo test > /dev/tcp/10.10.15.65/4445' > 01-nmap-full.txt",
     )
     assert not result.errors, result.errors
@@ -47,7 +47,7 @@ def test_hypothesis_refuses_syntax_uncertain_rejection(tmp_path):
             id="001",
             title="PJL file download",
             status="Rejected",
-            phase="EXPLOITATION",
+            phase="TESTING",
             target="10.10.15.65",
             test_command='@PJL FSDOWNLOAD NAME="x" SIZE=1',
             test_response="FILEERROR=1",
@@ -65,7 +65,7 @@ def test_hypothesis_preserves_verified_rejection_details(tmp_path):
         id="001",
         title="PJL file download",
         status="Rejected",
-        phase="EXPLOITATION",
+        phase="TESTING",
         target="10.10.15.65",
         test_command='@PJL FSDOWNLOAD NAME="x" SIZE=1',
         test_response="parser branch proves feature disabled",
@@ -87,7 +87,7 @@ def test_hypothesis_write_accepts_descriptive_target_context(tmp_path):
         id="001",
         title="Camera portal",
         status="Candidate",
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         target="cctv.htb (/zm/index.php, camera portal)",
     )
     assert record.target == "cctv.htb (/zm/index.php, camera portal)"

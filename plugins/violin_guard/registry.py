@@ -265,7 +265,7 @@ def register(ctx: Any) -> None:
             "violin_orchestration",
             (
                 "Violin native parallel workflow: (1) complete exhaustive RECON in state/ptt.md "
-                "(status='[ ]' for planned sweeps); (2) in VULN_RESEARCH, read recommended_lanes "
+                "(status='[ ]' for planned sweeps); (2) in TESTING, read recommended_lanes "
                 "returned by violin_record_ptt / violin_review_batch and dispatch independent "
                 "endpoint families, JS/schema review, and workflow probes in parallel batches of "
                 "up to 4 via native delegate_task (no canary needed; each child auto-gets an "

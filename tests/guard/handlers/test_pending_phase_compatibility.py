@@ -15,19 +15,19 @@ from plugins.violin_guard.handlers.ptt_review import _validate_review_ptt_state
         ("RECON", {"commands": [{"phase": "RECON"}]}, ""),
         ("RECON", {"phase": "RECON", "commands": [{}]}, ""),
         ("RECON", {"commands": [{}]}, ""),
-        ("RECON", {"phase": "EXPLOITATION", "commands": []}, ""),
-        ("EXPLOITATION", {"commands": [{"phase": "POST_EXPLOITATION"}]}, ""),
-        ("RECON", {"phase": "EXPLOITATION", "commands": [{}]}, "EXPLOITATION"),
+        ("RECON", {"phase": "TESTING", "commands": []}, ""),
+        ("POST_EXPLOITATION", {"commands": [{"phase": "POST_EXPLOITATION"}]}, ""),
+        ("RECON", {"phase": "TESTING", "commands": [{}]}, "TESTING"),
         (
             "RECON",
             {
                 "commands": [
-                    {"phase": "VULN_RESEARCH"},
-                    {"phase": "EXPLOITATION"},
-                    {"phase": "EXPLOITATION"},
+                    {"phase": "TESTING"},
+                    {"phase": "POST_EXPLOITATION"},
+                    {"phase": "POST_EXPLOITATION"},
                 ]
             },
-            "EXPLOITATION, VULN_RESEARCH",
+            "POST_EXPLOITATION, TESTING",
         ),
     ],
 )
@@ -72,6 +72,6 @@ def test_already_recorded_review_preserves_idempotent_phase_bypass(tmp_path):
         encoding="utf-8",
     )
     _, _, already_recorded = _validate_review_ptt_state(
-        str(tmp_path), "PT-001", "[x]", "batch", {"commands": [{"phase": "EXPLOITATION"}]}
+        str(tmp_path), "PT-001", "[x]", "batch", {"commands": [{"phase": "TESTING"}]}
     )
     assert already_recorded is True

@@ -122,7 +122,7 @@ def test_missing_active_theories_reports_diagnostic(tmp_path: Path) -> None:
     eng.mkdir()
     (eng / "hypotheses.md").write_text("# Hypothesis Board\n\nnothing here\n", encoding="utf-8")
 
-    result = command.check_hypothesis_freshness(eng, Phase.VULN_RESEARCH, "curl https://x")
+    result = command.check_hypothesis_freshness(eng, Phase.TESTING, "curl https://x")
 
     joined = " ".join(result.errors)
     assert "requires at least one hypothesis" in joined
@@ -138,7 +138,7 @@ def test_duplicate_active_theories_reports_diagnostic(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    result = command.check_hypothesis_freshness(eng, Phase.VULN_RESEARCH, "curl https://x")
+    result = command.check_hypothesis_freshness(eng, Phase.TESTING, "curl https://x")
 
     joined = " ".join(result.errors)
     assert "requires at least one hypothesis" in joined

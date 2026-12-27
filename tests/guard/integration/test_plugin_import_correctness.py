@@ -119,7 +119,7 @@ def test_post_exploitation_requires_scope_and_skill_load(tmp_path):
     from datetime import UTC as _UTC
 
     skill_file = tmp_path / ".skill-loaded-ts"
-    eng = _init_e2e(tmp_path, skill_file, allowed=("recon", "exploitation", "post-exploitation"))
+    eng = _init_e2e(tmp_path, skill_file, allowed=("recon", "testing", "post-exploitation"))
 
     ts = _dt.datetime.now(_UTC).strftime("%Y-%m-%d %H:%M")
     hypothesis_path = eng / "hypotheses.md"
@@ -137,9 +137,11 @@ def test_post_exploitation_requires_scope_and_skill_load(tmp_path):
     )
     ptt_path = eng / "state" / "ptt.md"
     ptt_path.write_text(
-        ptt_path.read_text(encoding="utf-8")
-        .replace("| PT-010 | [~] |", "| PT-010 | [x] |")
-        .replace("| PT-042 | [ ] |", "| PT-042 | [~] |"),
+        ptt_path.read_text(encoding="utf-8").replace("| PT-010 | [~] |", "| PT-010 | [x] |")
+        + "\n## Phase: POST_EXPLOITATION\n\n"
+        "| ID | Status | Task | Evidence / Notes |\n"
+        "|----|--------|------|------------------|\n"
+        "| PT-042 | [~] | Validate post-exploitation scope gate | evidence/post-exploitation/ |\n",
         encoding="utf-8",
     )
     bind_active_task(eng, "ts")

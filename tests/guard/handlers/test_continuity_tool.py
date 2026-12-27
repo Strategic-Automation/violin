@@ -183,7 +183,6 @@ def test_no_active_task_and_completed_engagement_states(tmp_path: Path) -> None:
             "PT-CTF-001": "[x]",
             "PT-CTF-002": "[x]",
             "PT-CTF-003": "[x]",
-            "PT-CTF-004": "[x]",
         },
     )
     res_completed = json.loads(
@@ -199,7 +198,7 @@ def test_no_active_task_and_completed_engagement_states(tmp_path: Path) -> None:
     assert res_completed["revision"] == 2
     assert res_completed["engagement_state"] == "completed"
     assert res_completed["active_task_id"] is None
-    assert res_completed["phase_current"] == "FLAGS"
+    assert res_completed["phase_current"] == "POST_EXPLOITATION"
 
 
 def test_expected_phase_and_task_id_mismatch_fail_closed(tmp_path: Path) -> None:
@@ -212,7 +211,7 @@ def test_expected_phase_and_task_id_mismatch_fail_closed(tmp_path: Path) -> None
                 "eng_dir": str(eng_dir),
                 "summary": "Wrong phase attempt",
                 "next_action": "Retry",
-                "expected_phase": "EXPLOITATION",
+                "expected_phase": "TESTING",
             }
         )
     )

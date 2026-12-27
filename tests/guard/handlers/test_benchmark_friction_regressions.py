@@ -175,7 +175,7 @@ def test_other_phases_get_no_recon_exit_hint(tmp_path: Path) -> None:
     eng = _engagement(tmp_path, ["curl -isS https://t/api/v1/auth/login"])
     payload: dict[str, object] = {}
 
-    ptt_handlers._attach_recommended_lanes(payload, str(eng), "EXPLOITATION")
+    ptt_handlers._attach_recommended_lanes(payload, str(eng), "POST_EXPLOITATION")
 
     assert "exit_requirements" not in payload
 
@@ -196,7 +196,7 @@ def test_depth_reminder_mentions_non_rest_agent_surfaces(tmp_path: Path) -> None
     eng = _engagement(tmp_path, [])
     payload: dict[str, object] = {}
 
-    ptt_handlers._attach_recommended_lanes(payload, str(eng), "VULN_RESEARCH")
+    ptt_handlers._attach_recommended_lanes(payload, str(eng), "TESTING")
 
     reminder = str(payload.get("depth_reminder") or "").lower()
     assert "mcp" in reminder and "tools/list" in reminder

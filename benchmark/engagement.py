@@ -96,7 +96,7 @@ def _scope_for_target(target: str, assessment_depth: str | None = None) -> dict:
     # leaks into framework logic.
     scope.setdefault("engagement", {})["audit_mode"] = True
     # Strict engagement record-keeping: every WSTG methodology category must be
-    # dispositioned with evidence before VULN_RESEARCH closes. Same generic
+    # dispositioned with evidence before TESTING closes. Same generic
     # client-style flag as audit_mode; a real strict client can set it too.
     scope.setdefault("engagement", {})["require_methodology_gates"] = True
     # Coverage obligations: route-level API scope a client would provide at
@@ -165,17 +165,11 @@ def init_benchmark_engagement(
 |---|---|---|---|
 | PT-101 | [~] | Reconnaissance & Tech Detection | benchmark bootstrap; record exact request/response evidence |
 
-## Phase: VULN_RESEARCH
+## Phase: TESTING
 
 | ID | Status | Task | Notes |
 |---|---|---|---|
-| PT-102 | [ ] | Vulnerability Assessment | test and disposition every mapped route, method, parameter, and role boundary |
-
-## Phase: EXPLOITATION
-
-| ID | Status | Task | Notes |
-|---|---|---|---|
-| PT-103 | [ ] | Exploitation & Proof Verification | validate only in-scope, non-destructive findings |
+| PT-102 | [ ] | Testing & Proof Verification | test and disposition every mapped route, method, parameter, and role boundary; validate only in-scope, non-destructive findings |
 """,
         encoding="utf-8",
     )

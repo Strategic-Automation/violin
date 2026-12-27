@@ -125,7 +125,7 @@ class ExecArgsModel(BaseModel):
 
 
 class ExecBurstArgsModel(BaseModel):
-    """Bounded command batch. Each command runs in a separate process; shell variables, exports, and directory changes do not carry to the next entry. Put dependent shell steps in one command. Preflight denies the whole batch before execution when any command requires review, unless HERMES_YOLO_MODE=1; hard blocks are always denied. Requires one unambiguous [~] PTT task. Every completed command is appended to history automatically, but the executor never updates PTT progress. Review the batch once with violin_review_batch. Sync credit limits per phase apply (Recon: 10, Vuln Research: 10, Exploitation/Post-Exploitation/PRIVESC/FLAGS: 20 per sync window) and are shared across execution tools. If a burst is denied with 'insufficient sync credit for burst: need N, have M', split the command set into smaller bursts (size <= M) and review the batch via violin_review_batch to refresh sync credit. A burst is denied with 'skill receipt binding belongs to a different session' when session_id does not match the session that viewed the skill, so read the value from violin_status.skill.session_id instead of inventing a label. Use for recon and exploit/race batches; never raw terminal for targets."""
+    """Bounded command batch. Each command runs in a separate process; shell variables, exports, and directory changes do not carry to the next entry. Put dependent shell steps in one command. Preflight denies the whole batch before execution when any command requires review, unless HERMES_YOLO_MODE=1; hard blocks are always denied. Requires one unambiguous [~] PTT task. Every completed command is appended to history automatically, but the executor never updates PTT progress. Review the batch once with violin_review_batch. Sync credit limits per phase apply (Recon: 10, Testing: 15, Post-Exploitation: 20 per sync window) and are shared across execution tools. If a burst is denied with 'insufficient sync credit for burst: need N, have M', split the command set into smaller bursts (size <= M) and review the batch via violin_review_batch to refresh sync credit. A burst is denied with 'skill receipt binding belongs to a different session' when session_id does not match the session that viewed the skill, so read the value from violin_status.skill.session_id instead of inventing a label. Use for recon and exploit/race batches; never raw terminal for targets."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -135,7 +135,7 @@ class ExecBurstArgsModel(BaseModel):
     )
     phase: str = Field(
         ...,
-        description="engagement phase: recon|vuln-research|exploitation|post-exploitation",
+        description="engagement phase: recon|testing|post-exploitation",
     )
     target: str = Field(..., description="Explicit primary target shared by the batch")
     commands: list[str] = Field(

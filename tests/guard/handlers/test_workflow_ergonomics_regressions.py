@@ -65,7 +65,7 @@ def test_phase_mismatch_never_rewrites_the_ptt(tmp_path: Path) -> None:
     result = command.check_command(
         CheckCommandArgs(
             command="nmap -sV 10.10.10.10",
-            phase="EXPLOITATION",
+            phase="TESTING",
             eng_dir=str(eng),
             target="10.10.10.10",
         )
