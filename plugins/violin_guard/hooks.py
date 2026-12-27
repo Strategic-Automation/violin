@@ -13,6 +13,7 @@ from .core.engagement import ptt, sessions, state
 from .core.skills.skill_receipts import (
     advance_context_generation,
     binding_readiness,
+    pin_child_binding_snapshot,
     record_binding_turn,
     record_delivery_turn,
 )
@@ -289,8 +290,12 @@ def _pre_tool_call_hook(
             lane_phase = ""
             if resolved_eng_dir and lane_id != state.DEFAULT_LANE:
                 try:
-                    active_task = _resolve_active_task(resolved_eng_dir, hook_session_id, lane_id)
-                    lane_phase = str(active_task.phase or "").strip() if active_task else ""
+                    lane_phase = sessions.lane_phase_for_session(resolved_eng_dir, hook_session_id)
+                    if not lane_phase:
+                        active_task = _resolve_active_task(
+                            resolved_eng_dir, hook_session_id, lane_id
+                        )
+                        lane_phase = str(active_task.phase or "").strip() if active_task else ""
                 except Exception:
                     _LOGGER.warning(
                         "failed to resolve lane phase for child write in %s (lane=%s)",
@@ -477,22 +482,32 @@ def _subagent_start_hook(
     role = str(kwargs.get("child_role") or "") or None
     lane_id = str(kwargs.get("lane_id") or subagent_id or child).strip()
     try:
-        sessions.register_child_session(
-            eng_dir,
-            parent_session_id=parent,
-            child_session_id=child,
-            role=role,
-            lane_id=lane_id,
-            child_subagent_id=subagent_id,
-        )
-        active = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE)
-        state.register_lane(
-            eng_dir,
-            lane_id=lane_id,
-            session_id=child,
-            task_id=active.id if active else None,
-            role=role or "worker",
-        )
+        with state.workflow_lock(eng_dir):
+            active = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE)
+            lane_phase = str(active.phase or "").strip() or None if active else None
+            sessions.register_child_session(
+                eng_dir,
+                parent_session_id=parent,
+                child_session_id=child,
+                role=role,
+                lane_id=lane_id,
+                lane_phase=lane_phase,
+                child_subagent_id=subagent_id,
+            )
+            state.register_lane(
+                eng_dir,
+                lane_id=lane_id,
+                session_id=child,
+                task_id=active.id if active else None,
+                role=role or "worker",
+            )
+            if active is not None:
+                pin_child_binding_snapshot(
+                    eng_dir,
+                    parent_session_id=parent,
+                    child_session_id=child,
+                    task_id=active.id,
+                )
     except Exception:
         _LOGGER.warning("subagent_start lineage registration failed", exc_info=True)
 

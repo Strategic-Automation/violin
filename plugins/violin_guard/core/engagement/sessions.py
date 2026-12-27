@@ -25,6 +25,7 @@ __all__ = [
     "get_session",
     "is_child_session",
     "lane_for_session",
+    "lane_phase_for_session",
     "list_active_children",
     "load_sessions",
     "mark_session_stopped",
@@ -112,20 +113,30 @@ def register_child_session(
     parent_session_id: str,
     child_session_id: str,
     lane_id: str | None = None,
+    lane_phase: str | None = None,
     role: str | None = None,
     child_subagent_id: str | None = None,
 ) -> dict[str, Any]:
     """Register (idempotently) a child session under its parent.
 
     Validates non-empty ids, refuses self-parenting and circular lineage, and is
-    safe under the file lock. Re-registering an existing child updates its
-    lineage fields without clobbering a terminal status.
+    safe under the file lock. Lineage fields (``parent_session_id``, ``lane_id``,
+    and ``lane_phase``) are immutable once set. Re-registering an existing child
+    with matching lineage updates mutable fields without clobbering a terminal
+    status.
     """
 
     parent = _clean(parent_session_id, "parent_session_id")
     child = _clean(child_session_id, "child_session_id")
     if parent == child:
         raise ValueError("a session cannot be its own parent")
+
+    clean_lane_id = (str(lane_id).strip() or None) if lane_id is not None else None
+    clean_lane_phase = (str(lane_phase).strip() or None) if lane_phase is not None else None
+    clean_role = (str(role).strip() or None) if role is not None else None
+    clean_subagent_id = (
+        (str(child_subagent_id).strip() or None) if child_subagent_id is not None else None
+    )
 
     def register(data: dict[str, Any]) -> dict[str, Any]:
         sessions = data["sessions"]
@@ -137,26 +148,54 @@ def register_child_session(
             entry = {
                 "session_id": child,
                 "parent_session_id": parent,
-                "role": (str(role).strip() or None) if role is not None else None,
-                "lane_id": (str(lane_id).strip() or None) if lane_id is not None else None,
+                "role": clean_role,
+                "lane_id": clean_lane_id,
+                "lane_phase": clean_lane_phase,
                 "status": _STATUS_ACTIVE,
                 "started_at": now,
                 "stopped_at": None,
-                "child_subagent_id": (
-                    (str(child_subagent_id).strip() or None)
-                    if child_subagent_id is not None
-                    else None
-                ),
+                "child_subagent_id": clean_subagent_id,
             }
             sessions[child] = entry
         else:
-            entry["parent_session_id"] = parent
+            existing_parent = str(entry.get("parent_session_id") or "").strip() or None
+            if existing_parent is not None and parent != existing_parent:
+                raise ValueError(
+                    "parent_session_id is immutable once set "
+                    f"(existing={existing_parent!r}, requested={parent!r})"
+                )
+            existing_lane = str(entry.get("lane_id") or "").strip() or None
+            if (
+                existing_lane is not None
+                and clean_lane_id is not None
+                and clean_lane_id != existing_lane
+            ):
+                raise ValueError(
+                    "lane_id is immutable once set "
+                    f"(existing={existing_lane!r}, requested={clean_lane_id!r})"
+                )
+            existing_phase = str(entry.get("lane_phase") or "").strip() or None
+            if (
+                existing_phase is not None
+                and clean_lane_phase is not None
+                and clean_lane_phase != existing_phase
+            ):
+                raise ValueError(
+                    "lane_phase is immutable once set "
+                    f"(existing={existing_phase!r}, requested={clean_lane_phase!r})"
+                )
+            if existing_parent is None:
+                entry["parent_session_id"] = parent
             if role is not None:
-                entry["role"] = str(role).strip() or None
-            if lane_id is not None:
-                entry["lane_id"] = str(lane_id).strip() or None
+                entry["role"] = clean_role
+            if existing_lane is None and clean_lane_id is not None:
+                entry["lane_id"] = clean_lane_id
+            if existing_phase is None and clean_lane_phase is not None:
+                entry["lane_phase"] = clean_lane_phase
+            else:
+                entry.setdefault("lane_phase", None)
             if child_subagent_id is not None:
-                entry["child_subagent_id"] = str(child_subagent_id).strip() or None
+                entry["child_subagent_id"] = clean_subagent_id
             entry.setdefault("started_at", now)
             entry.setdefault("status", _STATUS_ACTIVE)
             entry.setdefault("stopped_at", None)
@@ -216,6 +255,17 @@ def lane_for_session(eng_dir: str | Path, session_id: str) -> str:
         return "default"
     lane = str(entry.get("lane_id") or "").strip()
     return lane or "default"
+
+
+def lane_phase_for_session(eng_dir: str | Path, session_id: str) -> str:
+    """Return the child session's immutable lane phase, or ``""`` when unset."""
+
+    entry = get_session(eng_dir, session_id)
+    if not entry:
+        return ""
+    if not str(entry.get("parent_session_id") or "").strip():
+        return ""
+    return str(entry.get("lane_phase") or "").strip()
 
 
 def mark_session_stopped(

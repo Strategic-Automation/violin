@@ -139,6 +139,7 @@ def check_skill_binding(
     eng_dir: Path, task_id: str, session_id: str, phase: Phase
 ) -> HypothesisResult:
     """Require a delivered, current-context receipt binding for target work."""
+    from ..core.skills.skill_policy import routable_context, validate_skill_selection
     from ..core.skills.skill_receipts import binding_readiness
 
     result = HypothesisResult()
@@ -163,6 +164,37 @@ def check_skill_binding(
             )
         else:
             result.add_error(reason or "skill receipt binding is not ready")
+        return result
+
+    bound_skill = str(binding.get("skill") or "").strip()
+    vuln_class = ""
+    cand_source = ""
+    hypothesis_id = str(binding.get("hypothesis_id") or "").strip()
+    if hypothesis_id:
+        try:
+            hyp_record = hypotheses.find_by_id(eng_dir / "hypotheses.md", hypothesis_id)
+        except ValueError as exc:
+            result.add_error(
+                f"skill receipt binding policy check failed: hypotheses.md is unreadable: {exc}"
+            )
+            return result
+        if hyp_record is not None:
+            vuln_class, cand_source = routable_context(
+                hyp_record.vuln_class, hyp_record.candidate_source
+            )
+    if not vuln_class and not cand_source:
+        vuln_class, cand_source = routable_context(
+            str(binding.get("vulnerability_class") or ""),
+            str(binding.get("candidate_source") or ""),
+        )
+    policy = validate_skill_selection(
+        bound_skill, phase.value, vuln_class or None, cand_source or None
+    )
+    if policy.mismatch_reasons:
+        result.add_error(
+            f"skill receipt binding policy mismatch for task {task_id} in phase {phase.value}: "
+            + "; ".join(policy.mismatch_reasons)
+        )
         return result
     result.add_info(f"skill receipt binding verified: {binding.get('skill')}")
     return result
