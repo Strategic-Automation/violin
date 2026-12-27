@@ -102,10 +102,15 @@ def _derive_ptt_state(
         title = redact_single_line(active.title) or active.title.strip()
         return (active.phase, active.id, title, "active")
 
+    reporting_tasks = [task for task in tasks if _normalize_phase_token(task.phase) == "REPORTING"]
+    reporting_skipped = any(task.status == "[-]" for task in reporting_tasks) and not any(
+        task.status == "[x]" for task in reporting_tasks
+    )
     all_done = (
         bool(tasks)
         and all(task.status in {"[x]", "[-]"} for task in tasks)
         and any(task.status == "[x]" for task in tasks)
+        and not reporting_skipped
     )
     if all_done:
         completed = [task for task in tasks if task.status == "[x]"]

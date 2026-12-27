@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +34,11 @@ from .gates.state_write_guard import (
     check_state_file_write,
 )
 from .gates.terminal_policy import block_terminal_command
-from .gates.untrusted_boundary import UNTRUSTED_EXTERNAL_TOOLS, wrap_untrusted_text
+from .gates.untrusted_boundary import (
+    UNTRUSTED_EXTERNAL_TOOLS,
+    wrap_untrusted_payload,
+    wrap_untrusted_text,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,11 +93,74 @@ _pop_execute_code_failure = _ec_tracker.pop_failure
 _finalize_execute_code = _ec_tracker.finalize_execution
 
 _CHILD_WRITE_TOOLS = CHILD_WRITE_TOOLS
+CHILD_ALLOWED_TOOLS: frozenset[str] = frozenset(
+    {
+        "violin_status",
+        "violin_target",
+        "violin_exec",
+        "violin_exec_burst",
+        "violin_exec_status",
+        "violin_exec_cancel",
+        "violin_review_batch",
+        "read_file",
+        "search_files",
+        "web_search",
+        "web_extract",
+    }
+) | frozenset(CHILD_WRITE_TOOLS)
+_DELEGATE_CONTROL_ACTIONS = frozenset({"list", "steer", "stop", "continue"})
+_MAX_CONCURRENT_CHILDREN = 4
+_TICKED_TURNS: OrderedDict[tuple[str, str], None] = OrderedDict()
+_TICKED_TURNS_LOCK = threading.Lock()
+_MAX_TICKED_TURNS = 512
 _TARGET_TOOLS = {
     "violin_exec",
     "violin_exec_burst",
 }
 _BROWSER_TARGET_TOOLS = BROWSER_SCOPED_TOOLS
+
+
+def _max_concurrent_children(eng_dir: str) -> int:
+    """Return the effective child spawn cap (default 4, or tighter scope.yaml cap)."""
+    cap = _MAX_CONCURRENT_CHILDREN
+    if not eng_dir:
+        return cap
+    scope_path = Path(eng_dir) / "scope" / "scope.yaml"
+    if not scope_path.is_file():
+        return cap
+    try:
+        from .core.commands.targets import read_scope_yaml
+
+        loaded, exc = read_scope_yaml(scope_path)
+        if exc is not None or not isinstance(loaded, dict):
+            return cap
+        delegation = loaded.get("delegation")
+        if isinstance(delegation, dict) and "max_concurrent_children" in delegation:
+            raw = delegation.get("max_concurrent_children")
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+                return min(cap, raw)
+    except Exception:
+        _LOGGER.warning("failed to read delegation cap from %s", scope_path, exc_info=True)
+    return cap
+
+
+def _claim_turn_tick(session_id: str, turn_id: str, *, require_turn_id: bool) -> bool:
+    """Deduplicate message ticks strictly by ``(session_id, turn_id)``."""
+    sid = session_id.strip()
+    tid = turn_id.strip()
+    if not tid:
+        return not require_turn_id
+    if not sid:
+        return not require_turn_id
+    key = (sid, tid)
+    with _TICKED_TURNS_LOCK:
+        if key in _TICKED_TURNS:
+            _TICKED_TURNS.move_to_end(key)
+            return False
+        _TICKED_TURNS[key] = None
+        while len(_TICKED_TURNS) > _MAX_TICKED_TURNS:
+            _TICKED_TURNS.popitem(last=False)
+    return True
 
 
 def _block(message: str) -> dict[str, str]:
@@ -257,20 +326,68 @@ def _pre_tool_call_hook(
         if not is_child_for_record:
             state.record_session_id(eng_dir, hook_session_id)
     resolved_eng_dir = eng_dir or _get_session_engagement(hook_session_id, hook_conversation_id)
-    if tool_name in _CHILD_WRITE_TOOLS:
+    is_child_caller: bool | None = None
+    is_child_error: ValueError | None = None
+    if tool_name is not None:
         try:
-            is_child_for_write = _check_delegated_child(resolved_eng_dir, hook_session_id)
+            is_child_caller = _check_delegated_child(resolved_eng_dir, hook_session_id)
         except ValueError as exc:
+            is_child_error = exc
+    if is_child_caller is True and tool_name is not None and tool_name not in CHILD_ALLOWED_TOOLS:
+        return _block(
+            f"delegated child tool {tool_name!r} is not allowed; permitted tools: "
+            + ", ".join(sorted(CHILD_ALLOWED_TOOLS))
+        )
+    if tool_name == "delegate_task":
+        if is_child_error is not None:
+            _LOGGER.error(
+                "blocking delegate_task due to corrupt session lineage store: %s",
+                is_child_error,
+                exc_info=True,
+            )
+            return _block(
+                "delegate_task blocked because session lineage state (state/sessions.json) "
+                f"is corrupt or unreadable: {is_child_error}"
+            )
+        action = str(args.get("action") or "").strip().lower()
+        if action in _DELEGATE_CONTROL_ACTIONS:
+            return None
+        tasks_arg = args.get("tasks")
+        spawn_count = len(tasks_arg) if isinstance(tasks_arg, list) and tasks_arg else 1
+        cap = _max_concurrent_children(resolved_eng_dir)
+        active_count = 0
+        if resolved_eng_dir:
+            try:
+                active_count = len(
+                    sessions.list_active_children(
+                        resolved_eng_dir, parent_session_id=hook_session_id or None
+                    )
+                )
+            except ValueError as exc:
+                return _block(
+                    "delegate_task blocked because session lineage state (state/sessions.json) "
+                    f"is corrupt or unreadable: {exc}"
+                )
+        if active_count + spawn_count > cap:
+            return _block(
+                f"delegated child concurrency cap reached ({active_count}/{cap} active, "
+                f"requested +{spawn_count}); wait for a lane to finish or use action in "
+                "list/steer/stop/continue"
+            )
+        return None
+    if tool_name in _CHILD_WRITE_TOOLS:
+        if is_child_error is not None:
             _LOGGER.error(
                 "blocking write tool %s due to corrupt session lineage store: %s",
                 tool_name,
-                exc,
+                is_child_error,
                 exc_info=True,
             )
             return _block(
                 "write blocked because session lineage state (state/sessions.json) "
-                f"is corrupt or unreadable: {exc}"
+                f"is corrupt or unreadable: {is_child_error}"
             )
+        is_child_for_write = bool(is_child_caller)
         if is_child_for_write:
             lane_id = state.DEFAULT_LANE
             if resolved_eng_dir and hook_session_id:
@@ -382,6 +499,23 @@ def _post_tool_call_hook(
                     "failed to record research attempt for %s", tool_name, exc_info=True
                 )
 
+    tick_session_id = str(kwargs.get("session_id") or "")
+    tick_turn_id = str(kwargs.get("turn_id") or "")
+    if tick_session_id and tick_turn_id:
+        tick_eng = str(
+            (args.get("eng_dir") if isinstance(args, dict) else "")
+            or _get_session_engagement(tick_session_id, kwargs.get("conversation_id"))
+            or ""
+        ).strip()
+        if tick_eng:
+            try:
+                if not _check_delegated_child(tick_eng, tick_session_id) and _claim_turn_tick(
+                    tick_session_id, tick_turn_id, require_turn_id=True
+                ):
+                    state.tick_message(tick_eng)
+            except Exception:
+                _LOGGER.warning("post_tool_call turn tick failed", exc_info=True)
+
     if tool_name not in {"violin_record_ptt", "violin_review_batch"}:
         return
     args = args if isinstance(args, dict) else {}
@@ -448,6 +582,17 @@ def _transform_tool_result_hook(
                 _pop_execute_code_failure(tool_call_id)
                 return _quarantine("execute_code", f"execute_code audit failed: {exc}")
     if tool_name in UNTRUSTED_EXTERNAL_TOOLS and isinstance(result, str) and result:
+        stripped = result.lstrip()
+        if stripped.startswith("{"):
+            try:
+                parsed = json.loads(result)
+            except (json.JSONDecodeError, ValueError):
+                return wrap_untrusted_text(result, tool_name=tool_name)
+            if isinstance(parsed, dict):
+                return json.dumps(
+                    wrap_untrusted_payload(parsed, tool_name=tool_name),
+                    ensure_ascii=False,
+                )
         return wrap_untrusted_text(result, tool_name=tool_name)
     return None
 
@@ -562,7 +707,8 @@ def _pre_llm_call_hook(
             _record_session_engagement(session_id, resolved_eng, kwargs.get("conversation_id"))
         if is_child:
             return None
-        state.tick_message(resolved_eng)
+        if _claim_turn_tick(sid, str(kwargs.get("turn_id") or ""), require_turn_id=False):
+            state.tick_message(resolved_eng)
         state.record_session_id(resolved_eng, session_id)
         if _session_state.pop_compaction_reminder(sid):
             reminders.append(
@@ -659,6 +805,8 @@ def _on_session_finalize_hook(session_id: Any = None, eng_dir: Any = None, **kwa
 
 
 __all__ = [
+    "CHILD_ALLOWED_TOOLS",
+    "_DELEGATE_CONTROL_ACTIONS",
     "_on_session_finalize_hook",
     "_on_session_reset_hook",
     "_post_compaction_hook",

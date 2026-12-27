@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from . import handlers
+from .adapters.delegation_provider import register_violin_delegation_provider
 from .core import schemas
 from .core.skills.skill_view import set_skill_view_dispatcher
 from .hooks import (
@@ -235,7 +236,9 @@ def register(ctx: Any) -> None:
                 "(c) business logic — negative quantities/prices, client-controlled fees/totals, "
                 "discount/promo abuse, and referral/reward reuse; (d) injection/content — "
                 "SQLi/NoSQLi on filter/sort params, SSRF on URL/import/fetch routes, stored XSS on "
-                "user-generated content (write probe + read back). (3) Use direct curl -isS and "
+                "user-generated content (write probe + read back). Use <param> angle-bracket "
+                "placeholders instead of curly braces in lane and operation labels (never emit "
+                "raw brace tokens). (3) Use direct curl -isS and "
                 "submit ONE standalone atomic violin_submit_finding per distinct endpoint, method, "
                 "and root cause. (4) Before closing, confirm every demonstrated flaw (including "
                 "weak/default creds used during setup) has its own receipt-backed finding."
@@ -260,6 +263,7 @@ def register(ctx: Any) -> None:
     ctx.register_hook("on_session_finalize", _on_session_finalize_hook)
     ctx.register_hook("subagent_start", _subagent_start_hook)
     ctx.register_hook("subagent_stop", _subagent_stop_hook)
+    register_violin_delegation_provider(ctx)
 
 
 __all__ = [

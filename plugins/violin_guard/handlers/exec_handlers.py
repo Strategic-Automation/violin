@@ -21,6 +21,7 @@ from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES
 from ..core.evidence.reducers import infer_command_tool, infer_reducer_spec, reduce_evidence
 from ..engine import execution, execution_concurrency
 from ..engine.execution_support import _unproduced_evidence_warning, _validate_evidence_outputs
+from ..gates.untrusted_boundary import wrap_untrusted_payload
 from .base import (
     _check_command_internal,
     _eng_path,
@@ -84,6 +85,17 @@ def _stdout_only_output_warnings(command: str, evidence_outputs: list[str] | Non
                 "ensure the command writes that file (e.g. redirect stdout with '> path')."
             )
     return warnings
+
+
+def _resolve_caller_lane_phase(eng_dir: str, trusted_session: str | None, caller_lane: str) -> str:
+    """Resolve immutable lane_phase for non-default child lanes (empty if unresolved)."""
+    if caller_lane == state.DEFAULT_LANE:
+        return ""
+    pinned = sessions.lane_phase_for_session(eng_dir, trusted_session or "")
+    if pinned:
+        return pinned
+    active_task = ptt.resolve_lane_task(_eng_path(eng_dir), caller_lane)
+    return str(active_task.phase or "").strip() if active_task else ""
 
 
 def _foreground_deadline() -> float | None:
@@ -269,6 +281,9 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             )
     trusted_session = str(kwargs.get("session_id") or "").strip() or None
     caller_lane = sessions.lane_for_session(args.get("eng_dir", ""), trusted_session or "")
+    caller_lane_phase = _resolve_caller_lane_phase(
+        args.get("eng_dir", ""), trusted_session, caller_lane
+    )
     result = (
         _check_command_internal(args, trusted_session_id=trusted_session, lane_id=caller_lane)
         if trusted_session is not None or caller_lane != state.DEFAULT_LANE
@@ -298,6 +313,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             ready_timeout_seconds=args.get("ready_timeout_seconds", 5.0),
             target=args.get("target", "") or args["command"],
             lane_id=caller_lane,
+            lane_phase=caller_lane_phase,
         )
         execution_status = res.pop("status", None)
         if (
@@ -306,6 +322,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             or res.get("accounting_pending")
             or res.get("finalization_error")
         ):
+            failed_wire = wrap_untrusted_payload(_project_exec_wire(res), tool_name="violin_exec")
             return _json(
                 "execution_failed",
                 execution_status=execution_status,
@@ -314,7 +331,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
                 or res.get("readiness_error")
                 or res.get("stderr_preview")
                 or "process failed to start",
-                **_project_exec_wire(res),
+                **failed_wire,
             )
         hint = (
             "record this result on the hypothesis board now (violin_record_hypothesis: "
@@ -350,13 +367,15 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
         if pending_sync:
             extra.setdefault("pending_batch_id", pending_sync.get("batch_id"))
             extra.setdefault("pending_command_count", len(pending_sync.get("commands") or ()))
+        wire_payload = wrap_untrusted_payload(
+            {**extra, **_project_exec_wire(res)}, tool_name="violin_exec"
+        )
         return _json(
             "ok",
             execution_status=execution_status,
             next_action=hint,
             hints=result.hints,
-            **extra,
-            **_project_exec_wire(res),
+            **wire_payload,
         )
     except execution_concurrency.SlotLimitError as exc:
         # No subprocess was spawned and no sync credit consumed: report the
@@ -432,6 +451,8 @@ def _reconcile_burst_evidence_diagnostics(
     results: list[dict[str, Any]],
     *,
     skipped_commands: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    lane_id: str = state.DEFAULT_LANE,
+    lane_phase: str = "",
 ) -> dict[str, Any]:
     """Suppress per-command false warnings for batch-produced or skipped-only files."""
     completed_entries = [
@@ -451,7 +472,12 @@ def _reconcile_burst_evidence_diagnostics(
             break
     if not requested and burst_evidence_outputs:
         try:
-            requested = _validate_evidence_outputs(_eng_path(eng_dir), burst_evidence_outputs)
+            requested = _validate_evidence_outputs(
+                _eng_path(eng_dir),
+                burst_evidence_outputs,
+                lane_id=lane_id,
+                lane_phase=lane_phase,
+            )
         except ValueError:
             requested = [str(item) for item in burst_evidence_outputs]
 
@@ -569,6 +595,7 @@ class _BurstContext:
     deadline: float | None
     lane_id: str
     unstarted_count: int
+    lane_phase: str = ""
     refund_on_exception: bool = False
     executed: int = 0
     lock: threading.Lock | None = None
@@ -613,6 +640,7 @@ def _execute_burst_item(
             sync_reservation=None if item["local"] else ctx.reservation_id,
             target=item["target"],
             lane_id=ctx.lane_id,
+            lane_phase=ctx.lane_phase,
         )
     except execution_concurrency.SlotLimitError as exc:
         if not item["local"]:
@@ -683,9 +711,14 @@ def _finalize_burst(
         ctx.burst_evidence_outputs,
         results if diag_results is None else diag_results,
         skipped_commands=resolved_skipped,
+        lane_id=ctx.lane_id,
+        lane_phase=ctx.lane_phase,
     )
     projected_results = [
-        _project_exec_wire(entry, preview_limit=_BURST_PREVIEW_LIMIT)
+        wrap_untrusted_payload(
+            _project_exec_wire(entry, preview_limit=_BURST_PREVIEW_LIMIT),
+            tool_name="violin_exec_burst",
+        )
         if "execution_id" in entry or "evidence_paths" in entry
         else entry
         for entry in results
@@ -731,6 +764,7 @@ def _run_burst(
     deadline: float | None,
     required_slots: int,
     lane_id: str = state.DEFAULT_LANE,
+    lane_phase: str = "",
     workers: int = 1,
 ) -> tuple[str, dict[str, Any]]:
     """Run burst commands serially (``workers == 1``) or in parallel with shared accounting."""
@@ -750,6 +784,7 @@ def _run_burst(
         deadline=deadline,
         lane_id=lane_id,
         unstarted_count=required_slots,
+        lane_phase=lane_phase,
         refund_on_exception=parallel,
         lock=threading.Lock() if parallel else None,
         stop_event=threading.Event() if parallel else None,
@@ -1136,6 +1171,7 @@ def _dispatch_burst(
     deadline: float | None,
     required_slots: int,
     caller_lane: str,
+    caller_lane_phase: str = "",
     effective_parallel: int,
     background: bool,
 ) -> str:
@@ -1154,6 +1190,7 @@ def _dispatch_burst(
         "deadline": None if background else deadline,
         "required_slots": required_slots,
         "lane_id": caller_lane,
+        "lane_phase": caller_lane_phase,
     }
     if effective_parallel > 1:
         runner: Any = _run_burst_parallel
@@ -1230,6 +1267,7 @@ def handle_exec_burst(args: dict, **kwargs):
 
     trusted_session = str(kwargs.get("session_id") or "").strip() or None
     caller_lane = sessions.lane_for_session(eng_dir, trusted_session or "")
+    caller_lane_phase = _resolve_caller_lane_phase(eng_dir, trusted_session, caller_lane)
     active_task = ptt.resolve_lane_task(_eng_path(eng_dir), caller_lane)
     active_task_id = active_task.id if active_task else ""
 
@@ -1276,6 +1314,7 @@ def handle_exec_burst(args: dict, **kwargs):
         deadline=deadline,
         required_slots=required_slots,
         caller_lane=caller_lane,
+        caller_lane_phase=caller_lane_phase,
         effective_parallel=effective_parallel,
         background=background,
     )

@@ -132,6 +132,11 @@ def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
     return rows
 
 
+def _sanitize_braces(text: str) -> str:
+    """Replace ``{param}`` placeholders with ``<param>`` to avoid brace interpolation."""
+    return re.sub(r"\{([^}]+)\}", r"<\1>", text)
+
+
 def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
     """Group discovered OpenAPI/Swagger operations by path family with method+path tested status."""
     root = Path(eng_dir)
@@ -162,7 +167,7 @@ def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
     families: list[dict[str, Any]] = []
     for family in sorted(grouped):
         ops = grouped[family]
-        untested = [entry["op"] for entry in ops if not entry["tested"]]
+        untested = [_sanitize_braces(entry["op"]) for entry in ops if not entry["tested"]]
         skill, technique = route_skill_for_family(family)
         families.append(
             {
@@ -181,8 +186,8 @@ def schema_family_lanes(eng_dir: str | Path) -> list[dict[str, Any]]:
     """Untested OpenAPI path families as delegate lanes (``lane_id``/``family``/``op_count``)."""
     return [
         {
-            "lane_id": f"api-{fam['family']}",
-            "family": fam["family"],
+            "lane_id": _sanitize_braces(f"api-{fam['family']}"),
+            "family": _sanitize_braces(str(fam["family"])),
             "skill": fam["skill"],
             "op_count": len(fam["untested_ops"]),
         }

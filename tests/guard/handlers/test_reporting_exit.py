@@ -23,7 +23,13 @@ def test_reporting_exit_accepts_uppercase_phase_token_in_audit_mode(tmp_path: Pa
         encoding="utf-8",
     )
     history.append_history(engagement, "curl x", "RECON", 0)
-    history.append_history(engagement, "curl y", "POST_EXPLOITATION", 0)
+    history.append_history(
+        engagement,
+        "curl y",
+        "POST_EXPLOITATION",
+        0,
+        receipt_path="evidence/executions/reporting-proof.json",
+    )
     # Uppercase POST_EXPLOITATION must be recognised by the phase-history gate.
     # With no Validated hypothesis on the board, the exit may pass entirely or
     # raise a *different* (downstream) error — the point is it must NOT raise
@@ -61,7 +67,13 @@ def test_reporting_exit_allows_exploitation_history_in_audit_mode(
         encoding="utf-8",
     )
     history.append_history(engagement, "curl x", "recon", 0)
-    history.append_history(engagement, "curl y", "post-exploitation", 0)
+    history.append_history(
+        engagement,
+        "curl y",
+        "post-exploitation",
+        0,
+        receipt_path="evidence/executions/reporting-proof.json",
+    )
     evidence = engagement / "evidence" / "post-exploitation" / "proof.txt"
     evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence.write_text("decisive runtime proof\n", encoding="utf-8")
@@ -115,7 +127,13 @@ def test_reporting_exit_accepts_hypothesis_with_superset_runtime_evidence(
         scope.read_text(encoding="utf-8") + "\nengagement:\n  audit_mode: true\n",
         encoding="utf-8",
     )
-    history.append_history(engagement, "curl y", "post-exploitation", 0)
+    history.append_history(
+        engagement,
+        "curl y",
+        "post-exploitation",
+        0,
+        receipt_path="evidence/executions/reporting-proof.json",
+    )
     for name in ("proof.txt", "extra.txt"):
         path = engagement / "evidence" / "post-exploitation" / name
         path.parent.mkdir(parents=True, exist_ok=True)

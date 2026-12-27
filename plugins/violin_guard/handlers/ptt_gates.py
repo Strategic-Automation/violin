@@ -477,24 +477,23 @@ def _validate_reporting_exit(engagement: Path, board: list[Any]) -> None:
         unreceipted: list[str] = []
         for entry in history.load_history(engagement):
             entry_phase = canonical_phase_key(entry.phase)
-            if entry_phase in _LATER_PROOF_PHASES or (
-                entry_phase == "TESTING" and bool(entry.receipt)
+            if (entry_phase in _LATER_PROOF_PHASES or entry_phase == "TESTING") and bool(
+                entry.receipt
             ):
                 proof_commands.append(entry.command)
-            elif entry_phase == "TESTING":
+            elif entry_phase in _LATER_PROOF_PHASES or entry_phase == "TESTING":
                 unreceipted.append(entry.command)
         if not proof_commands:
             if unreceipted:
                 command = unreceipted[-1]
                 remedy = (
                     f"Record a trusting receipt for validation command {command!r} "
-                    "(run it under TESTING) — its output is already cited by "
-                    "the findings."
+                    "(run it under TESTING or POST_EXPLOITATION) — its output is already "
+                    "cited by the findings."
                 )
             else:
                 remedy = (
-                    "Run a proof-capture command under POST_EXPLOITATION, "
-                    "or under TESTING with a trusting receipt."
+                    "Run a receipt-backed proof-capture command under POST_EXPLOITATION or TESTING."
                 )
             raise ValueError(
                 "REPORTING cannot close: no receipt-backed proof command was executed in "
@@ -510,19 +509,28 @@ _PHASE_EXIT_VALIDATORS: dict[str, Callable[[Path, list[Any]], None]] = {
 
 
 def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
-    """Block phase completion while required evidence or dispositions are incomplete."""
-    if status != "[x]":
+    """Block phase completion or final ``[-]`` close while required evidence is incomplete."""
+    if status not in {"[x]", "[-]"}:
         return
-    task = next(
-        (item for item in ptt.parse_ptt(engagement / "state" / "ptt.md") if item.id == task_id),
-        None,
-    )
+    tasks = ptt.parse_ptt(engagement / "state" / "ptt.md")
+    task = next((item for item in tasks if item.id == task_id), None)
     if task is None:
         raise ValueError(f"PTT task {task_id!r} is missing")
     phase = ptt.normalize_phase(task.phase)
     validator = _PHASE_EXIT_VALIDATORS.get(phase.value)
     if validator is None:
         return
+    if status == "[-]":
+        # Allow cancelling a non-final sibling task while another task in the same
+        # phase remains open/active or completed; refuse only when [-] closes the
+        # last/only open task of RECON, TESTING, or REPORTING.
+        same_phase_other = [
+            item
+            for item in tasks
+            if item.id != task_id and ptt.normalize_phase(item.phase) == phase
+        ]
+        if any(item.status in {"[ ]", "[~]", "[x]"} for item in same_phase_other):
+            return
     board = hypotheses.parse_hypotheses(engagement / "hypotheses.md")
     validator(engagement, board)
 
