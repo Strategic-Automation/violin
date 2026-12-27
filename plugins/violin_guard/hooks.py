@@ -333,6 +333,21 @@ def _pre_tool_call_hook(
             is_child_caller = _check_delegated_child(resolved_eng_dir, hook_session_id)
         except ValueError as exc:
             is_child_error = exc
+    if (
+        is_child_error is not None
+        and tool_name is not None
+        and tool_name not in CHILD_ALLOWED_TOOLS
+    ):
+        _LOGGER.error(
+            "blocking tool %s due to corrupt session lineage store: %s",
+            tool_name,
+            is_child_error,
+            exc_info=True,
+        )
+        return _block(
+            f"tool {tool_name!r} blocked because session lineage state (state/sessions.json) "
+            f"is corrupt or unreadable: {is_child_error}"
+        )
     if is_child_caller is True and tool_name is not None and tool_name not in CHILD_ALLOWED_TOOLS:
         return _block(
             f"delegated child tool {tool_name!r} is not allowed; permitted tools: "

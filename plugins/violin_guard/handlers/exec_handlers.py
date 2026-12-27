@@ -329,8 +329,11 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
                 error=res.get("accounting_error")
                 or res.get("finalization_error")
                 or res.get("readiness_error")
-                or res.get("stderr_preview")
-                or "process failed to start",
+                or (
+                    "command failed (see framed stderr_preview)"
+                    if failed_wire.get("stderr_preview")
+                    else "process failed to start"
+                ),
                 **failed_wire,
             )
         hint = (

@@ -20,6 +20,16 @@ UNTRUSTED_EXTERNAL_TOOLS = frozenset({"web_search", "web_extract"})
 
 _UNTRUSTED_TEXT_FIELDS = frozenset({"stdout_preview", "stderr_preview"})
 _UNTRUSTED_BROWSER_FIELDS = frozenset({"content", "html", "text", "console"})
+_EXTERNAL_CONTROL_FIELDS = frozenset(
+    {
+        "status",
+        "guardrail_refusal",
+        "next_action",
+        "error",
+        "url",
+        "schema_version",
+    }
+)
 _REDUCED_OUTPUT_METADATA_FIELDS = frozenset(
     {
         "status",
@@ -92,12 +102,33 @@ def _wrap_reduced_outputs(value: Any, *, tool_name: str, nonce: str) -> Any:
     return _wrap_string_leaves(value, tool_name=tool_name, nonce=nonce)
 
 
+def _wrap_external_leaves(value: Any, *, tool_name: str, nonce: str) -> Any:
+    if isinstance(value, str):
+        return wrap_untrusted_text(value, tool_name=tool_name, nonce=nonce)
+    if isinstance(value, list):
+        return [_wrap_external_leaves(item, tool_name=tool_name, nonce=nonce) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: (
+                item
+                if key in _EXTERNAL_CONTROL_FIELDS
+                else _wrap_external_leaves(item, tool_name=tool_name, nonce=nonce)
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
 def wrap_untrusted_payload(payload: Any, *, tool_name: str, nonce: str | None = None) -> Any:
     """Wrap only untrusted string leaves inside a structured tool payload.
 
     Preserves outer JSON structure and guard control fields (``status``,
-    ``guardrail_refusal``, ``next_action``, ``error``). Always call *after*
-    truncation (e.g. ``_project_exec_wire``) so closing delimiters are never cut.
+    ``guardrail_refusal``, ``next_action``, ``error``). For external tools in
+    ``UNTRUSTED_EXTERNAL_TOOLS``, recursively wraps all non-control string
+    leaves (e.g. ``title``, ``snippet``, ``description``, ``markdown``,
+    ``raw_content``, ``excerpt``, ``summary``, nested ``data``). Always call
+    *after* truncation (e.g. ``_project_exec_wire``) so closing delimiters are
+    never cut.
     """
     if not is_enabled():
         return payload
@@ -106,6 +137,8 @@ def wrap_untrusted_payload(payload: Any, *, tool_name: str, nonce: str | None = 
         return wrap_untrusted_text(payload, tool_name=tool_name, nonce=tag_nonce)
     if not isinstance(payload, dict):
         return payload
+    if tool_name in UNTRUSTED_EXTERNAL_TOOLS:
+        return _wrap_external_leaves(payload, tool_name=tool_name, nonce=tag_nonce)
     wrapped: dict[str, Any] = {}
     for key, value in payload.items():
         if key in _UNTRUSTED_TEXT_FIELDS and isinstance(value, str):

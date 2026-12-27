@@ -120,9 +120,11 @@ def _validate_evidence_outputs(
     if not raw_values:
         return []
     clean_lane = str(lane_id or "").strip()
+    if not clean_lane:
+        raise ValueError("lane_id is required to validate evidence_outputs")
     allowed_lane_dir: Path | None = None
     allowed_lane_prefix = ""
-    if clean_lane and clean_lane != "default":
+    if clean_lane != "default":
         if (
             clean_lane in {".", ".."}
             or "/" in clean_lane
