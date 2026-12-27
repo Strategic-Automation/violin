@@ -43,6 +43,7 @@ from .gates.untrusted_boundary import (
     wrap_untrusted_payload,
     wrap_untrusted_text,
 )
+from .gates.untrusted_boundary import is_enabled as is_untrusted_boundary_enabled
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -647,6 +648,33 @@ def _post_tool_call_hook(
         return
 
 
+def _frame_untrusted_tool_result(
+    tool_name: str, result: Any, *, browser_payload: bool = False
+) -> str | None:
+    """Frame string, dict, or list tool outputs while preserving valid JSON."""
+    if isinstance(result, (dict, list)):
+        return json.dumps(
+            wrap_untrusted_payload(result, tool_name=tool_name, browser_payload=browser_payload),
+            ensure_ascii=False,
+        )
+    if isinstance(result, str) and result:
+        stripped = result.lstrip()
+        if stripped.startswith(("{", "[")):
+            try:
+                parsed = json.loads(result)
+            except (json.JSONDecodeError, ValueError):
+                return wrap_untrusted_text(result, tool_name=tool_name)
+            if isinstance(parsed, (dict, list)):
+                return json.dumps(
+                    wrap_untrusted_payload(
+                        parsed, tool_name=tool_name, browser_payload=browser_payload
+                    ),
+                    ensure_ascii=False,
+                )
+        return wrap_untrusted_text(result, tool_name=tool_name)
+    return None
+
+
 def _transform_tool_result_hook(
     tool_name: str | None = None,
     args: Any = None,
@@ -655,7 +683,8 @@ def _transform_tool_result_hook(
     **kwargs: Any,
 ) -> str | None:
     """Quarantine out-of-scope browser output or audit-failed execute_code results."""
-    if is_browser_scoped_tool(tool_name):
+    browser_tool = is_browser_scoped_tool(tool_name)
+    if browser_tool:
         browser_args = args if isinstance(args, dict) else {}
         session_id = str(kwargs.get("session_id") or "")
         browser_eng_dir = str(
@@ -676,19 +705,12 @@ def _transform_tool_result_hook(
             except Exception as exc:
                 _pop_execute_code_failure(tool_call_id)
                 return _quarantine("execute_code", f"execute_code audit failed: {exc}")
-    if tool_name in UNTRUSTED_EXTERNAL_TOOLS and isinstance(result, str) and result:
-        stripped = result.lstrip()
-        if stripped.startswith("{"):
-            try:
-                parsed = json.loads(result)
-            except (json.JSONDecodeError, ValueError):
-                return wrap_untrusted_text(result, tool_name=tool_name)
-            if isinstance(parsed, dict):
-                return json.dumps(
-                    wrap_untrusted_payload(parsed, tool_name=tool_name),
-                    ensure_ascii=False,
-                )
-        return wrap_untrusted_text(result, tool_name=tool_name)
+    if not is_untrusted_boundary_enabled():
+        return None
+    if browser_tool and tool_name:
+        return _frame_untrusted_tool_result(tool_name, result, browser_payload=True)
+    if tool_name in UNTRUSTED_EXTERNAL_TOOLS:
+        return _frame_untrusted_tool_result(tool_name, result)
     return None
 
 

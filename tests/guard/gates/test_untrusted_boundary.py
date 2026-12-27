@@ -27,4 +27,4 @@ def test_transform_hook_frames_web_results_and_respects_opt_out(monkeypatch) -> 
     assert isinstance(out, str) and out.startswith("<<<U:") and ">>>\nbody text\n<<</U:" in out
 
     monkeypatch.setenv("VIOLIN_UNTRUSTED_BOUNDARY", "0")
-    assert hooks._transform_tool_result_hook("web_extract", {}, "body text") == "body text"
+    assert hooks._transform_tool_result_hook("web_extract", {}, "body text") is None

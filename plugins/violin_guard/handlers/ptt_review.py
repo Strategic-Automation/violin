@@ -285,7 +285,7 @@ def _execute_batch_review(
             "Keep task '[~]' or mark '[!]' and resolve negative-confidence failures before "
             "closing: " + "; ".join(conf_errors)
         )
-        if context["status"] == "[x]":
+        if context["status"] in {"[x]", "[-]"}:
             return _json(
                 "blocked",
                 released=False,
@@ -293,7 +293,7 @@ def _execute_batch_review(
                 recovery_action=recovery_action,
                 next_action=recovery_action,
             )
-    if context["status"] == "[x]":
+    if context["status"] in {"[x]", "[-]"}:
         hypothesis_id = str(args.get("hypothesis_id") or "").strip()
         bound_hyp = (
             hypotheses.find_by_id(engagement / "hypotheses.md", hypothesis_id)

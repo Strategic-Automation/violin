@@ -99,7 +99,7 @@ def test_get_data_urlencode_is_not_treated_as_post(tmp_path: Path) -> None:
         tmp_path,
         ["curl -G --data-urlencode 'u=http://x' https://t/api/v1/users/abc-123"],
     )
-    assert "GET /api/v1/users/{user_uuid}" in _tested(eng)
+    assert "GET /api/v1/users/<user_uuid>" in _tested(eng)
 
 
 def test_trailing_slash_path_matches_without_extra_prefix(tmp_path: Path) -> None:

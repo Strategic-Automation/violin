@@ -65,11 +65,31 @@ def _normalize_phase_token(raw_phase: str) -> str:
     return canonical_phase_key(raw_phase)
 
 
+_REQUIRED_COMPLETION_PHASES = ("RECON", "TESTING", "POST_EXPLOITATION")
+
+
+def _is_ctf_scope(eng_dir: Path) -> bool:
+    """Return True when ``scope/scope.yaml`` explicitly declares a CTF engagement."""
+    scope_path = eng_dir / "scope" / "scope.yaml"
+    if not scope_path.is_file():
+        return False
+    from ..commands.targets import read_scope_yaml
+
+    scope_data, err = read_scope_yaml(scope_path)
+    if err is not None or not isinstance(scope_data, dict):
+        return False
+    engagement = scope_data.get("engagement") or {}
+    return (
+        isinstance(engagement, dict) and str(engagement.get("type") or "").strip().lower() == "ctf"
+    )
+
+
 def _derive_ptt_state(
     ptt_path: Path,
     *,
     fallback_phase: str = "",
     active_lanes: list[dict[str, Any]] | None = None,
+    require_reporting: bool = True,
 ) -> tuple[str, str | None, str | None, str]:
     """Derive authoritative phase, active task, and engagement state from live PTT."""
     tasks = ptt.parse_ptt(ptt_path)
@@ -94,23 +114,38 @@ def _derive_ptt_state(
                 "assign active tasks to lanes before recording a checkpoint"
             )
 
-    # Prefer the single unowned "default" lane task (matching ptt.resolve_lane_task
-    # without re-acquiring runtime.json.lock while checkpoint locks are held); fall
-    # back to the first active task when every [~] task is owned by a child lane.
-    active = unowned[0] if len(unowned) == 1 else (active_tasks[0] if active_tasks else None)
-    if active is not None:
+    # Match ptt.resolve_lane_task(eng, "default") without re-acquiring runtime.json.lock:
+    # sole active [~] or single unowned [~] resolves to that task; when multiple [~]
+    # tasks are all owned by child lanes, return active_task_id=None with state="active".
+    if len(unowned) == 1:
+        active = unowned[0]
         title = redact_single_line(active.title) or active.title.strip()
         return (active.phase, active.id, title, "active")
+    if len(active_tasks) == 1:
+        active = active_tasks[0]
+        title = redact_single_line(active.title) or active.title.strip()
+        return (active.phase, active.id, title, "active")
+    if len(active_tasks) > 1:
+        return (active_tasks[0].phase, None, None, "active")
 
     reporting_tasks = [task for task in tasks if _normalize_phase_token(task.phase) == "REPORTING"]
-    reporting_skipped = any(task.status == "[-]" for task in reporting_tasks) and not any(
-        task.status == "[x]" for task in reporting_tasks
+    reporting_complete = (
+        bool(reporting_tasks) and any(task.status == "[x]" for task in reporting_tasks)
+        if require_reporting
+        else (not reporting_tasks or any(task.status == "[x]" for task in reporting_tasks))
     )
+    earlier_phase_incomplete = False
+    for phase_key in _REQUIRED_COMPLETION_PHASES:
+        phase_tasks = [task for task in tasks if _normalize_phase_token(task.phase) == phase_key]
+        if phase_tasks and not any(task.status == "[x]" for task in phase_tasks):
+            earlier_phase_incomplete = True
+            break
     all_done = (
         bool(tasks)
         and all(task.status in {"[x]", "[-]"} for task in tasks)
         and any(task.status == "[x]" for task in tasks)
-        and not reporting_skipped
+        and reporting_complete
+        and not earlier_phase_incomplete
     )
     if all_done:
         completed = [task for task in tasks if task.status == "[x]"]
@@ -330,7 +365,10 @@ def record_checkpoint(
 
             fallback_phase = str((existing or {}).get("phase_current") or "").strip()
             phase_current, active_task_id, active_task_title, engagement_state = _derive_ptt_state(
-                ptt_path, fallback_phase=fallback_phase, active_lanes=active_lanes
+                ptt_path,
+                fallback_phase=fallback_phase,
+                active_lanes=active_lanes,
+                require_reporting=not _is_ctf_scope(resolved_dir),
             )
 
             if expected_phase.strip() and _normalize_phase_token(

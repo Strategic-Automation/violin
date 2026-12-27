@@ -195,6 +195,7 @@ _EXEC_WIRE_TRUTHY = frozenset(
         "ready_port",
     }
 )
+_EXEC_PREVIEW_LIMIT = 16384
 _BURST_PREVIEW_LIMIT = 4096
 
 
@@ -336,7 +337,10 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             or res.get("accounting_pending")
             or res.get("finalization_error")
         ):
-            failed_wire = wrap_untrusted_payload(_project_exec_wire(res), tool_name="violin_exec")
+            failed_wire = wrap_untrusted_payload(
+                _project_exec_wire(res, preview_limit=_EXEC_PREVIEW_LIMIT),
+                tool_name="violin_exec",
+            )
             return _json(
                 "execution_failed",
                 execution_status=execution_status,
@@ -385,7 +389,8 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             extra.setdefault("pending_batch_id", pending_sync.get("batch_id"))
             extra.setdefault("pending_command_count", len(pending_sync.get("commands") or ()))
         wire_payload = wrap_untrusted_payload(
-            {**extra, **_project_exec_wire(res)}, tool_name="violin_exec"
+            {**extra, **_project_exec_wire(res, preview_limit=_EXEC_PREVIEW_LIMIT)},
+            tool_name="violin_exec",
         )
         return _json(
             "ok",
@@ -416,7 +421,11 @@ def handle_exec_status(args: dict, **kwargs):
     extra: dict[str, Any] = {}
     if res.get("evidence_warning"):
         extra["warnings"] = [str(res["evidence_warning"])]
-    return _json("ok", execution_status=execution_status, **extra, **res)
+    wire_payload = wrap_untrusted_payload(
+        {**extra, **_project_exec_wire(res, preview_limit=_BURST_PREVIEW_LIMIT)},
+        tool_name="violin_exec_status",
+    )
+    return _json("ok", execution_status=execution_status, **wire_payload)
 
 
 def _path_mentioned_in_commands(rel_path: str, commands: list[str]) -> bool:
@@ -552,7 +561,11 @@ def _reconcile_burst_evidence_diagnostics(
 def handle_exec_cancel(args: dict, **kwargs):
     res = execution.cancel(args.get("eng_dir"), args.get("execution_id"))
     execution_status = res.pop("status", None)
-    return _json("ok", execution_status=execution_status, **res)
+    wire_payload = wrap_untrusted_payload(
+        _project_exec_wire(res, preview_limit=_BURST_PREVIEW_LIMIT),
+        tool_name="violin_exec_cancel",
+    )
+    return _json("ok", execution_status=execution_status, **wire_payload)
 
 
 def _get_pending_sync(eng_dir: str, lane_id: str) -> dict[str, Any] | None:

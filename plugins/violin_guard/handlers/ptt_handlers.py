@@ -48,6 +48,42 @@ class _ValidatedPttInput(NamedTuple):
     candidate_source: str
 
 
+_PHASE_ORDER = tuple(ptt.Phase)
+_GATED_PRIOR_PHASES = frozenset({ptt.Phase.RECON, ptt.Phase.TESTING, ptt.Phase.REPORTING})
+
+
+def _validate_earlier_phases_exit(
+    eng_dir: Path,
+    tasks: list[ptt.PttTask],
+    task_id: str,
+    target_phase: ptt.Phase,
+) -> None:
+    """Enforce earlier phase-exit gates when advancing with no active ``[~]`` task."""
+    target_idx = _PHASE_ORDER.index(target_phase)
+    for earlier_phase in _PHASE_ORDER[:target_idx]:
+        if earlier_phase not in _GATED_PRIOR_PHASES:
+            continue
+        earlier_tasks = [
+            item
+            for item in tasks
+            if item.id != task_id and ptt.normalize_phase(item.phase) == earlier_phase
+        ]
+        if not earlier_tasks or any(item.status == "[x]" for item in earlier_tasks):
+            continue
+        closed_without_done = any(
+            item.status in {"[-]", "[!]"} for item in earlier_tasks
+        ) and not any(item.status == "[~]" for item in earlier_tasks)
+        late_phase_jump = target_phase in {ptt.Phase.POST_EXPLOITATION, ptt.Phase.REPORTING}
+        if not (closed_without_done or late_phase_jump):
+            continue
+        _validate_phase_exit(eng_dir, earlier_tasks[-1].id, "[x]")
+        if closed_without_done or target_phase == ptt.Phase.REPORTING:
+            raise ValueError(
+                f"cannot start {target_phase.value} task {task_id!r} while earlier phase "
+                f"{earlier_phase.value} has no completed [x] task"
+            )
+
+
 def _start_ptt_task_payload(
     ptt_path: Path,
     tasks: list[ptt.PttTask],
@@ -97,6 +133,8 @@ def _start_ptt_task_payload(
             _validate_phase_exit(resolved_dir, active.id, "[x]")
         superseded_note = f"{active.note} [superseded-by:{task_id}]".strip()
         updates[active.id] = ("[x]", superseded_note)
+    elif active is None and not phase_exit_validated:
+        _validate_earlier_phases_exit(resolved_dir, tasks, task_id, phase)
     ptt.update_tasks(ptt_path, updates)
     payload: dict[str, Any] = {
         "task_id": task_id,
@@ -228,6 +266,9 @@ def _validate_record_ptt_inputs(
         phase = ptt.normalize_phase(selected_phase)
     except ValueError as exc:
         raise ValueError(f"PTT task {task!r} must sit below a valid Phase heading") from exc
+
+    if requested_status == "[~]" and active is None and validate_phase_exit:
+        _validate_earlier_phases_exit(_eng_path(args["eng_dir"]), doc, str(task), phase)
 
     hypothesis_id, vulnerability_class, candidate_source = _validate_hypothesis_context(
         args["eng_dir"], phase, hypothesis_id, requested_status
@@ -370,6 +411,8 @@ def _apply_ptt_task_transition(
     phase_exit_validated: bool = False,
     result_disposition: str | None = None,
     negative_confidence: Any = None,
+    hypothesis_id: str = "",
+    outcome: str = "",
 ) -> dict[str, Any]:
     """Apply PTT state mutations and return structured response payload."""
     note = _redact_sensitive_note(note)
@@ -414,7 +457,7 @@ def _apply_ptt_task_transition(
         if same_phase_queued:
             ptt.update_task(ptt_file, task, status, note)
             return {"task_id": task, "task_closed": True}
-        if status == "[x]":
+        if status in {"[x]", "[-]"}:
             conf_errors = check_negative_confidence_for_close(
                 _eng_path(eng_dir),
                 task,
@@ -425,6 +468,28 @@ def _apply_ptt_task_transition(
                 raise ValueError(
                     "negative-confidence gate blocked closing task: " + "; ".join(conf_errors)
                 )
+            bound_hyp = (
+                hypotheses.find_by_id(_eng_path(eng_dir) / "hypotheses.md", hypothesis_id)
+                if hypothesis_id
+                else None
+            )
+            is_negative_close = (
+                (
+                    result_disposition is not None
+                    and str(result_disposition).strip().lower() == "negative"
+                )
+                or (bound_hyp is not None and bound_hyp.canonical_status() == "Rejected")
+                or str(outcome or "").strip().lower() in {"rejected", "negative", "not_vulnerable"}
+            )
+            if is_negative_close:
+                combined_fields = {
+                    **(bound_hyp.to_dict() if bound_hyp is not None else {}),
+                    "note": note,
+                    **({"outcome": outcome} if outcome else {}),
+                }
+                xss_errors = hypotheses.stored_xss_rejection_errors(combined_fields)
+                if xss_errors:
+                    raise ValueError("; ".join(xss_errors))
         _validate_phase_exit(_eng_path(eng_dir), task, status)
         ptt.update_task(ptt_file, task, status, note)
         return {"task_id": task, "task_closed": True}
@@ -537,6 +602,8 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             phase_exit_validated=True,
             result_disposition=args.get("result_disposition"),
             negative_confidence=args.get("negative_confidence"),
+            hypothesis_id=hypothesis_id,
+            outcome=str(args.get("outcome") or ""),
         )
         if delivered_skill:
             payload["skill"] = delivered_skill

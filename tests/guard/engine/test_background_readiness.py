@@ -97,8 +97,13 @@ def test_occupied_port_bind_failure_reports_failed_with_stderr(
         )
     )
     assert status_payload["execution_status"] == "failed"
-    assert status_payload["history_recorded"] is True
-    assert status_payload["receipt_kind"] == "execution"
+    assert "history_recorded" not in status_payload
+    assert "receipt_kind" not in status_payload
+    manifest = json.loads(
+        (eng / status_payload["evidence_paths"]["manifest"]).read_text(encoding="utf-8")
+    )
+    assert manifest["receipt_kind"] == "execution"
+    assert manifest["history_recorded"] is True
 
     history_text = (eng / "state" / "history.md").read_text(encoding="utf-8")
     assert "status=failed" in history_text

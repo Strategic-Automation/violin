@@ -124,7 +124,6 @@ def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
             in {"curl", "wget"}
         ]
         if not segments:
-            rows.append((_infer_http_method(cmd), low))
             continue
         for segment in segments:
             raw = str(getattr(segment, "raw_text", "") or low)
@@ -133,8 +132,8 @@ def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
 
 
 def _sanitize_braces(text: str) -> str:
-    """Replace ``{param}`` placeholders with ``<param>`` to avoid brace interpolation."""
-    return re.sub(r"\{([^}]+)\}", r"<\1>", text)
+    """Replace all literal ``{`` and ``}`` braces to avoid brace interpolation."""
+    return text.replace("{", "<").replace("}", ">")
 
 
 def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
@@ -171,12 +170,12 @@ def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
         skill, technique = route_skill_for_family(family)
         families.append(
             {
-                "family": family,
+                "family": _sanitize_braces(family),
                 "skill": skill,
                 "technique": technique,
                 "total_ops": len(ops),
                 "untested_ops": untested,
-                "all_ops": [entry["op"] for entry in ops],
+                "all_ops": [_sanitize_braces(entry["op"]) for entry in ops],
             }
         )
     return families

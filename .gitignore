@@ -7,8 +7,8 @@ __pycache__/
 .pytest_cache/
 .pytest-*/
 skills/.usage.json
-.pytest-review-*/
 *.lock
+!uv.lock
 
 # OS
 .DS_Store
@@ -50,7 +50,8 @@ active_profile
 memories/
 sessions/
 logs/
-plans/
+/plans/
+docs/superpowers/plans/
 workspace/
 home/
 local/
@@ -78,3 +79,7 @@ backups/
 errors.log
 .hermes_history
 .benchmark-live/
+fixtures/
+.superpowers/
+dist/
+.uv-cache*/
