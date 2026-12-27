@@ -19,6 +19,7 @@ from plugins.violin_guard.core.engagement import (
 from plugins.violin_guard.core.evidence import history
 from plugins.violin_guard.core.skills import skill_policy, skill_receipt_store, skill_receipts
 from plugins.violin_guard.gates import command
+from plugins.violin_guard.handlers import target_handlers
 from plugins.violin_guard.handlers.ptt_review import handle_review_batch
 
 
@@ -297,3 +298,79 @@ def test_command_gate_allows_lane_owned_parallel_active_tasks(tmp_path: Path) ->
     )
     assert not any("multiple active" in err.lower() for err in res.errors)
     assert any("active PTT task: PT-1" in info for info in res.infos)
+
+
+def test_unowned_default_task_allowed_for_child_and_preferred_in_checkpoint(tmp_path: Path) -> None:
+    eng = tmp_path / "eng"
+    assert bootstrap.init_engagement(eng, host="10.10.10.10", session_id="parent-s1") == 0
+    # Place child lane task PT-1 ABOVE unowned default task PT-0 to catch file-order bugs.
+    (eng / "state" / "ptt.md").write_text(
+        "# PTT\n\n"
+        "## Phase: TESTING\n\n"
+        "| ID | Status | Task | Notes |\n"
+        "|---|---|---|---|\n"
+        "| PT-1 | [~] | Child cart lane | lane-a |\n\n"
+        "## Phase: RECON\n\n"
+        "| ID | Status | Task | Notes |\n"
+        "|---|---|---|---|\n"
+        "| PT-0 | [~] | Orchestrator recon | default |\n",
+        encoding="utf-8",
+    )
+    sessions.register_child_session(
+        eng, parent_session_id="parent-s1", child_session_id="child-a", lane_id="lane-a"
+    )
+    state.register_lane(eng, lane_id="lane-a", session_id="child-a", task_id="PT-1")
+
+    # 1. check_command for child lane accepts PT-0 (default) alongside PT-1 (lane-a).
+    cmd_res = command.check_command(
+        command.CheckCommandArgs(
+            command="curl -isS https://10.10.10.10/cart",
+            phase="TESTING",
+            eng_dir=str(eng),
+            trusted_session_id="child-a",
+            lane_id="lane-a",
+        )
+    )
+    assert not any("not owned" in err.lower() for err in cmd_res.errors)
+    assert any("active PTT task: PT-1" in info for info in cmd_res.infos)
+
+    # 2. handle_status for child lane accepts PT-0 and resolves current_task to PT-1.
+    child_status = json.loads(
+        target_handlers.handle_status({"eng_dir": str(eng)}, session_id="child-a")
+    )
+    assert child_status["current_task"] == "PT-1"
+    assert not any(b.get("code") == "ptt" for b in child_status["blockers"])
+
+    # 3. handle_status for default lane resolves current_task to PT-0.
+    parent_status = json.loads(
+        target_handlers.handle_status({"eng_dir": str(eng)}, session_id="parent-s1")
+    )
+    assert parent_status["current_task"] == "PT-0"
+    assert not any(b.get("code") == "ptt" for b in parent_status["blockers"])
+
+    # 4. record_checkpoint succeeds and prefers default lane task PT-0 over earlier row PT-1.
+    ckpt_res = continuity.record_checkpoint(
+        eng, summary="Parallel run with default task", next_action="Continue"
+    )
+    assert ckpt_res["engagement_state"] == "active"
+    assert ckpt_res["active_task_id"] == "PT-0"
+    assert ckpt_res["phase_current"] == "RECON"
+
+    # 5. A second unowned [~] task still fails closed in command, status, and checkpoint.
+    (eng / "state" / "ptt.md").write_text(
+        (eng / "state" / "ptt.md").read_text(encoding="utf-8")
+        + "| PT-9 | [~] | Stray unowned | bad |\n",
+        encoding="utf-8",
+    )
+    bad_cmd = command.check_command(
+        command.CheckCommandArgs(
+            command="curl -isS https://10.10.10.10/cart",
+            phase="TESTING",
+            eng_dir=str(eng),
+            trusted_session_id="child-a",
+            lane_id="lane-a",
+        )
+    )
+    assert any("not owned" in err.lower() for err in bad_cmd.errors)
+    with pytest.raises(ValueError, match="unowned active PTT task"):
+        continuity.record_checkpoint(eng, summary="Should fail", next_action="Fix PTT")

@@ -174,7 +174,7 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
         if active_lanes
         else None
     )
-    if owned_active is not None and lane_id == state.DEFAULT_LANE:
+    if owned_active is not None:
         default_task = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE, tasks=parsed_tasks)
         if default_task is not None:
             owned_active.add(default_task.id)

@@ -284,7 +284,7 @@ def handle_status(args, **kwargs):
         if active_lanes
         else None
     )
-    if owned_active is not None and caller_lane == state.DEFAULT_LANE:
+    if owned_active is not None:
         default_task = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE, tasks=tasks)
         if default_task is not None:
             owned_active.add(default_task.id)

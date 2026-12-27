@@ -80,20 +80,24 @@ def _derive_ptt_state(
         for lane in lanes
         if str(lane.get("task_id") or "").strip()
     }
+    unowned = [task for task in active_tasks if task.id not in owned_ids]
     if len(active_tasks) > 1:
         if not lanes:
             raise ValueError(
                 f"multiple active PTT tasks ({len(active_tasks)}) found in {ptt_path}; "
                 "resolve PTT ambiguity before recording a checkpoint"
             )
-        unowned = [task.id for task in active_tasks if task.id not in owned_ids]
-        if unowned:
+        if len(unowned) > 1:
+            unowned_ids = ", ".join(sorted(task.id for task in unowned))
             raise ValueError(
-                f"unowned active PTT task(s) ({', '.join(sorted(unowned))}) found in {ptt_path}; "
+                f"unowned active PTT task(s) ({unowned_ids}) found in {ptt_path}; "
                 "assign active tasks to lanes before recording a checkpoint"
             )
 
-    active = ptt.find_active_task(tasks)
+    # Prefer the single unowned "default" lane task (matching ptt.resolve_lane_task
+    # without re-acquiring runtime.json.lock while checkpoint locks are held); fall
+    # back to the first active task when every [~] task is owned by a child lane.
+    active = unowned[0] if len(unowned) == 1 else (active_tasks[0] if active_tasks else None)
     if active is not None:
         title = redact_single_line(active.title) or active.title.strip()
         return (active.phase, active.id, title, "active")
