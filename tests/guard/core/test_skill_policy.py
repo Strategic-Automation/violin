@@ -242,8 +242,7 @@ def test_every_shipped_vulnerability_playbook_stem_is_routable() -> None:
     phase_playbooks = {
         "scoping",
         "recon",
-        "vuln-research",
-        "exploitation",
+        "testing",
         "post-exploitation",
         "reporting",
         "tools",

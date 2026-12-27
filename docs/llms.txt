@@ -1,6 +1,6 @@
 # Violin
 
-> Supervised, Hermes-native penetration-testing profile: 48 routed playbooks across 8 skills behind a required execution guard, disk-persistent engagement state, and findings bound to signed execution receipts. MIT licensed.
+> Supervised, Hermes-native penetration-testing profile: 47 routed playbooks across 8 skills behind a required execution guard, disk-persistent engagement state, and findings bound to signed execution receipts. MIT licensed.
 
 Violin is an installable profile plus plugin for Hermes Agent. The agent plans an engagement against an approved scope, routes security playbooks by task, executes target commands only through the guard, and submits findings that must cite authenticated execution receipts. A human operator approves scope and signs off on severity and report inclusion.
 

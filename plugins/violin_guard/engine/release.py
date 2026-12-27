@@ -368,6 +368,9 @@ def _check_stale_skill_docs(root: Path, result: ReleaseCheckResult) -> None:
         "handoff_trigger": "removed scenario handoff argument",
         "handoff_evidence": "removed scenario handoff argument",
         "parent_task_id": "removed scenario handoff argument",
+        "VULN_RESEARCH": "removed legacy phase (use TESTING)",
+        "vuln-research.md": "merged into playbooks/testing.md",
+        "playbooks/exploitation.md": "merged into playbooks/testing.md",
     }
     if not skills_root.exists():
         return
