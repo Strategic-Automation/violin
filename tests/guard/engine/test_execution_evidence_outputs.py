@@ -167,7 +167,8 @@ def test_a_background_command_still_seals_only_its_own_output(tmp_path):
     )
     deadline = time.monotonic() + 15
     current = receipt
-    while current.get("status") == "running" and time.monotonic() < deadline:
+    # status() can report the transitional "finalizing" state before completion.
+    while current.get("status") in {"running", "finalizing"} and time.monotonic() < deadline:
         time.sleep(0.05)
         current = execution.status(str(eng), receipt["execution_id"])
 
