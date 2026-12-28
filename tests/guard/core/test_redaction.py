@@ -150,3 +150,21 @@ def test_redaction_preserves_mid_sentence_authorization_prose_and_masks_headers(
     assert "secret-val" not in redact_text('{"authorization": "secret-val"}')
     assert "secret-val" not in redact_text("authorization=secret-val")
     assert "dXNlcjpwYXNz" not in redact_text("curl -H 'Authorization: Basic dXNlcjpwYXNz'")
+
+
+def test_redaction_leaves_shell_regex_extraction_commands_intact() -> None:
+    command = (
+        "TOK=$(curl -sS https://t/api/v1/auth/login | "
+        r"""sed -n 's/.*"access_token": "\([^"]*\)".*/\1/p')"""
+        '; curl -isS https://t/api/v1/auth/me -H "Authorization: Bearer $TOK"'
+    )
+
+    assert redact_text(command) == command
+    assert redact_single_line(command) == command
+
+
+def test_redaction_still_masks_json_and_assignment_secrets() -> None:
+    assert "s3cr3t-value" not in redact_text('{"access_token": "s3cr3t-value"}')
+    assert "hunter2" not in redact_text("password=hunter2")
+    assert "hunter2" not in redact_single_line("password: hunter2")
+    assert "abc123def456" not in redact_text("api_key=abc123def456")
