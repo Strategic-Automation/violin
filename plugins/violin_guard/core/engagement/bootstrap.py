@@ -80,13 +80,9 @@ _GUARD_STATE_REL = (
 ARTIFACT_DIRECTORIES = (
     "exploits",
     "evidence/recon",
-    "evidence/vuln-research",
-    "evidence/exploitation",
+    "evidence/testing",
     "evidence/post-exploitation",
-    "evidence/privesc",
-    "evidence/flags",
     "evidence/reporting",
-    "evidence/retrospective",
     "evidence/executions",
     "reporting",
     "retrospective",
@@ -151,7 +147,8 @@ def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
         data = {}
     if not isinstance(data, dict):
         data = {}
-    data.setdefault("version", 1)
+    data.setdefault("version", 2)
+    data.setdefault("revision", 1)
     data["engagement_id"] = f"{host}-{datetime.now(UTC).date().isoformat()}"
     data["eng_dir"] = str(eng_dir)
     data["last_checkpoint"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -162,17 +159,8 @@ def _render_checkpoint(eng_dir: Path, host: str, template_content: str) -> str:
         ("history_file", "state/history.md"),
         ("hypotheses_file", "hypotheses.md"),
         ("phase_summary_file", "state/phase-summary.md"),
+        ("active_lanes", []),
         ("open_items", []),
-        (
-            "deferred",
-            {
-                "waiting_count": 0,
-                "reactivated_count": 0,
-                "blocked_count": 0,
-                "resolved_count": 0,
-                "items": [],
-            },
-        ),
     ):
         data.setdefault(key, default)
     return json.dumps(data, indent=2) + "\n"
@@ -270,20 +258,15 @@ def _ctf_ptt(host: str) -> str:
 |----|--------|------|------------------|
 | PT-CTF-001 | [~] | Enumerate services and attack surface | evidence/recon/ |
 
-## Phase: EXPLOITATION
+## Phase: TESTING
 | ID | Status | Task | Evidence / Notes |
 |----|--------|------|------------------|
-| PT-CTF-002 | [ ] | Validate an in-scope foothold | evidence/exploitation/ |
+| PT-CTF-002 | [ ] | Validate an in-scope foothold | evidence/testing/ |
 
-## Phase: PRIVESC
+## Phase: POST_EXPLOITATION
 | ID | Status | Task | Evidence / Notes |
 |----|--------|------|------------------|
-| PT-CTF-003 | [ ] | Enumerate and validate privilege escalation | evidence/exploitation/ |
-
-## Phase: FLAGS
-| ID | Status | Task | Evidence / Notes |
-|----|--------|------|------------------|
-| PT-CTF-004 | [ ] | Capture user.txt and root.txt | evidence/flags/ |
+| PT-CTF-003 | [ ] | Escalate privileges and capture flags | evidence/post-exploitation/ |
 """
 
 
@@ -293,7 +276,7 @@ def seed_coverage_matrix(eng_dir: Path, scope_data: dict) -> None:
     Seeds coverage with the shared engagement shape (lowercased obligation
     keys, ``pending`` status, or ``blocked`` with guard reason when ROE prohibits
     a depth-expanded action) so a fresh engagement's matrix matches the keys the
-    VULN_RESEARCH close gate expects instead of placeholder example paths.
+    TESTING close gate expects instead of placeholder example paths.
     """
     expansion = expand_coverage_obligations(eng_dir, scope_data or {})
     if not expansion.obligations:

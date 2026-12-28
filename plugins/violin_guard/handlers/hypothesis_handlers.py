@@ -84,7 +84,7 @@ def _routed_skill_for_record(record: Any) -> str:
     from ..core.skills.skill_policy import resolve_skill_route
 
     decision = resolve_skill_route(
-        "VULN_RESEARCH",
+        "TESTING",
         getattr(record, "vuln_class", None) or None,
         getattr(record, "candidate_source", None) or None,
     )

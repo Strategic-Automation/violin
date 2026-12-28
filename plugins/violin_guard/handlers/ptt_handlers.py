@@ -7,8 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
-from ..core.engagement.disposition_policy import _extract_evidence_tokens
+from ..core.engagement import hypotheses, ptt, state
 from ..core.engagement.openapi_inventory import schema_family_lanes
 from ..core.engagement.phases import requires_hypothesis
 from ..core.skills.skill_policy import routable_context
@@ -25,13 +24,9 @@ from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
-    attach_deferred_surfacing,
     check_negative_confidence_for_close,
     pending_close_errors,
     recon_exit_missing,
-)
-from .ptt_rebind import (
-    handle_rebind_pending_batch,
 )
 from .ptt_review import (
     handle_review_batch,
@@ -53,6 +48,42 @@ class _ValidatedPttInput(NamedTuple):
     candidate_source: str
 
 
+_PHASE_ORDER = tuple(ptt.Phase)
+_GATED_PRIOR_PHASES = frozenset({ptt.Phase.RECON, ptt.Phase.TESTING, ptt.Phase.REPORTING})
+
+
+def _validate_earlier_phases_exit(
+    eng_dir: Path,
+    tasks: list[ptt.PttTask],
+    task_id: str,
+    target_phase: ptt.Phase,
+) -> None:
+    """Enforce earlier phase-exit gates when advancing with no active ``[~]`` task."""
+    target_idx = _PHASE_ORDER.index(target_phase)
+    for earlier_phase in _PHASE_ORDER[:target_idx]:
+        if earlier_phase not in _GATED_PRIOR_PHASES:
+            continue
+        earlier_tasks = [
+            item
+            for item in tasks
+            if item.id != task_id and ptt.normalize_phase(item.phase) == earlier_phase
+        ]
+        if not earlier_tasks or any(item.status == "[x]" for item in earlier_tasks):
+            continue
+        closed_without_done = any(
+            item.status in {"[-]", "[!]"} for item in earlier_tasks
+        ) and not any(item.status == "[~]" for item in earlier_tasks)
+        late_phase_jump = target_phase in {ptt.Phase.POST_EXPLOITATION, ptt.Phase.REPORTING}
+        if not (closed_without_done or late_phase_jump):
+            continue
+        _validate_phase_exit(eng_dir, earlier_tasks[-1].id, "[x]")
+        if closed_without_done or target_phase == ptt.Phase.REPORTING:
+            raise ValueError(
+                f"cannot start {target_phase.value} task {task_id!r} while earlier phase "
+                f"{earlier_phase.value} has no completed [x] task"
+            )
+
+
 def _start_ptt_task_payload(
     ptt_path: Path,
     tasks: list[ptt.PttTask],
@@ -72,9 +103,7 @@ def _start_ptt_task_payload(
     if selected is None:
         raise ValueError(f"PTT task {task_id!r} not found")
     resolved_dir = ptt_path.parent.parent if eng_dir is None else Path(eng_dir)
-    if selected.status == "[!]" and handoffs.is_paused_handoff_parent(resolved_dir, task_id):
-        pass
-    elif selected.status not in {"[ ]", "[~]", "[x]", "[-]"}:
+    if selected.status not in {"[ ]", "[~]", "[x]", "[-]"}:
         raise ValueError(
             f"PTT task {task_id!r} has status {selected.status!r}; "
             "it must be [ ], [~], [x], or [-] before it can be started"
@@ -84,15 +113,28 @@ def _start_ptt_task_payload(
     except ValueError as exc:
         raise ValueError(f"PTT task {task_id!r} must sit below a valid Phase heading") from exc
 
-    active = ptt.find_active_task(tasks)
+    active = ptt.resolve_lane_task(resolved_dir, state.DEFAULT_LANE, tasks=tasks)
     updates = {task_id: (status, note)}
     if active and active.id != task_id:
+        owning_lanes = [
+            str(lane.get("lane_id") or "")
+            for lane in state.list_active_lanes(resolved_dir)
+            if str(lane.get("task_id") or "") == active.id
+        ]
+        if owning_lanes:
+            raise ValueError(
+                f"cannot auto-supersede active PTT task {active.id!r} because it is owned by "
+                f"active child lane(s) {', '.join(owning_lanes)}; wait for or stop the active "
+                "child lane(s) first"
+            )
         if state.has_pending_sync(resolved_dir):
             raise ValueError("an active PTT task already exists; review its pending batch first")
         if not phase_exit_validated:
             _validate_phase_exit(resolved_dir, active.id, "[x]")
         superseded_note = f"{active.note} [superseded-by:{task_id}]".strip()
         updates[active.id] = ("[x]", superseded_note)
+    elif active is None and not phase_exit_validated:
+        _validate_earlier_phases_exit(resolved_dir, tasks, task_id, phase)
     ptt.update_tasks(ptt_path, updates)
     payload: dict[str, Any] = {
         "task_id": task_id,
@@ -128,14 +170,6 @@ def _start_ptt_task(
             routing_advisory=routing_advisory,
             phase_exit_validated=phase_exit_validated,
         ),
-    )
-
-
-def _handoff_fields(args: dict[str, Any]) -> tuple[str, str, str]:
-    return (
-        str(args.get("parent_task_id") or "").strip(),
-        str(args.get("handoff_trigger") or "").strip(),
-        str(args.get("handoff_evidence") or "").strip(),
     )
 
 
@@ -198,8 +232,6 @@ def _validate_record_ptt_inputs(
     skill = str(args.get("skill") or "").strip()
     technique = str(args.get("technique") or "").strip()
     requested_status = (args.get("status") or "[~]").strip() or "[~]"
-    parent_task_id, handoff_trigger, handoff_evidence = _handoff_fields(args)
-    is_handoff = bool(parent_task_id or handoff_trigger or handoff_evidence)
 
     if not task or not note:
         raise ValueError("task id and non-empty lifecycle note required")
@@ -213,49 +245,8 @@ def _validate_record_ptt_inputs(
         )
 
     hypothesis_id = str(args.get("hypothesis_id") or "").strip()
-    if is_handoff:
-        if not (parent_task_id and handoff_trigger and handoff_evidence):
-            raise ValueError(
-                "parent_task_id, handoff_trigger, and handoff_evidence must all be provided "
-                "together when opening a scenario handoff"
-            )
-        if requested_status not in {"[~]", "[ ]"}:
-            raise ValueError("opening a scenario handoff requires status='[~]' or status='[ ]'")
-        selected = next((item for item in doc if item.id == task), None)
-        raw_phase = selected.phase if selected else str(args.get("phase") or "")
-        prelim_plan = handoffs.resolve_handoff_route(
-            handoff_trigger,
-            requested_skill=skill,
-            requested_phase=raw_phase,
-        )
-        phase = ptt.normalize_phase(prelim_plan.target_phase)
-        hypothesis_id, vulnerability_class, candidate_source = _validate_hypothesis_context(
-            args["eng_dir"], phase, hypothesis_id, requested_status
-        )
-        plan = handoffs.validate_handoff_request(
-            args["eng_dir"],
-            parent_task_id=parent_task_id,
-            child_task_id=str(task),
-            trigger=handoff_trigger,
-            evidence_or_hypothesis=handoff_evidence,
-            child_phase=raw_phase,
-            requested_skill=skill,
-            vulnerability_class=vulnerability_class,
-            candidate_source=candidate_source,
-            activate_child=(requested_status == "[~]"),
-        )
-        return _ValidatedPttInput(
-            task=task,
-            note=note,
-            skill=skill,
-            technique=technique,
-            phase=ptt.normalize_phase(plan.target_phase),
-            hypothesis_id=hypothesis_id,
-            vulnerability_class=plan.vulnerability_class,
-            candidate_source=plan.candidate_source,
-        )
 
-    active = ptt.find_active_task(doc)
+    active = ptt.resolve_lane_task(_eng_path(args["eng_dir"]), state.DEFAULT_LANE, tasks=doc)
     if requested_status == "[~]" and active and active.id != task and validate_phase_exit:
         _validate_phase_exit(_eng_path(args["eng_dir"]), active.id, "[x]")
     selected = next((item for item in doc if item.id == task), None)
@@ -276,13 +267,12 @@ def _validate_record_ptt_inputs(
     except ValueError as exc:
         raise ValueError(f"PTT task {task!r} must sit below a valid Phase heading") from exc
 
+    if requested_status == "[~]" and active is None and validate_phase_exit:
+        _validate_earlier_phases_exit(_eng_path(args["eng_dir"]), doc, str(task), phase)
+
     hypothesis_id, vulnerability_class, candidate_source = _validate_hypothesis_context(
         args["eng_dir"], phase, hypothesis_id, requested_status
     )
-    if not vulnerability_class and not candidate_source:
-        vulnerability_class, candidate_source = handoffs.handoff_route_context(
-            args["eng_dir"], str(task)
-        )
     if not skill:
         from ..core.skills.skill_policy import resolve_skill_route
 
@@ -327,17 +317,6 @@ def _prepare_record_ptt_delivery(
         adapter_cls=HermesSkillViewAdapter,
         delivered_skill_out=delivered_skill_out,
     )
-
-
-def _extract_handoff_evidence_paths(eng_dir: str | Path, handoff_evidence: str) -> list[str]:
-    """Extract engagement-relative evidence/ paths from handoff evidence or linked hypothesis."""
-    tokens = _extract_evidence_tokens(handoff_evidence)
-    if tokens:
-        return tokens
-    hyp = hypotheses.find_by_id(_eng_path(str(eng_dir)) / "hypotheses.md", handoff_evidence.strip())
-    if hyp is not None and hyp.runtime_evidence.strip():
-        return [item.strip() for item in hyp.runtime_evidence.split(",") if item.strip()]
-    return []
 
 
 def _attach_closeout_checkpoint_hint(payload: dict[str, Any], eng_dir: str, task_id: str) -> None:
@@ -387,7 +366,7 @@ def _attach_recommended_lanes(
                 "is genuinely absent or excluded by RoE."
             )
         return
-    if phase_value != "VULN_RESEARCH":
+    if phase_value != "TESTING":
         return
     try:
         from ..core.engagement.component_inventory import discover_component_lanes
@@ -432,6 +411,8 @@ def _apply_ptt_task_transition(
     phase_exit_validated: bool = False,
     result_disposition: str | None = None,
     negative_confidence: Any = None,
+    hypothesis_id: str = "",
+    outcome: str = "",
 ) -> dict[str, Any]:
     """Apply PTT state mutations and return structured response payload."""
     note = _redact_sensitive_note(note)
@@ -465,7 +446,7 @@ def _apply_ptt_task_transition(
 
     # Closing an active task (or folding a queued same-phase [ ] sub-task) outside a batch
     if status in {"[x]", "[-]"}:
-        active_task = ptt.find_active_task(doc)
+        active_task = ptt.resolve_lane_task(_eng_path(eng_dir), state.DEFAULT_LANE, tasks=doc)
         same_phase_queued = (
             existing.status == "[ ]"
             and active_task is not None
@@ -476,7 +457,7 @@ def _apply_ptt_task_transition(
         if same_phase_queued:
             ptt.update_task(ptt_file, task, status, note)
             return {"task_id": task, "task_closed": True}
-        if status == "[x]":
+        if status in {"[x]", "[-]"}:
             conf_errors = check_negative_confidence_for_close(
                 _eng_path(eng_dir),
                 task,
@@ -487,6 +468,28 @@ def _apply_ptt_task_transition(
                 raise ValueError(
                     "negative-confidence gate blocked closing task: " + "; ".join(conf_errors)
                 )
+            bound_hyp = (
+                hypotheses.find_by_id(_eng_path(eng_dir) / "hypotheses.md", hypothesis_id)
+                if hypothesis_id
+                else None
+            )
+            is_negative_close = (
+                (
+                    result_disposition is not None
+                    and str(result_disposition).strip().lower() == "negative"
+                )
+                or (bound_hyp is not None and bound_hyp.canonical_status() == "Rejected")
+                or str(outcome or "").strip().lower() in {"rejected", "negative", "not_vulnerable"}
+            )
+            if is_negative_close:
+                combined_fields = {
+                    **(bound_hyp.to_dict() if bound_hyp is not None else {}),
+                    "note": note,
+                    **({"outcome": outcome} if outcome else {}),
+                }
+                xss_errors = hypotheses.stored_xss_rejection_errors(combined_fields)
+                if xss_errors:
+                    raise ValueError("; ".join(xss_errors))
         _validate_phase_exit(_eng_path(eng_dir), task, status)
         ptt.update_task(ptt_file, task, status, note)
         return {"task_id": task, "task_closed": True}
@@ -586,48 +589,6 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
                 hypothesis_id=hypothesis_id,
             )
         note = _with_skill_token(note, skill, digest)
-        parent_task_id, handoff_trigger, handoff_evidence = _handoff_fields(args)
-        if parent_task_id:
-            redacted_note = _redact_sensitive_note(note)
-            handoff_result = handoffs.open_child_handoff_locked(
-                eng_dir,
-                parent_task_id=parent_task_id,
-                child_task_id=str(task),
-                trigger=handoff_trigger,
-                evidence_or_hypothesis=handoff_evidence,
-                child_title=str(args.get("title") or ""),
-                child_phase=phase.value,
-                child_note=redacted_note,
-                requested_skill=skill,
-                vulnerability_class=vuln_class,
-                candidate_source=cand_source,
-                activate_child=(status == "[~]"),
-            )
-            deferred_eval: dict[str, Any] | None = None
-            if handoff_trigger.strip().lower() == "initial-access-obtained":
-                ev_paths = _extract_handoff_evidence_paths(eng_dir, handoff_evidence)
-                if ev_paths:
-                    deferred_eval = deferred.evaluate_reactivations_locked(
-                        _eng_path(eng_dir),
-                        capability="initial_access",
-                        evidence=ev_paths,
-                    )
-            resp_payload: dict[str, Any] = {
-                "task_id": str(task),
-                "phase": phase.value,
-                "task_started": handoff_result["status"] == "active",
-                "task_created": True,
-                "task_status": "[~]" if handoff_result["status"] == "active" else "[ ]",
-                "binding": binding,
-                "handoff": handoff_result,
-            }
-            if delivered_skill:
-                resp_payload["skill"] = delivered_skill
-            attach_deferred_surfacing(resp_payload, eng_dir, deferred_eval)
-            if resp_payload["task_status"] == "[~]":
-                _attach_recommended_lanes(resp_payload, eng_dir, phase.value, str(task))
-            return _json("ok", **resp_payload)
-
         payload = _apply_ptt_task_transition(
             eng_dir,
             doc,
@@ -641,26 +602,19 @@ def handle_record_ptt(args: dict[str, Any], **kwargs: Any) -> str:
             phase_exit_validated=True,
             result_disposition=args.get("result_disposition"),
             negative_confidence=args.get("negative_confidence"),
+            hypothesis_id=hypothesis_id,
+            outcome=str(args.get("outcome") or ""),
         )
         if delivered_skill:
             payload["skill"] = delivered_skill
         if status == "[~]":
-            handoffs.activate_queued_handoff_locked(eng_dir, str(task))
             _attach_recommended_lanes(payload, eng_dir, phase.value, str(task))
-        elif status in {"[x]", "[-]"}:
-            completion = handoffs.complete_task_handoff_locked(
-                eng_dir, str(task), task_status=status
-            )
-            if completion is not None:
-                payload["handoff"] = completion
-            attach_deferred_surfacing(payload, eng_dir)
-            if status == "[x]" and phase.value == "REPORTING":
-                _attach_closeout_checkpoint_hint(payload, eng_dir, str(task))
+        elif status == "[x]" and phase.value == "REPORTING":
+            _attach_closeout_checkpoint_hint(payload, eng_dir, str(task))
         return _json("ok", **payload)
 
 
 __all__ = [
-    "handle_rebind_pending_batch",
     "handle_record_ptt",
     "handle_review_batch",
 ]

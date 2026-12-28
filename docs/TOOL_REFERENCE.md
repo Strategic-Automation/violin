@@ -22,11 +22,5 @@ in CI with `python scripts/check_tool_inventory.py --check`.
 | `violin_heartbeat_done` | Call AFTER heartbeat review. |
 | `violin_exec_burst` | Bounded command batch. |
 | `violin_target` | Resolve the canonical in-scope target for the engagement from scope.yaml (kills hardcoded-IP fragility: a box reset just edits scope.yaml, not every command in history). |
-| `violin_status` | Read-only status for the engagement directory: current task/phase, pending commands, blockers, skill-binding and heartbeat state, sync credit, and active backend. |
+| `violin_status` | Read-only status for the engagement directory (`eng_dir`): current task/phase, pending commands, blockers, skill-binding and heartbeat state, sync credit, and active backend. |
 | `violin_record_checkpoint` | Record an authoritative engagement continuity snapshot to state/checkpoint.json and state/phase-summary.md. |
-| `violin_manage_deferred` | Record, reactivate, resolve, or list first-class deferred testing records. |
-| `violin_worker_spawn` | Spawn one non-blocking async worker lane backed by ctx.subagent_lifecycle. |
-| `violin_worker_status` | Read-only lifecycle status for one spawned worker lane. |
-| `violin_worker_steer` | Send one steering message to a running worker lane. |
-| `violin_worker_cancel` | Request cancellation of one worker lane. |
-| `violin_worker_collect` | Collect a worker lane's terminal result, optionally waiting up to a deadline. |

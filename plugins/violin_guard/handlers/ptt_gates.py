@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from ..core.engagement import deferred, hypotheses, ptt
+from ..core.engagement import hypotheses, ptt
 from ..core.engagement.component_inventory import (
     COMPONENT_INVENTORY_RELATIVE_PATH,
     VALID_LAYERS,
@@ -36,9 +36,9 @@ from ..core.evidence.redaction import redact_single_line
 from ..gates import scope_gate
 
 # A REPORTING close is satisfied by a command that produced authenticated proof of
-# impact: one executed in an exploitation/later phase, or one executed under VULN_RESEARCH
+# impact: one executed in POST_EXPLOITATION, or one executed under TESTING
 # with a trusting receipt (validation proof-of-concepts legitimately live there).
-_LATER_PROOF_PHASES = frozenset({"EXPLOITATION", "POST_EXPLOITATION", "PRIVESC", "FLAGS"})
+_LATER_PROOF_PHASES = frozenset({"POST_EXPLOITATION"})
 
 
 @dataclass(frozen=True)
@@ -195,34 +195,18 @@ def recon_exit_missing(engagement: Path, *, force: bool = False) -> list[str]:
     return missing
 
 
-def deferred_hypothesis_ids(engagement: Path) -> set[str]:
-    """Return normalized hypothesis IDs currently held in non-resolved deferred entries."""
-    return {
-        str(entry.get("hypothesis_id") or "").strip().upper().removeprefix("H-")
-        for entry in deferred.list_deferred(engagement)
-        if entry.get("hypothesis_id")
-        and str(entry.get("status") or "waiting").strip().lower() != "resolved"
-    }
-
-
 def unresolved_hypotheses(
     engagement: Path,
     board: list[Any] | None = None,
-    *,
-    deferred_hyps: set[str] | None = None,
 ) -> list[str]:
-    """Return H-IDs that block VULN_RESEARCH closure under the authoritative rule."""
+    """Return H-IDs that block TESTING closure under the authoritative rule."""
     resolved_board = (
         board if board is not None else hypotheses.parse_hypotheses(engagement / "hypotheses.md")
-    )
-    resolved_deferred = (
-        deferred_hyps if deferred_hyps is not None else deferred_hypothesis_ids(engagement)
     )
     return [
         f"H-{item.id}"
         for item in resolved_board
-        if item.id.upper().removeprefix("H-") not in resolved_deferred
-        and (
+        if (
             item.canonical_status() == "Candidate"
             or (
                 item.canonical_status() == "Likely"
@@ -230,34 +214,6 @@ def unresolved_hypotheses(
             )
         )
     ]
-
-
-def attach_deferred_surfacing(
-    payload: dict[str, Any],
-    eng_dir: str | Path,
-    eval_result: dict[str, Any] | None = None,
-    *,
-    newly_reactivated: list[dict[str, Any]] | None = None,
-    newly_blocked: list[dict[str, Any]] | None = None,
-) -> None:
-    """Attach newly reactivated/blocked or pending-reactivated deferral notices to payload."""
-    reactivated = (
-        list(newly_reactivated)
-        if newly_reactivated is not None
-        else list((eval_result or {}).get("reactivated") or [])
-    )
-    blocked = (
-        list(newly_blocked)
-        if newly_blocked is not None
-        else list((eval_result or {}).get("blocked") or [])
-    )
-    summary = deferred.deferred_status_summary(eng_dir)
-    if reactivated or blocked or summary["reactivated_count"] > 0:
-        payload["deferred_reactivations"] = {
-            "newly_reactivated": reactivated,
-            "newly_blocked": blocked,
-            "summary": summary,
-        }
 
 
 def check_negative_confidence_for_close(
@@ -299,7 +255,7 @@ def _validate_recon_exit(engagement: Path, _board: list[Any]) -> None:
         )
 
 
-def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
+def _validate_testing_exit(engagement: Path, board: list[Any]) -> None:
     scope_path = engagement / "scope" / "scope.yaml"
     scope_data = scope_gate.load_scope(scope_path) if scope_path.is_file() else {}
     close_errors: list[str] = []
@@ -325,9 +281,7 @@ def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
             )
         matrix_path = engagement / "state" / "coverage-matrix.yaml"
         if not matrix_path.is_file():
-            close_errors.append(
-                "VULN_RESEARCH cannot close until state/coverage-matrix.yaml exists"
-            )
+            close_errors.append("TESTING cannot close until state/coverage-matrix.yaml exists")
         else:
             matrix, matrix_err = _safe_load_yaml(matrix_path, "state/coverage-matrix.yaml")
             if matrix_err is not None:
@@ -385,12 +339,11 @@ def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
                             )
                         close_errors.append(message + ". " + " ".join(hints))
 
-    deferred_hyps = deferred_hypothesis_ids(engagement)
-    unresolved = unresolved_hypotheses(engagement, board, deferred_hyps=deferred_hyps)
+    unresolved = unresolved_hypotheses(engagement, board)
     if unresolved:
         close_errors.append("unresolved hypotheses: " + ", ".join(unresolved))
     else:
-        untested_note = engagement / "evidence" / "vuln-research" / "untested-routes.md"
+        untested_note = engagement / "evidence" / "testing" / "untested-routes.md"
         note_text = (
             untested_note.read_text(encoding="utf-8", errors="replace").lower()
             if untested_note.is_file()
@@ -418,15 +371,13 @@ def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
                 "method + URL path in evidence/executions/*.json receipts. "
                 "Dispatch untested families in parallel batches of "
                 "up to 4 via native delegate_task under violin_guard (no canary needed), "
-                "or justify each deferred family by name in evidence/vuln-research/untested-routes.md "
+                "or justify each deferred family by name in evidence/testing/untested-routes.md "
                 "(note: low-privilege probes against admin PUT/DELETE routes test authorization safely "
                 "without mutating state when enforced — test those rather than deferring as destructive)."
             )
         untested_disposals: list[str] = []
         for item in board:
             if item.canonical_status() != "Rejected":
-                continue
-            if item.id.upper().removeprefix("H-") in deferred_hyps:
                 continue
             if hypotheses.is_untested_not_implemented_rejection(item):
                 untested_disposals.append(
@@ -456,7 +407,7 @@ def _validate_vuln_research_exit(engagement: Path, board: list[Any]) -> None:
 
     if close_errors:
         raise ValueError(
-            "VULN_RESEARCH cannot close — fix ALL of the following (they are listed "
+            "TESTING cannot close — fix ALL of the following (they are listed "
             "together so you can resolve them in one pass):\n  - " + "\n  - ".join(close_errors)
         )
 
@@ -526,63 +477,60 @@ def _validate_reporting_exit(engagement: Path, board: list[Any]) -> None:
         unreceipted: list[str] = []
         for entry in history.load_history(engagement):
             entry_phase = canonical_phase_key(entry.phase)
-            if entry_phase in _LATER_PROOF_PHASES or (
-                entry_phase == "VULN_RESEARCH" and bool(entry.receipt)
+            if (entry_phase in _LATER_PROOF_PHASES or entry_phase == "TESTING") and bool(
+                entry.receipt
             ):
                 proof_commands.append(entry.command)
-            elif entry_phase == "VULN_RESEARCH":
+            elif entry_phase in _LATER_PROOF_PHASES or entry_phase == "TESTING":
                 unreceipted.append(entry.command)
         if not proof_commands:
             if unreceipted:
                 command = unreceipted[-1]
                 remedy = (
                     f"Record a trusting receipt for validation command {command!r} "
-                    "(run it under VULN_RESEARCH) — its output is already cited by "
-                    "the findings."
+                    "(run it under TESTING or POST_EXPLOITATION) — its output is already "
+                    "cited by the findings."
                 )
             else:
                 remedy = (
-                    "Run a proof-capture command under EXPLOITATION (or a later "
-                    "phase), or under VULN_RESEARCH with a trusting receipt."
+                    "Run a receipt-backed proof-capture command under POST_EXPLOITATION or TESTING."
                 )
             raise ValueError(
                 "REPORTING cannot close: no receipt-backed proof command was executed in "
-                f"VULN_RESEARCH, EXPLOITATION, or a later phase. {remedy}"
+                f"TESTING or POST_EXPLOITATION. {remedy}"
             )
-    reactivated_deferred = [
-        str(item["id"])
-        for item in deferred.load_deferred_records(engagement)
-        if item.get("status") == "reactivated"
-    ]
-    if reactivated_deferred:
-        raise ValueError(
-            "REPORTING cannot close: reactivated deferred items remain unresolved: "
-            + ", ".join(reactivated_deferred)
-            + ". Complete their queued PTT tasks and resolve them via violin_manage_deferred."
-        )
 
 
 _PHASE_EXIT_VALIDATORS: dict[str, Callable[[Path, list[Any]], None]] = {
     "RECON": _validate_recon_exit,
-    "VULN_RESEARCH": _validate_vuln_research_exit,
+    "TESTING": _validate_testing_exit,
     "REPORTING": _validate_reporting_exit,
 }
 
 
 def _validate_phase_exit(engagement: Path, task_id: str, status: str) -> None:
-    """Block phase completion while required evidence or dispositions are incomplete."""
-    if status != "[x]":
+    """Block phase completion or final ``[-]`` close while required evidence is incomplete."""
+    if status not in {"[x]", "[-]"}:
         return
-    task = next(
-        (item for item in ptt.parse_ptt(engagement / "state" / "ptt.md") if item.id == task_id),
-        None,
-    )
+    tasks = ptt.parse_ptt(engagement / "state" / "ptt.md")
+    task = next((item for item in tasks if item.id == task_id), None)
     if task is None:
         raise ValueError(f"PTT task {task_id!r} is missing")
     phase = ptt.normalize_phase(task.phase)
     validator = _PHASE_EXIT_VALIDATORS.get(phase.value)
     if validator is None:
         return
+    if status == "[-]":
+        # Allow cancelling a non-final sibling task while another task in the same
+        # phase remains open/active; refuse only when [-] closes the last/only open
+        # task of RECON, TESTING, or REPORTING.
+        same_phase_other = [
+            item
+            for item in tasks
+            if item.id != task_id and ptt.normalize_phase(item.phase) == phase
+        ]
+        if any(item.status == "[~]" for item in same_phase_other):
+            return
     board = hypotheses.parse_hypotheses(engagement / "hypotheses.md")
     validator(engagement, board)
 
@@ -611,11 +559,11 @@ def _methodology_gate_errors(
             "  gates:\n"
             "    authentication-session:\n"
             "      status: tested\n"
-            "      evidence_or_reason: 'evidence/vuln-research/login.txt' (e.g. no lockout,\n"
+            "      evidence_or_reason: 'evidence/testing/login.txt' (e.g. no lockout,\n"
             "        no 429 after N rapid attempts if claiming a rate-limit finding)\n"
             "    client-side:\n"
             "      status: not_applicable\n"
-            "      evidence_or_reason: 'evidence/vuln-research/redirect-probe.txt' shows\n"
+            "      evidence_or_reason: 'evidence/testing/redirect-probe.txt' shows\n"
             "        no unvalidated redirect sink\n"
             "    business-logic:\n"
             "      status: blocked\n"
@@ -651,9 +599,7 @@ __all__ = [
     "_redact_sensitive_note",
     "_validate_phase_exit",
     "_with_skill_token",
-    "attach_deferred_surfacing",
     "check_negative_confidence_for_close",
-    "deferred_hypothesis_ids",
     "pending_close_errors",
     "recon_exit_missing",
     "unresolved_hypotheses",

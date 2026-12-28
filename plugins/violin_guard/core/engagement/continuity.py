@@ -12,10 +12,18 @@ from urllib.parse import urlsplit
 
 from ...core.evidence.redaction import redact_single_line, redact_text
 from ..schema_base import MAX_RECORD_BATCH_SIZE
-from . import deferred, ptt
+from . import ptt
 from .bootstrap import derive_host_from_name
 from .phases import canonical_phase_key
-from .state import atomic_text, lock_file, require_existing_eng_dir, resolve_eng_dir, workflow_lock
+from .state import (
+    atomic_text,
+    list_active_lanes,
+    lock_file,
+    require_existing_eng_dir,
+    resolve_eng_dir,
+    workflow_lock,
+)
+from .storage import read_text_retry
 
 __all__ = [
     "CHECKPOINT_REL",
@@ -57,27 +65,87 @@ def _normalize_phase_token(raw_phase: str) -> str:
     return canonical_phase_key(raw_phase)
 
 
+_REQUIRED_COMPLETION_PHASES = ("RECON", "TESTING", "POST_EXPLOITATION")
+
+
+def _is_ctf_scope(eng_dir: Path) -> bool:
+    """Return True when ``scope/scope.yaml`` explicitly declares a CTF engagement."""
+    scope_path = eng_dir / "scope" / "scope.yaml"
+    if not scope_path.is_file():
+        return False
+    from ..commands.targets import read_scope_yaml
+
+    scope_data, err = read_scope_yaml(scope_path)
+    if err is not None or not isinstance(scope_data, dict):
+        return False
+    engagement = scope_data.get("engagement") or {}
+    return (
+        isinstance(engagement, dict) and str(engagement.get("type") or "").strip().lower() == "ctf"
+    )
+
+
 def _derive_ptt_state(
-    ptt_path: Path, *, fallback_phase: str = ""
+    ptt_path: Path,
+    *,
+    fallback_phase: str = "",
+    active_lanes: list[dict[str, Any]] | None = None,
+    require_reporting: bool = True,
 ) -> tuple[str, str | None, str | None, str]:
     """Derive authoritative phase, active task, and engagement state from live PTT."""
     tasks = ptt.parse_ptt(ptt_path)
     active_tasks = [task for task in tasks if task.status == "[~]"]
+    lanes = list(active_lanes or [])
+    owned_ids = {
+        str(lane.get("task_id") or "").strip()
+        for lane in lanes
+        if str(lane.get("task_id") or "").strip()
+    }
+    unowned = [task for task in active_tasks if task.id not in owned_ids]
     if len(active_tasks) > 1:
-        raise ValueError(
-            f"multiple active PTT tasks ({len(active_tasks)}) found in {ptt_path}; "
-            "resolve PTT ambiguity before recording a checkpoint"
-        )
+        if not lanes:
+            raise ValueError(
+                f"multiple active PTT tasks ({len(active_tasks)}) found in {ptt_path}; "
+                "resolve PTT ambiguity before recording a checkpoint"
+            )
+        if len(unowned) > 1:
+            unowned_ids = ", ".join(sorted(task.id for task in unowned))
+            raise ValueError(
+                f"unowned active PTT task(s) ({unowned_ids}) found in {ptt_path}; "
+                "assign active tasks to lanes before recording a checkpoint"
+            )
 
-    active = ptt.find_active_task(tasks)
-    if active is not None:
+    # Match ptt.resolve_lane_task(eng, "default") without re-acquiring runtime.json.lock:
+    # sole active [~] or single unowned [~] resolves to that task; when multiple [~]
+    # tasks are all owned by child lanes, return active_task_id=None with state="active".
+    if len(unowned) == 1:
+        active = unowned[0]
         title = redact_single_line(active.title) or active.title.strip()
         return (active.phase, active.id, title, "active")
+    if len(active_tasks) == 1:
+        active = active_tasks[0]
+        title = redact_single_line(active.title) or active.title.strip()
+        return (active.phase, active.id, title, "active")
+    if len(active_tasks) > 1:
+        return (active_tasks[0].phase, None, None, "active")
 
+    reporting_tasks = [task for task in tasks if _normalize_phase_token(task.phase) == "REPORTING"]
+    reporting_complete = (
+        bool(reporting_tasks) and any(task.status == "[x]" for task in reporting_tasks)
+        if require_reporting
+        else (not reporting_tasks or any(task.status == "[x]" for task in reporting_tasks))
+    )
+    earlier_phase_incomplete = False
+    for phase_key in _REQUIRED_COMPLETION_PHASES:
+        phase_tasks = [task for task in tasks if _normalize_phase_token(task.phase) == phase_key]
+        if phase_tasks and not any(task.status == "[x]" for task in phase_tasks):
+            earlier_phase_incomplete = True
+            break
     all_done = (
         bool(tasks)
         and all(task.status in {"[x]", "[-]"} for task in tasks)
         and any(task.status == "[x]" for task in tasks)
+        and reporting_complete
+        and not earlier_phase_incomplete
     )
     if all_done:
         completed = [task for task in tasks if task.status == "[x]"]
@@ -142,7 +210,7 @@ def _read_existing_checkpoint(checkpoint_path: Path) -> dict[str, Any] | None:
             "remove or repair state/checkpoint.json before recording a checkpoint"
         )
     try:
-        raw = checkpoint_path.read_text(encoding="utf-8")
+        raw = read_text_retry(checkpoint_path)
         data = json.loads(raw)
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(
@@ -157,19 +225,18 @@ def _read_existing_checkpoint(checkpoint_path: Path) -> dict[str, Any] | None:
         )
 
     version = data.get("version")
-    if isinstance(version, bool) or not isinstance(version, int) or version not in (1, 2):
+    if isinstance(version, bool) or not isinstance(version, int) or version != 2:
         raise ValueError(
             f"unsupported checkpoint version {version!r} in {checkpoint_path}; "
-            "expected version 1 or 2. Repair state/checkpoint.json before recording a checkpoint."
+            "expected version 2. Repair state/checkpoint.json before recording a checkpoint."
         )
 
-    if version == 2:
-        revision = data.get("revision")
-        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
-            raise ValueError(
-                f"invalid v2 checkpoint revision {revision!r} in {checkpoint_path}; "
-                "expected a positive integer revision. Repair state/checkpoint.json before recording a checkpoint."
-            )
+    revision = data.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        raise ValueError(
+            f"invalid v2 checkpoint revision {revision!r} in {checkpoint_path}; "
+            "expected a positive integer revision. Repair state/checkpoint.json before recording a checkpoint."
+        )
 
     return data
 
@@ -212,30 +279,6 @@ def _render_phase_summary_body(checkpoint: dict[str, Any]) -> str:
         lines.extend(f"- [x] {item}" for item in highlights)
     else:
         lines.append("- (none)")
-
-    deferred_summary = checkpoint.get("deferred") or {}
-    if isinstance(deferred_summary, dict) and deferred_summary:
-        lines.extend(
-            [
-                "",
-                "## Deferred Testing",
-                "",
-                (
-                    f"- **Counts:** waiting={int(deferred_summary.get('waiting_count') or 0)}, "
-                    f"reactivated={int(deferred_summary.get('reactivated_count') or 0)}, "
-                    f"blocked={int(deferred_summary.get('blocked_count') or 0)}, "
-                    f"resolved={int(deferred_summary.get('resolved_count') or 0)}"
-                ),
-            ]
-        )
-        for item in deferred_summary.get("items") or []:
-            if not isinstance(item, dict):
-                continue
-            queued = f" -> {item['queued_task_id']}" if item.get("queued_task_id") else ""
-            lines.append(
-                f"- {item.get('id')} [{item.get('status')}] "
-                f"({item.get('capability')}: {item.get('target')}){queued}"
-            )
 
     lines.extend(
         [
@@ -299,71 +342,83 @@ def record_checkpoint(
     clean_open_items = _dedupe_redacted_lines(list(open_items or []))
     clean_highlights = _dedupe_redacted_lines(list(completed_highlights or []))
 
-    with (
-        workflow_lock(resolved_dir),
-        lock_file(checkpoint_path),
-        lock_file(summary_path),
-    ):
-        existing = _read_existing_checkpoint(checkpoint_path)
-        current_revision = (
-            0 if existing is None or existing["version"] == 1 else int(existing["revision"])
-        )
-        if expected_revision is not None and expected_revision != current_revision:
-            raise ValueError(
-                f"stale expected_revision={expected_revision}; "
-                f"current checkpoint revision is {current_revision}"
+    with workflow_lock(resolved_dir):
+        active_lanes = list_active_lanes(resolved_dir)
+        active_lanes_snapshot: list[dict[str, str]] = [
+            {
+                "lane_id": str(lane.get("lane_id") or ""),
+                "task_id": str(lane.get("task_id") or ""),
+                "session_id": str(lane.get("session_id") or ""),
+                "role": str(lane.get("role") or ""),
+                "status": str(lane.get("status") or ""),
+            }
+            for lane in active_lanes
+        ]
+        with lock_file(checkpoint_path), lock_file(summary_path):
+            existing = _read_existing_checkpoint(checkpoint_path)
+            current_revision = 0 if existing is None else int(existing["revision"])
+            if expected_revision is not None and expected_revision != current_revision:
+                raise ValueError(
+                    f"stale expected_revision={expected_revision}; "
+                    f"current checkpoint revision is {current_revision}"
+                )
+
+            fallback_phase = str((existing or {}).get("phase_current") or "").strip()
+            phase_current, active_task_id, active_task_title, engagement_state = _derive_ptt_state(
+                ptt_path,
+                fallback_phase=fallback_phase,
+                active_lanes=active_lanes,
+                require_reporting=not _is_ctf_scope(resolved_dir),
             )
 
-        fallback_phase = str((existing or {}).get("phase_current") or "").strip()
-        phase_current, active_task_id, active_task_title, engagement_state = _derive_ptt_state(
-            ptt_path, fallback_phase=fallback_phase
-        )
+            if expected_phase.strip() and _normalize_phase_token(
+                expected_phase
+            ) != _normalize_phase_token(phase_current):
+                raise ValueError(
+                    f"expected_phase {expected_phase.strip()!r} disagrees with "
+                    f"authoritative PTT phase {phase_current!r}"
+                )
 
-        if expected_phase.strip() and _normalize_phase_token(
-            expected_phase
-        ) != _normalize_phase_token(phase_current):
-            raise ValueError(
-                f"expected_phase {expected_phase.strip()!r} disagrees with "
-                f"authoritative PTT phase {phase_current!r}"
+            if expected_task_id.strip() and active_task_id != expected_task_id.strip():
+                raise ValueError(
+                    f"expected_task_id {expected_task_id.strip()!r} disagrees with "
+                    f"active PTT task {active_task_id!r}"
+                )
+
+            next_revision = current_revision + 1
+            checkpoint: dict[str, Any] = {
+                "version": 2,
+                "revision": next_revision,
+                "engagement_id": _derive_engagement_id(resolved_dir, existing),
+                "eng_dir": str(resolved_dir),
+                **_CANONICAL_PATHS,
+                "phase_current": phase_current,
+                "active_task_id": active_task_id,
+                "active_task_title": active_task_title,
+                "active_lanes": active_lanes_snapshot,
+                "engagement_state": engagement_state,
+                "last_checkpoint": datetime.now(UTC).isoformat(),
+                "summary": clean_summary,
+                "next_action": clean_next_action,
+                "open_items": clean_open_items,
+                "completed_highlights": clean_highlights,
+            }
+
+            summary_body = _render_phase_summary_body(checkpoint)
+            summary_sha256 = _sha256_text(summary_body)
+            checkpoint["summary_sha256"] = summary_sha256
+            rendered_summary = _render_phase_summary_document(checkpoint, summary_sha256)
+
+            atomic_text(
+                checkpoint_path, json.dumps(checkpoint, indent=2, ensure_ascii=False) + "\n"
             )
-
-        if expected_task_id.strip() and active_task_id != expected_task_id.strip():
-            raise ValueError(
-                f"expected_task_id {expected_task_id.strip()!r} disagrees with "
-                f"active PTT task {active_task_id!r}"
-            )
-
-        next_revision = current_revision + 1
-        checkpoint: dict[str, Any] = {
-            "version": 2,
-            "revision": next_revision,
-            "engagement_id": _derive_engagement_id(resolved_dir, existing),
-            "eng_dir": str(resolved_dir),
-            **_CANONICAL_PATHS,
-            "phase_current": phase_current,
-            "active_task_id": active_task_id,
-            "active_task_title": active_task_title,
-            "engagement_state": engagement_state,
-            "last_checkpoint": datetime.now(UTC).isoformat(),
-            "summary": clean_summary,
-            "next_action": clean_next_action,
-            "open_items": clean_open_items,
-            "completed_highlights": clean_highlights,
-            "deferred": deferred.deferred_status_summary(resolved_dir),
-        }
-
-        summary_body = _render_phase_summary_body(checkpoint)
-        summary_sha256 = _sha256_text(summary_body)
-        checkpoint["summary_sha256"] = summary_sha256
-        rendered_summary = _render_phase_summary_document(checkpoint, summary_sha256)
-
-        atomic_text(checkpoint_path, json.dumps(checkpoint, indent=2, ensure_ascii=False) + "\n")
-        atomic_text(summary_path, rendered_summary)
+            atomic_text(summary_path, rendered_summary)
 
     return {
         "revision": next_revision,
         "phase_current": phase_current,
         "active_task_id": active_task_id,
+        "active_lanes": active_lanes_snapshot,
         "engagement_state": engagement_state,
         "checkpoint_path": CHECKPOINT_REL.as_posix(),
         "summary_path": SUMMARY_REL.as_posix(),
@@ -402,7 +457,7 @@ def verify_phase_summary(eng_dir: str | Path) -> dict[str, Any]:
                 "checkpoint_revision": expected_revision,
             }
         with lock_file(summary_path):
-            content = summary_path.read_text(encoding="utf-8")
+            content = read_text_retry(summary_path)
     matches = list(_MARKER_RE.finditer(content))
     if len(matches) != 1:
         return {
@@ -502,9 +557,7 @@ def repair_phase_summary_from_checkpoint(eng_dir: str | Path) -> dict[str, Any]:
             )
 
         rendered_summary = _render_phase_summary_document(checkpoint, recorded_sha256)
-        current_content = (
-            summary_path.read_text(encoding="utf-8") if summary_path.is_file() else None
-        )
+        current_content = read_text_retry(summary_path) if summary_path.is_file() else None
         repaired = current_content != rendered_summary
         if repaired:
             atomic_text(summary_path, rendered_summary)

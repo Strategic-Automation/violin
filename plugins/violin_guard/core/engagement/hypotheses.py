@@ -178,7 +178,7 @@ def validate_hypothesis_record(
         if not raw_evidence:
             errors.append(
                 "status='Validated' requires the 'runtime_evidence' field (e.g. "
-                "'evidence/executions/001-command.json' or 'evidence/exploitation/poc.txt'); "
+                "'evidence/executions/001-command.json' or 'evidence/testing/poc.txt'); "
                 "source evidence alone is not proof"
             )
         elif engagement_dir is not None:

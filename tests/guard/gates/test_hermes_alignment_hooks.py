@@ -70,56 +70,20 @@ def test_skill_view_dispatcher_and_plugin_state_store(monkeypatch) -> None:
     assert hooks._get_session_engagement("persisted-sid") == "/tmp/eng-a"
 
 
-def test_worker_spawn_prefers_live_session_id_over_stale_session_file(
-    tmp_path: Path, monkeypatch
-) -> None:
-    from plugins.violin_guard.handlers import worker_handlers
-
+def test_pre_tool_call_prefers_live_session_id_over_stale_session_file(tmp_path: Path) -> None:
     eng = tmp_path / "eng"
     assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
     state.record_session_id(eng, "stale-disk-session")
-    (eng / "scope" / "scope.yaml").write_text(
-        (eng / "scope" / "scope.yaml")
-        .read_text(encoding="utf-8")
-        .replace("confirmed: false", "confirmed: true"),
-        encoding="utf-8",
-    )
-    (eng / "state" / "ptt.md").write_text(
-        "## Phase: RECON\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
-        "| PT-101 | [~] | Recon | pentest | x |\n",
-        encoding="utf-8",
-    )
-    captured: dict[str, object] = {}
 
-    class _FakeHandle:
-        subagent_id = "sub-1"
-
-        def to_dict(self):
-            return {"subagent_id": "sub-1", "child_session_id": "child-1", "status": "running"}
-
-    class _FakeService:
-        def launch(self, req):
-            captured.update(req)
-            return _FakeHandle()
-
-    worker_handlers.set_subagent_lifecycle_resolver(lambda: _FakeService())
-    try:
-        resp = json.loads(
-            worker_handlers.handle_worker_spawn(
-                {
-                    "eng_dir": str(eng),
-                    "role": "researcher",
-                    "task_id": "PT-101",
-                    "phase": "RECON",
-                    "goal": "Analyze OpenAPI schema",
-                },
-                session_id="live-session-123",
-            )
+    assert (
+        hooks._pre_tool_call_hook(
+            tool_name="violin_status",
+            args={"eng_dir": str(eng)},
+            session_id="live-session-123",
         )
-    finally:
-        worker_handlers.set_subagent_lifecycle_resolver(None)
-    assert resp["status"] == "spawned", resp
-    assert captured["parent_session_id"] == "live-session-123"
+        is None
+    )
+    assert state.resolve_session_id(eng) == "live-session-123"
 
 
 def test_skill_view_adapter_recovers_from_hermes_dedup_stub(monkeypatch) -> None:

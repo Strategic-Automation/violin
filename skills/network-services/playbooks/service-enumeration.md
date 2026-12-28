@@ -4,7 +4,7 @@ Discovery, service identification, and vulnerability analysis are complementary
 technical activities (NIST SP 800-115). A port that responds is not a finding:
 identification produces a *candidate*, and only a bounded, evidence-backed test
 promotes it. Record every host/service in `state/service-inventory.jsonl` so the
-VULN_RESEARCH close gate derives a disposition for every applicable check.
+TESTING close gate derives a disposition for every applicable check.
 
 ## Concretely
 

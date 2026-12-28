@@ -15,3 +15,8 @@ cache
 engagements
 .benchmark-live
 .benchmark-live/**
+dist
+.superpowers
+.uv-cache*
+.worktrees
+fixtures

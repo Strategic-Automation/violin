@@ -70,7 +70,7 @@ def test_bootstrap_creates_credential_obligations_and_gate_requires_dispositions
     assert set(coverage) == expected
     assert {cell["status"] for cell in coverage.values()} == {"pending"}
 
-    # Cannot close VULN_RESEARCH while credential obligations remain pending.
+    # Cannot close TESTING while credential obligations remain pending.
     with pytest.raises(ValueError, match="undispositioned coverage"):
         _validate_phase_exit(engagement, "PT-030", "[x]")
 
@@ -82,7 +82,7 @@ def test_bootstrap_creates_credential_obligations_and_gate_requires_dispositions
             {
                 "key": "credential:alice@app.example.test",
                 "status": "tested",
-                "evidence_or_reason": "evidence/vuln-research/alice-login.txt",
+                "evidence_or_reason": "evidence/testing/alice-login.txt",
             }
         ],
     )
@@ -97,7 +97,7 @@ def test_bootstrap_creates_credential_obligations_and_gate_requires_dispositions
             {
                 "key": "credential:bob@admin.example.test",
                 "status": "tested",
-                "evidence_or_reason": "evidence/vuln-research/bob-login.txt",
+                "evidence_or_reason": "evidence/testing/bob-login.txt",
             }
         ],
     )
@@ -190,7 +190,7 @@ def test_benchmark_scorer_obligation_parity_with_scope_credentials(tmp_path: Pat
             {
                 "key": "post /api/v1/login",
                 "status": "tested",
-                "evidence_or_reason": "evidence/vuln-research/login.txt",
+                "evidence_or_reason": "evidence/testing/login.txt",
             }
         ],
     )
@@ -213,12 +213,12 @@ def test_benchmark_scorer_obligation_parity_with_scope_credentials(tmp_path: Pat
             {
                 "key": "credential:admin@shop.example.test",
                 "status": "tested",
-                "evidence_or_reason": "evidence/vuln-research/admin-cred.txt",
+                "evidence_or_reason": "evidence/testing/admin-cred.txt",
             },
             {
                 "key": "credential:member@shop.example.test",
                 "status": "tested",
-                "evidence_or_reason": "evidence/vuln-research/member-cred.txt",
+                "evidence_or_reason": "evidence/testing/member-cred.txt",
             },
         ],
     )
@@ -345,7 +345,7 @@ def test_stored_xss_gate_blocks_reflected_only_closeout_and_allows_rendered_sink
         id="001",
         title="Stored XSS in profile bio",
         status="Candidate",
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         target="app.example.test",
         vuln_class="xss",
     )
@@ -376,11 +376,11 @@ def test_stored_xss_gate_blocks_reflected_only_closeout_and_allows_rendered_sink
         vulnerability_class="xss",
     )
     cmd = "curl -X POST https://app.example.test/api/profile"
-    history.append_history(engagement, cmd, "VULN_RESEARCH", 0)
+    history.append_history(engagement, cmd, "TESTING", 0)
     record_started_command(
         engagement,
         cmd,
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         task_id="PT-030",
     )
 
@@ -458,7 +458,7 @@ def test_non_stored_xss_hypotheses_remain_unaffected(tmp_path: Path) -> None:
         id="001",
         title="Reflected XSS in search query",
         status="Rejected",
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         target="app.example.test",
         vuln_class="xss",
         verification_status="syntax_confirmed",
@@ -471,7 +471,7 @@ def test_non_stored_xss_hypotheses_remain_unaffected(tmp_path: Path) -> None:
         id="002",
         title="SQLi in filter endpoint",
         status="Rejected",
-        phase="VULN_RESEARCH",
+        phase="TESTING",
         target="app.example.test",
         vuln_class="sqli",
         verification_status="syntax_confirmed",

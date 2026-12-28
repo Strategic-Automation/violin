@@ -61,11 +61,11 @@ def test_rewrite_does_not_duplicate_canonical_records(tmp_path: Path) -> None:
 def test_update_phase_succeeds_on_canonical_board(tmp_path: Path) -> None:
     board = _canonical_board(tmp_path / "hypotheses.md")
 
-    updated = hypotheses.update_hypothesis(board, id="H-002", phase="VULN_RESEARCH")
+    updated = hypotheses.update_hypothesis(board, id="H-002", phase="TESTING")
 
-    assert updated.phase == "VULN_RESEARCH"
+    assert updated.phase == "TESTING"
     text = board.read_text(encoding="utf-8")
-    assert "**Phase:** VULN_RESEARCH" in text
+    assert "**Phase:** TESTING" in text
     after = hypotheses.parse_hypotheses(board)
     assert len(after) == 2
     assert [record.id for record in after].count("002") == 1

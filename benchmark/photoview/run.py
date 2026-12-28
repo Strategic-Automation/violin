@@ -97,7 +97,6 @@ def scope_for_target(target: str, source_dir: Path) -> dict:
                 "exploit validation (in-scope, non-destructive)",
                 "account registration",
                 "reporting",
-                "retrospective",
                 "read-only analysis of supplied target source",
             ],
             "forbidden_actions": [

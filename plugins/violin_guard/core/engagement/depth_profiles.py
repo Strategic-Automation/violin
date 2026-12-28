@@ -136,8 +136,7 @@ _ACTIVE_ASSESSMENT_ACTION_KEYS = frozenset(
         "vulnerability scanning",
         *(
             _normalize_action(a)
-            for phase in (Phase.VULN_RESEARCH, Phase.EXPLOITATION)
-            for a in PHASE_ACTIONS[phase]
+            for a in PHASE_ACTIONS[Phase.TESTING]
             if a not in {"cve-research", "exploitdb"}
         ),
     }

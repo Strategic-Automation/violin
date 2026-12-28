@@ -81,17 +81,20 @@ def test_blank_ids_are_rejected(tmp_path: Path) -> None:
 
 def test_reregister_is_idempotent_and_preserves_terminal_status(tmp_path: Path) -> None:
     _register(tmp_path, child_session_id="child-1", lane_id="lane-a")
-    second = _register(tmp_path, child_session_id="child-1", lane_id="lane-b", role="exploit")
+    second = _register(tmp_path, child_session_id="child-1", lane_id="lane-a", role="exploit")
 
-    assert second["lane_id"] == "lane-b"
+    assert second["lane_id"] == "lane-a"
     assert second["role"] == "exploit"
     assert second["status"] == "active"
 
+    with pytest.raises(ValueError, match=r"lane_id.*immutable"):
+        _register(tmp_path, child_session_id="child-1", lane_id="lane-b")
+
     sessions.mark_session_stopped(tmp_path, "child-1", reason="done")
-    third = _register(tmp_path, child_session_id="child-1", lane_id="lane-c")
+    third = _register(tmp_path, child_session_id="child-1", lane_id="lane-a")
 
     assert third["status"] == "stopped"
-    assert third["lane_id"] == "lane-c"
+    assert third["lane_id"] == "lane-a"
 
 
 def test_mark_session_stopped_returns_none_for_unknown(tmp_path: Path) -> None:

@@ -16,11 +16,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .. import hook_session_state as _session_state
 from ..core.engagement import ptt, sessions, state
 from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES
 from ..core.evidence.reducers import infer_command_tool, infer_reducer_spec, reduce_evidence
 from ..engine import execution, execution_concurrency
 from ..engine.execution_support import _unproduced_evidence_warning, _validate_evidence_outputs
+from ..gates.untrusted_boundary import wrap_untrusted_payload
 from .base import (
     _check_command_internal,
     _eng_path,
@@ -84,6 +86,17 @@ def _stdout_only_output_warnings(command: str, evidence_outputs: list[str] | Non
                 "ensure the command writes that file (e.g. redirect stdout with '> path')."
             )
     return warnings
+
+
+def _resolve_caller_lane_phase(eng_dir: str, trusted_session: str | None, caller_lane: str) -> str:
+    """Resolve immutable lane_phase for non-default child lanes (empty if unresolved)."""
+    if caller_lane == state.DEFAULT_LANE:
+        return ""
+    pinned = sessions.lane_phase_for_session(eng_dir, trusted_session or "")
+    if pinned:
+        return pinned
+    active_task = ptt.resolve_lane_task(_eng_path(eng_dir), caller_lane)
+    return str(active_task.phase or "").strip() if active_task else ""
 
 
 def _foreground_deadline() -> float | None:
@@ -182,6 +195,7 @@ _EXEC_WIRE_TRUTHY = frozenset(
         "ready_port",
     }
 )
+_EXEC_PREVIEW_LIMIT = 16384
 _BURST_PREVIEW_LIMIT = 4096
 
 
@@ -269,6 +283,21 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             )
     trusted_session = str(kwargs.get("session_id") or "").strip() or None
     caller_lane = sessions.lane_for_session(args.get("eng_dir", ""), trusted_session or "")
+    caller_is_child = _session_state.check_delegated_child(
+        args.get("eng_dir", ""), trusted_session or ""
+    )
+    if caller_is_child and caller_lane == state.DEFAULT_LANE:
+        return _json(
+            "execution_failed",
+            executed=False,
+            error=(
+                "delegated child callers with lane_id='default' are refused; "
+                "a specific non-default lane is required"
+            ),
+        )
+    caller_lane_phase = _resolve_caller_lane_phase(
+        args.get("eng_dir", ""), trusted_session, caller_lane
+    )
     result = (
         _check_command_internal(args, trusted_session_id=trusted_session, lane_id=caller_lane)
         if trusted_session is not None or caller_lane != state.DEFAULT_LANE
@@ -279,9 +308,7 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
         sync_status = "sync_required" if "sync_required" in result.error_codes else "denied"
         return _json(sync_status, executed=False, **_result(result))
     try:
-        active_task = ptt.find_active_task(
-            ptt.parse_ptt(_eng_path(args["eng_dir"]) / "state" / "ptt.md")
-        )
+        active_task = ptt.resolve_lane_task(_eng_path(args["eng_dir"]), caller_lane)
         res = execution.execute(
             command=args["command"],
             eng_dir=args["eng_dir"],
@@ -300,6 +327,8 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             ready_timeout_seconds=args.get("ready_timeout_seconds", 5.0),
             target=args.get("target", "") or args["command"],
             lane_id=caller_lane,
+            lane_phase=caller_lane_phase,
+            is_child=caller_is_child,
         )
         execution_status = res.pop("status", None)
         if (
@@ -308,20 +337,27 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
             or res.get("accounting_pending")
             or res.get("finalization_error")
         ):
+            failed_wire = wrap_untrusted_payload(
+                _project_exec_wire(res, preview_limit=_EXEC_PREVIEW_LIMIT),
+                tool_name="violin_exec",
+            )
             return _json(
                 "execution_failed",
                 execution_status=execution_status,
                 error=res.get("accounting_error")
                 or res.get("finalization_error")
                 or res.get("readiness_error")
-                or res.get("stderr_preview")
-                or "process failed to start",
-                **_project_exec_wire(res),
+                or (
+                    "command failed (see framed stderr_preview)"
+                    if failed_wire.get("stderr_preview")
+                    else "process failed to start"
+                ),
+                **failed_wire,
             )
         hint = (
             "record this result on the hypothesis board now (violin_record_hypothesis: "
             "status, Test Response, Runtime Evidence path) before the next command"
-            if active_task and str(active_task.phase or "").upper() == "VULN_RESEARCH"
+            if active_task and str(active_task.phase or "").upper() == "TESTING"
             else ""
         )
         extra: dict[str, Any] = {}
@@ -352,13 +388,16 @@ def handle_exec(args: dict, *, _internal_argv=None, _internal_background=None, *
         if pending_sync:
             extra.setdefault("pending_batch_id", pending_sync.get("batch_id"))
             extra.setdefault("pending_command_count", len(pending_sync.get("commands") or ()))
+        wire_payload = wrap_untrusted_payload(
+            {**extra, **_project_exec_wire(res, preview_limit=_EXEC_PREVIEW_LIMIT)},
+            tool_name="violin_exec",
+        )
         return _json(
             "ok",
             execution_status=execution_status,
             next_action=hint,
             hints=result.hints,
-            **extra,
-            **_project_exec_wire(res),
+            **wire_payload,
         )
     except execution_concurrency.SlotLimitError as exc:
         # No subprocess was spawned and no sync credit consumed: report the
@@ -382,7 +421,11 @@ def handle_exec_status(args: dict, **kwargs):
     extra: dict[str, Any] = {}
     if res.get("evidence_warning"):
         extra["warnings"] = [str(res["evidence_warning"])]
-    return _json("ok", execution_status=execution_status, **extra, **res)
+    wire_payload = wrap_untrusted_payload(
+        {**extra, **_project_exec_wire(res, preview_limit=_BURST_PREVIEW_LIMIT)},
+        tool_name="violin_exec_status",
+    )
+    return _json("ok", execution_status=execution_status, **wire_payload)
 
 
 def _path_mentioned_in_commands(rel_path: str, commands: list[str]) -> bool:
@@ -434,6 +477,9 @@ def _reconcile_burst_evidence_diagnostics(
     results: list[dict[str, Any]],
     *,
     skipped_commands: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    lane_id: str = state.DEFAULT_LANE,
+    lane_phase: str = "",
+    is_child: bool = False,
 ) -> dict[str, Any]:
     """Suppress per-command false warnings for batch-produced or skipped-only files."""
     completed_entries = [
@@ -453,7 +499,13 @@ def _reconcile_burst_evidence_diagnostics(
             break
     if not requested and burst_evidence_outputs:
         try:
-            requested = _validate_evidence_outputs(_eng_path(eng_dir), burst_evidence_outputs)
+            requested = _validate_evidence_outputs(
+                _eng_path(eng_dir),
+                burst_evidence_outputs,
+                lane_id=lane_id,
+                lane_phase=lane_phase,
+                is_child=is_child,
+            )
         except ValueError:
             requested = [str(item) for item in burst_evidence_outputs]
 
@@ -509,7 +561,11 @@ def _reconcile_burst_evidence_diagnostics(
 def handle_exec_cancel(args: dict, **kwargs):
     res = execution.cancel(args.get("eng_dir"), args.get("execution_id"))
     execution_status = res.pop("status", None)
-    return _json("ok", execution_status=execution_status, **res)
+    wire_payload = wrap_untrusted_payload(
+        _project_exec_wire(res, preview_limit=_BURST_PREVIEW_LIMIT),
+        tool_name="violin_exec_cancel",
+    )
+    return _json("ok", execution_status=execution_status, **wire_payload)
 
 
 def _get_pending_sync(eng_dir: str, lane_id: str) -> dict[str, Any] | None:
@@ -571,6 +627,8 @@ class _BurstContext:
     deadline: float | None
     lane_id: str
     unstarted_count: int
+    lane_phase: str = ""
+    is_child: bool = False
     refund_on_exception: bool = False
     executed: int = 0
     lock: threading.Lock | None = None
@@ -615,6 +673,8 @@ def _execute_burst_item(
             sync_reservation=None if item["local"] else ctx.reservation_id,
             target=item["target"],
             lane_id=ctx.lane_id,
+            lane_phase=ctx.lane_phase,
+            is_child=ctx.is_child,
         )
     except execution_concurrency.SlotLimitError as exc:
         if not item["local"]:
@@ -685,9 +745,15 @@ def _finalize_burst(
         ctx.burst_evidence_outputs,
         results if diag_results is None else diag_results,
         skipped_commands=resolved_skipped,
+        lane_id=ctx.lane_id,
+        lane_phase=ctx.lane_phase,
+        is_child=ctx.is_child,
     )
     projected_results = [
-        _project_exec_wire(entry, preview_limit=_BURST_PREVIEW_LIMIT)
+        wrap_untrusted_payload(
+            _project_exec_wire(entry, preview_limit=_BURST_PREVIEW_LIMIT),
+            tool_name="violin_exec_burst",
+        )
         if "execution_id" in entry or "evidence_paths" in entry
         else entry
         for entry in results
@@ -733,6 +799,8 @@ def _run_burst(
     deadline: float | None,
     required_slots: int,
     lane_id: str = state.DEFAULT_LANE,
+    lane_phase: str = "",
+    is_child: bool = False,
     workers: int = 1,
 ) -> tuple[str, dict[str, Any]]:
     """Run burst commands serially (``workers == 1``) or in parallel with shared accounting."""
@@ -752,6 +820,8 @@ def _run_burst(
         deadline=deadline,
         lane_id=lane_id,
         unstarted_count=required_slots,
+        lane_phase=lane_phase,
+        is_child=is_child,
         refund_on_exception=parallel,
         lock=threading.Lock() if parallel else None,
         stop_event=threading.Event() if parallel else None,
@@ -1138,6 +1208,8 @@ def _dispatch_burst(
     deadline: float | None,
     required_slots: int,
     caller_lane: str,
+    caller_lane_phase: str = "",
+    caller_is_child: bool = False,
     effective_parallel: int,
     background: bool,
 ) -> str:
@@ -1156,6 +1228,8 @@ def _dispatch_burst(
         "deadline": None if background else deadline,
         "required_slots": required_slots,
         "lane_id": caller_lane,
+        "lane_phase": caller_lane_phase,
+        "is_child": caller_is_child,
     }
     if effective_parallel > 1:
         runner: Any = _run_burst_parallel
@@ -1230,10 +1304,21 @@ def handle_exec_burst(args: dict, **kwargs):
     if request_error is not None:
         return request_error
 
-    active_task = ptt.find_active_task(ptt.parse_ptt(_eng_path(eng_dir) / "state" / "ptt.md"))
-    active_task_id = active_task.id if active_task else ""
     trusted_session = str(kwargs.get("session_id") or "").strip() or None
     caller_lane = sessions.lane_for_session(eng_dir, trusted_session or "")
+    caller_is_child = _session_state.check_delegated_child(eng_dir, trusted_session or "")
+    if caller_is_child and caller_lane == state.DEFAULT_LANE:
+        return _json(
+            "execution_failed",
+            executed=0,
+            error=(
+                "delegated child callers with lane_id='default' are refused; "
+                "a specific non-default lane is required"
+            ),
+        )
+    caller_lane_phase = _resolve_caller_lane_phase(eng_dir, trusted_session, caller_lane)
+    active_task = ptt.resolve_lane_task(_eng_path(eng_dir), caller_lane)
+    active_task_id = active_task.id if active_task else ""
 
     preflight, required_slots, preflight_error = _preflight_burst_commands(
         cmds,
@@ -1278,6 +1363,8 @@ def handle_exec_burst(args: dict, **kwargs):
         deadline=deadline,
         required_slots=required_slots,
         caller_lane=caller_lane,
+        caller_lane_phase=caller_lane_phase,
+        caller_is_child=caller_is_child,
         effective_parallel=effective_parallel,
         background=background,
     )

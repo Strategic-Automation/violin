@@ -276,7 +276,11 @@ def test_finalization_retry_preserves_requested_and_narrowed_outputs(
     assert "evidence/recon/missing.txt" in recovered["evidence_warning"]
     assert "evidence/recon/written.txt" not in recovered["evidence_warning"]
     assert recovered["warnings"] == [recovered["evidence_warning"]]
-    assert "evidence/recon/missing.txt" not in recovered[receipt_integrity.DIGESTS_FIELD]
+    assert receipt_integrity.DIGESTS_FIELD not in recovered
+    manifest = json.loads(
+        (eng / recovered["evidence_paths"]["manifest"]).read_text(encoding="utf-8")
+    )
+    assert "evidence/recon/missing.txt" not in manifest[receipt_integrity.DIGESTS_FIELD]
     assert (eng / "state" / "history.md").read_text(encoding="utf-8").count(" | execution_id=") == 1
 
 

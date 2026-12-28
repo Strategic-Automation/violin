@@ -40,12 +40,12 @@ AUTHORIZATION_RE = re.compile(
     r"\bauthorization\b[ \t]*=|"
     r"\bauthorization[ \t]*:[ \t]*(?:basic|digest|negotiate|ntlm|oauth|bot)[ \t]+)[ \t]*)"
     r"(?![ \t]*[\"']?(?:bearer|token)\b)"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,;}'\"]+)"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,;}'\"$`(){}&<>]+)"
 )
 
 COOKIE_RE = re.compile(
     r"(?im)([\"']?\b(?:set[-_]?cookie|cookie)\b[\"']?\s*[:=]\s*)"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,}]+)"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\r\n,}$`(){}&<>]+)"
 )
 
 SECRET_ASSIGNMENT_RE = re.compile(
@@ -53,13 +53,19 @@ SECRET_ASSIGNMENT_RE = re.compile(
     r"access[_-]?token|refresh[_-]?token|access[_-]?key|api[_-]?key|apikey|"
     r"x[-_]api[-_]key|private[_-]?key)\b[\"']?\s*[:=]\s*)"
     r"(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)"
+    # Values stay quote/shell-metacharacter free so a redaction pass over a
+    # command cannot swallow a regex or shell expression and change what runs.
+    r"(?:"
+    r'"(?:[^"\\$()\[\]{}|&;<>`]*)"|'
+    r"'(?:[^'\\$()\[\]{}|&;<>`]*)'|"
+    r"[A-Za-z0-9][A-Za-z0-9._~+/-]{3,}"
+    r")"
 )
 
 AUTH_BEARER_RE = re.compile(
     r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*[\"']?bearer[ \t]+)"
     r"(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]\"']+)"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]\"'$`(){}|&<>]+)"
 )
 BEARER_TOKEN_RE = re.compile(
     r"(?i)\b(bearer)[ \t]+(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
@@ -70,7 +76,7 @@ BEARER_TOKEN_RE = re.compile(
 AUTH_TOKEN_RE = re.compile(
     r"(?i)([\"']?\bauthorization\b[\"']?\s*[:=]\s*[\"']?token[ \t]+)"
     r"(?!\[(?:REDACTED)(?:_[A-Z]+)?\])"
-    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]\"']+)"
+    r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;}\]\"'$`(){}|&<>]+)"
 )
 
 URL_CREDENTIALS_RE = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@")

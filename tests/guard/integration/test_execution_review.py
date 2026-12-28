@@ -39,12 +39,12 @@ def test_exec_ok_response_carries_hypothesis_review_hint(tmp_path):
     skill_file = tmp_path / ".skill-loaded-ts"
     eng = _init_e2e(tmp_path, skill_file)
 
-    # Advance PTT to VULN_RESEARCH and add a hypothesis (mirrors the phase
+    # Advance PTT to TESTING and add a hypothesis (mirrors the phase
     # handoff pattern in test_recon_does_not_require_hypothesis).
     ts = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
     _append_active_theories(
         eng / "hypotheses.md",
-        f"### H-001: Test endpoint exposed\n- **Status:** Candidate\n- **Phase:** VULN_RESEARCH\n"
+        f"### H-001: Test endpoint exposed\n- **Status:** Candidate\n- **Phase:** TESTING\n"
         f"- **Target:** 10.10.10.10\n- **Updated:** {ts} UTC",
     )
     ptt_path = eng / "state" / "ptt.md"
@@ -60,7 +60,7 @@ def test_exec_ok_response_carries_hypothesis_review_hint(tmp_path):
         TOOLS.handle_exec(
             {
                 "eng_dir": str(eng),
-                "phase": "vuln-research",
+                "phase": "testing",
                 "command": "curl -sS -i http://10.10.10.10/test",
                 "label": "probe",
             }
@@ -141,11 +141,11 @@ def test_exploitation_gets_bounded_window_then_requires_ptt_review(monkeypatch, 
     ptt_path.write_text(
         ptt_path.read_text(encoding="utf-8")
         .replace("| PT-010 | [~] |", "| PT-010 | [x] |")
-        .replace("| PT-042 | [ ] |", "| PT-042 | [~] |"),
+        .replace("| PT-030 | [ ] |", "| PT-030 | [~] |"),
         encoding="utf-8",
     )
     bind_active_task(eng, "ts")
-    # Create a real hypothesis (not in comment) for exploitation phase
+    # Create a real hypothesis (not in comment) for testing phase
     recorded = json.loads(
         TOOLS.handle_record_hypothesis(
             {
@@ -153,7 +153,7 @@ def test_exploitation_gets_bounded_window_then_requires_ptt_review(monkeypatch, 
                 "id": "001",
                 "title": "scoped payload validation",
                 "status": "Candidate",
-                "phase": "EXPLOITATION",
+                "phase": "TESTING",
                 "target": "10.10.10.10",
                 "service": "http",
                 "port": "80",
@@ -166,13 +166,13 @@ def test_exploitation_gets_bounded_window_then_requires_ptt_review(monkeypatch, 
     args = {
         "eng_dir": str(eng),
         "scope": str(eng / "scope" / "scope.yaml"),
-        "phase": "exploitation",
+        "phase": "testing",
         "skill_loaded_file": str(skill_file),
         "session_id": "ts",
     }
 
     ptt_before = ptt_path.read_text(encoding="utf-8")
-    total = state.sync_credit_limit("exploitation")
+    total = state.sync_credit_limit("testing")
     for i in range(total):
         command_val = f"curl http://10.10.10.10/probe?variant={i}"
         out = json.loads(TOOLS.handle_exec({**args, "command": command_val}))

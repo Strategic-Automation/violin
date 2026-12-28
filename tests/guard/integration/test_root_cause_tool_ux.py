@@ -25,7 +25,7 @@ def test_close_readiness_reports_recon_and_vuln_research_gaps(tmp_path: Path) ->
     (recon_dir / "openapi.json").write_text(
         json.dumps({"paths": {"/api/v1/admin/users": {"get": {}}}}), encoding="utf-8"
     )
-    vr_ready = ptt_review._build_close_readiness(str(eng), "VULN_RESEARCH")
+    vr_ready = ptt_review._build_close_readiness(str(eng), "TESTING")
     assert vr_ready is not None and vr_ready["ready_to_close"] is False
     assert vr_ready["untested_api_families"][0]["family"] == "admin"
 
@@ -80,7 +80,7 @@ def test_record_ptt_skill_optional_and_hypothesis_echoes_routed_skill(tmp_path: 
     assert hres["status"] == "ok" and hres["routed_skill"] == "identity-auth"
 
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
         "| PT-102 | [ ] | JWT test | identity-auth | q |\n",
         encoding="utf-8",
     )
@@ -88,7 +88,7 @@ def test_record_ptt_skill_optional_and_hypothesis_echoes_routed_skill(tmp_path: 
     _task, _note, skill, _tech, phase, _hid, _vc, _cs = ptt_handlers._validate_record_ptt_inputs(
         model.model_dump(), doc, None
     )
-    assert phase.value == "VULN_RESEARCH" and skill == "identity-auth"
+    assert phase.value == "TESTING" and skill == "identity-auth"
 
 
 def test_missing_hypothesis_id_lists_existing_and_allows_folding_same_phase_queued(
@@ -106,7 +106,7 @@ def test_missing_hypothesis_id_lists_existing_and_allows_folding_same_phase_queu
         cheapest_test="quote probe",
     )
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: VULN_RESEARCH\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Skill | Notes |\n|---|---|---|---|---|\n"
         "| PT-102 | [~] | Active | web-app | active |\n"
         "| PT-103 | [ ] | Sub | web-app | queued |\n",
         encoding="utf-8",
@@ -155,7 +155,7 @@ def test_missing_hypothesis_id_lists_existing_and_allows_folding_same_phase_queu
         "folded into PT-102",
         {},
         "Sub",
-        "VULN_RESEARCH",
+        "TESTING",
     )
     assert folded["task_closed"] is True
 

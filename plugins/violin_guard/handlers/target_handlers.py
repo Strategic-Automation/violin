@@ -9,9 +9,7 @@ from pathlib import Path
 from ..core.commands.targets import _callback_hosts, diagnose_callback_route, resolve_target
 from ..core.engagement import (
     bootstrap,
-    deferred,
     depth_profiles,
-    handoffs,
     ptt,
     state,
 )
@@ -88,6 +86,7 @@ def _build_lane_summary(
     active,
     pending: dict | None,
     credit: int,
+    current_phase: str | None = None,
 ) -> dict:
     """Summarize the caller's lane (default when none is requested/present)."""
     requested = resolve_lane_id(args, kwargs)
@@ -104,10 +103,19 @@ def _build_lane_summary(
                 "session_id": lane.get("session_id"),
                 "pending": lane_pending,
                 "sync_credit_remaining": state.sync_credit_remaining(
-                    eng_dir, None, lane_id=requested
+                    eng_dir, current_phase, lane_id=requested
                 ),
                 "updated_at": lane.get("updated_at"),
             }
+        return {
+            "lane_id": requested,
+            "status": "unknown",
+            "role": None,
+            "task_id": None,
+            "session_id": str(kwargs.get("session_id") or "").strip() or None,
+            "pending": False,
+            "sync_credit_remaining": 0,
+        }
     return {
         "lane_id": state.DEFAULT_LANE,
         "status": "active",
@@ -248,7 +256,7 @@ def _untested_schema_operations(eng_dir: Path) -> dict[str, object] | None:
         "untested_count": len(untested),
         "sample": untested[:16],
         "hint": (
-            "Review untested endpoint families before closing VULN_RESEARCH; fan out "
+            "Review untested endpoint families before closing TESTING; fan out "
             "independent groups in parallel via Hermes delegate_task under violin_guard."
         ),
     }
@@ -279,16 +287,34 @@ def handle_status(args, **kwargs):
     eng_dir = state.resolve_eng_dir(args.get("eng_dir", ""))
     bootstrap_result = bootstrap.check_bootstrap(eng_dir, auto_repair=False)
     tasks = ptt.parse_ptt(eng_dir / "state" / "ptt.md")
-    ptt_result = ptt.validate_ptt(tasks)
-    active = ptt.find_active_task(tasks) if not ptt_result.errors else None
+    caller_lane = resolve_lane_id(args, kwargs)
+    active_lanes = state.list_active_lanes(eng_dir)
+    owned_active: set[str] | None = (
+        {str(lane.get("task_id") or "") for lane in active_lanes if lane.get("task_id")}
+        if active_lanes
+        else None
+    )
+    if owned_active is not None:
+        default_task = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE, tasks=tasks)
+        if default_task is not None:
+            owned_active.add(default_task.id)
+    ptt_result = ptt.validate_ptt(tasks, owned_active_tasks=owned_active)
+    active = (
+        ptt.resolve_lane_task(eng_dir, caller_lane, tasks=tasks) if not ptt_result.errors else None
+    )
     current_phase = active.phase if active else None
-    pending = state.get_pending_sync(eng_dir)
+    pending = state.get_pending_sync(eng_dir, lane_id=caller_lane)
     credit_limit = int(
         (pending or {}).get("credit_limit") or state.sync_credit_limit(current_phase)
     )
-    credit = state.sync_credit_remaining(eng_dir, current_phase)
+    credit = state.sync_credit_remaining(eng_dir, current_phase, lane_id=caller_lane)
     counts = state.read_counts(eng_dir)
-    session_id = state.resolve_session_id(eng_dir)
+    kw_session_id = str(kwargs.get("session_id") or "").strip()
+    session_id = (
+        kw_session_id
+        if caller_lane != state.DEFAULT_LANE
+        else (kw_session_id or state.resolve_session_id(eng_dir))
+    )
     binding, binding_reason = (
         binding_readiness(eng_dir, task_id=active.id, session_id=session_id)
         if active and session_id
@@ -354,12 +380,15 @@ def handle_status(args, **kwargs):
     heartbeat_reason = state.get_heartbeat_reason(eng_dir)
 
     active_lanes = state.list_active_lanes(eng_dir)
-    lanes_dir = Path(eng_dir) / "state" / "lanes"
-    worker_lane_count = len(active_lanes) or (
-        sum(1 for _ in lanes_dir.glob("*.json")) if lanes_dir.is_dir() else 0
-    )
+    worker_lane_count = len(active_lanes)
     lane_summary = _build_lane_summary(
-        eng_dir, args, kwargs, active=active, pending=pending, credit=credit
+        eng_dir,
+        args,
+        kwargs,
+        active=active,
+        pending=pending,
+        credit=credit,
+        current_phase=current_phase,
     )
     recon_checklist_missing: list[str] = []
     untested_schema_ops: dict[str, object] | None = None
@@ -368,7 +397,7 @@ def handle_status(args, **kwargs):
             recon_checklist_missing = recon_exit_missing(Path(eng_dir), force=True)
         except Exception as exc:
             _LOGGER.warning("failed to compute recon checklist for %s: %s", eng_dir, exc)
-    elif current_phase == "VULN_RESEARCH":
+    elif current_phase == "TESTING":
         try:
             untested_schema_ops = _untested_schema_operations(Path(eng_dir))
             if untested_schema_ops:
@@ -431,19 +460,6 @@ def handle_status(args, **kwargs):
     callback_route = _load_status_callback_route(eng_dir)
     if callback_route.get("status") != "not_configured" or callback_route.get("warnings"):
         payload["callback_route"] = callback_route
-    handoff_summary = handoffs.handoff_status_summary(eng_dir)
-    if (
-        handoff_summary.get("active_chain")
-        or handoff_summary.get("queued_children")
-        or handoff_summary.get("current_parent") is not None
-    ):
-        payload["handoffs"] = handoff_summary
-    deferred_summary = deferred.deferred_status_summary(eng_dir)
-    if any(
-        deferred_summary.get(key)
-        for key in ("waiting_count", "reactivated_count", "blocked_count", "resolved_count")
-    ):
-        payload["deferred"] = deferred_summary
     if active_lanes:
         payload["active_lanes"] = active_lanes
     work_items = discover_business_logic_work_items(eng_dir)

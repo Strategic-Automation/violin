@@ -1,8 +1,8 @@
 """Scope YAML loading, structural validation, and ROE phase authorization.
 
 Placed under ``core/engagement/`` (re-exported by ``gates/scope_gate.py``) so
-core engagement modules such as ``deferred.py`` never import upward into
-``gates/``. ``scope_policy.py`` remains a pure leaf module with zero dependency
+core engagement modules never import upward into ``gates/``.
+``scope_policy.py`` remains a pure leaf module with zero dependency
 on ``depth_profiles.py``.
 """
 

@@ -7,7 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..core.engagement import deferred, handoffs, hypotheses, ptt, state
+from .. import hook_session_state as _session_state
+from ..core.engagement import hypotheses, ptt, state, storage
 from ..core.engagement.openapi_inventory import schema_family_lanes
 from ..core.engagement.phases import requires_hypothesis
 from ..core.evidence import findings
@@ -23,7 +24,6 @@ from .ptt_gates import (
     _redact_sensitive_note,
     _validate_phase_exit,
     _with_skill_token,
-    attach_deferred_surfacing,
     check_negative_confidence_for_close,
     pending_close_errors,
     recon_exit_missing,
@@ -44,7 +44,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _task_row_contains(path: Path, task_id: str, marker: str) -> bool:
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in storage.read_text_retry(path).splitlines():
         match = re.match(r"^\|\s*(PT-[\w-]+)\s*\|", line.strip())
         if match and match.group(1) == task_id:
             return marker in line
@@ -91,7 +91,7 @@ def _validate_review_ptt_state(
     marker = f"[reviewed-batch:{batch_id}]"
     already_recorded = selected.status == status and _task_row_contains(ptt_path, task_id, marker)
     if not already_recorded:
-        owned = _owned_active_tasks(eng_dir, task_id)
+        owned = _owned_active_tasks(eng_dir, task_id, tasks=tasks)
         validation = ptt.validate_ptt(tasks, owned_active_tasks=owned)
         if validation.errors:
             raise ValueError(
@@ -99,7 +99,7 @@ def _validate_review_ptt_state(
                 + "; ".join(validation.errors)
             )
         if owned is None:
-            active = ptt.find_active_task(tasks)
+            active = ptt.resolve_lane_task(eng_dir, lane_id, tasks=tasks)
             if not active or active.id != task_id:
                 raise ValueError(f"batch task {task_id!r} must be the sole active [~] task")
         else:
@@ -146,6 +146,7 @@ def _handle_review_batch_skill_reservation(
     args: dict[str, Any],
     skill: str,
     *,
+    session_id: str | None = None,
     delivered_skill_out: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """Handle an optional explicit review-skill reservation."""
@@ -161,9 +162,10 @@ def _handle_review_batch_skill_reservation(
     _, digest, early_resp = _prepare_skill_reservation_payload(
         engagement,
         skill=skill,
-        phase="RETROSPECTIVE" if skill == "fp-check" else phase.value,
+        phase="REPORTING" if skill == "fp-check" else phase.value,
         task_id=task_id,
         session_fallback="review",
+        session_id=session_id,
         extra_fields={"released": False},
         adapter_cls=HermesSkillViewAdapter,
         tool_name="violin_review_batch",
@@ -185,19 +187,19 @@ def _build_close_readiness(eng_dir: str, phase_value: str) -> dict[str, Any] | N
             "ready_to_close": not missing,
             "missing_recon": missing,
         }
-    if phase_value == "VULN_RESEARCH":
+    if phase_value == "TESTING":
         untested = [
             {"family": lane["family"], "skill": lane["skill"], "count": lane["op_count"]}
             for lane in schema_family_lanes(root)
         ]
         unresolved = unresolved_hypotheses(root)
         return {
-            "phase": "VULN_RESEARCH",
+            "phase": "TESTING",
             "ready_to_close": not untested and not unresolved,
             "untested_api_families": untested,
             "unresolved_hypotheses": unresolved,
             "depth_reminder": (
-                "Before closing VULN_RESEARCH, verify weak/default creds (report any login "
+                "Before closing TESTING, verify weak/default creds (report any login "
                 "success as a standalone finding), JWT/MFA bypass, repeated failed-login rate-limit "
                 "check, discount/referral/negative-input business logic, SQLi/SSRF/stored-XSS, "
                 "and non-REST/agent surfaces (e.g. MCP/JSON-RPC /mcp/, /sse, tools/list)."
@@ -219,6 +221,58 @@ def _execute_batch_review(
     context = _validate_review_batch(args, pending, lane_id=lane_id)
     result_disposition = args.get("result_disposition")
     negative_confidence = args.get("negative_confidence")
+    if lane_id != state.DEFAULT_LANE:
+        if context["status"] != "[~]":
+            return _json(
+                "refused",
+                released=False,
+                error=(
+                    "delegated child lanes cannot close or block the parent PTT task; "
+                    "pass status='[~]' to refresh lane sync credit and return findings to the orchestrator"
+                ),
+                next_action=(
+                    "Retry violin_review_batch with status='[~]' to refresh lane sync credit "
+                    "and return findings to the orchestrator."
+                ),
+            )
+        supplied_evidence = [str(item) for item in (args.get("evidence_paths") or [])]
+        evidence_paths = sorted(set(supplied_evidence))
+        try:
+            recorded_findings_count: int | None = len(findings.load_findings(engagement))
+        except (OSError, ValueError, KeyError) as exc:
+            _LOGGER.warning("failed to count recorded findings for %s: %s", engagement, exc)
+            recorded_findings_count = None
+        semantic = state.record_semantic_review(
+            engagement,
+            task_id=context["task_id"],
+            hypothesis_id=str(args.get("hypothesis_id") or ""),
+            skill=skill or "review",
+            technique=str(args.get("technique") or "batch-review"),
+            outcome=str(args.get("outcome") or ""),
+            evidence_paths=evidence_paths,
+            next_action=str(args.get("next_action") or "review evidence"),
+            next_technique=str(args.get("next_technique") or ""),
+            result_disposition=(
+                str(result_disposition).strip().lower() if result_disposition is not None else None
+            ),
+            recorded_findings_count=recorded_findings_count,
+        )
+        state.clear_pending_sync(engagement, lane_id=lane_id)
+        child_payload: dict[str, Any] = {
+            "batch_id": context["batch_id"],
+            "task_id": context["task_id"],
+            "task_status": context["status"],
+            "lane_id": lane_id,
+            "lane_review_recorded": True,
+            "ptt_mutated": False,
+            "released": True,
+            "binding_task_id": None,
+            "semantic_progress": semantic,
+        }
+        if delivered_skill:
+            child_payload["skill"] = delivered_skill
+        return _json("ok", **child_payload)
+
     conf_errors = check_negative_confidence_for_close(
         engagement,
         context["task_id"],
@@ -231,7 +285,7 @@ def _execute_batch_review(
             "Keep task '[~]' or mark '[!]' and resolve negative-confidence failures before "
             "closing: " + "; ".join(conf_errors)
         )
-        if context["status"] == "[x]":
+        if context["status"] in {"[x]", "[-]"}:
             return _json(
                 "blocked",
                 released=False,
@@ -239,7 +293,7 @@ def _execute_batch_review(
                 recovery_action=recovery_action,
                 next_action=recovery_action,
             )
-    if context["status"] == "[x]":
+    if context["status"] in {"[x]", "[-]"}:
         hypothesis_id = str(args.get("hypothesis_id") or "").strip()
         bound_hyp = (
             hypotheses.find_by_id(engagement / "hypotheses.md", hypothesis_id)
@@ -325,45 +379,6 @@ def _execute_batch_review(
         pending = pending_close_errors(engagement, context["task_id"])
         if pending:
             payload["exit_requirements"] = pending
-    if context["status"] in {"[x]", "[-]"}:
-        completion = handoffs.complete_task_handoff_locked(
-            engagement, context["task_id"], task_status=context["status"]
-        )
-        if completion is not None:
-            payload["handoff"] = completion
-
-    newly_reactivated: list[dict[str, Any]] = []
-    newly_blocked: list[dict[str, Any]] = []
-    if evidence_paths:
-        reviewed_task = next(
-            (item for item in ptt.parse_ptt(context["ptt_path"]) if item.id == context["task_id"]),
-            None,
-        )
-        task_phase = (
-            ptt.normalize_phase(reviewed_task.phase).value
-            if reviewed_task is not None and reviewed_task.phase
-            else ""
-        )
-        outcome_norm = str(args.get("outcome") or "").strip().lower()
-        caps_to_eval: list[str] = ["required_artifact_available"]
-        if task_phase in {"VULN_RESEARCH", "EXPLOITATION"} and outcome_norm == "validated":
-            caps_to_eval.insert(0, "initial_access")
-        elif task_phase == "PRIVESC" and outcome_norm == "validated":
-            caps_to_eval.insert(0, "privilege_level")
-        for cap in caps_to_eval:
-            ev_res = deferred.evaluate_reactivations_locked(
-                engagement,
-                capability=cap,
-                evidence=evidence_paths,
-            )
-            newly_reactivated.extend(ev_res["reactivated"])
-            newly_blocked.extend(ev_res["blocked"])
-    attach_deferred_surfacing(
-        payload,
-        engagement,
-        newly_reactivated=newly_reactivated,
-        newly_blocked=newly_blocked,
-    )
     if context["status"] == "[~]":
         try:
             review_phase = (
@@ -392,7 +407,27 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
     eng_dir = str(args.get("eng_dir") or "").strip()
     if not eng_dir:
         raise ValueError("eng_dir is required")
-    lane_id = _resolve_lane_id(args, kwargs)
+    trusted_session = str(kwargs.get("session_id") or "").strip()
+    try:
+        is_child = _session_state.check_delegated_child(eng_dir, trusted_session)
+        lane_id = _resolve_lane_id(args, kwargs)
+    except ValueError as exc:
+        return _json(
+            "blocked",
+            released=False,
+            error=f"session lineage state is corrupt or unreadable: {exc}",
+            next_action="Repair state/sessions.json and retry violin_review_batch",
+        )
+    if is_child and lane_id == state.DEFAULT_LANE:
+        return _json(
+            "refused",
+            released=False,
+            error=(
+                "delegated child callers with lane_id='default' cannot review batches; "
+                "a specific non-default lane is required"
+            ),
+            next_action="Retry from a delegated child registered with a non-default lane_id",
+        )
     engagement = _eng_path(eng_dir)
     review_lock = engagement / "state" / "review-batch.json"
     try:
@@ -412,8 +447,21 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
                     released=True,
                     message="nothing pending",
                 )
+            requested_status = str(args.get("status") or "[~]").strip()
+            if (is_child or lane_id != state.DEFAULT_LANE) and requested_status != "[~]":
+                return _json(
+                    "refused",
+                    released=False,
+                    error=(
+                        "delegated child lanes cannot close or block the parent PTT task; "
+                        "pass status='[~]' to refresh lane sync credit and return findings to the orchestrator"
+                    ),
+                    next_action=(
+                        "Retry violin_review_batch with status='[~]' to refresh lane sync credit "
+                        "and return findings to the orchestrator."
+                    ),
+                )
             task_id = str(pending.get("ptt_task_id") or "").strip()
-            trusted_session = str(kwargs.get("session_id") or "").strip()
             binding = (
                 get_binding(engagement, task_id, session_id=trusted_session) if task_id else None
             )
@@ -442,7 +490,12 @@ def handle_review_batch(args: dict[str, Any], **kwargs: Any) -> str:
             delivered_skill: dict[str, Any] = {}
             if skill:
                 args, early_response = _handle_review_batch_skill_reservation(
-                    engagement, pending, args, review_skill, delivered_skill_out=delivered_skill
+                    engagement,
+                    pending,
+                    args,
+                    review_skill,
+                    session_id=trusted_session or None,
+                    delivered_skill_out=delivered_skill,
                 )
                 if early_response is not None:
                     return early_response

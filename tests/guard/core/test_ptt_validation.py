@@ -26,9 +26,9 @@ def test_parse_preserves_invalid_task_rows(tmp_path, status, title, error):
     assert any(error in message for message in result.errors)
 
 
-@pytest.mark.parametrize("task_phase", ["EXPLOITATION", "POST_EXPLOITATION"])
-@pytest.mark.parametrize("requested_phase", ["EXPLOITATION", "POST_EXPLOITATION"])
-def test_exploitation_phase_matching_is_symmetric(task_phase, requested_phase):
-    task = ptt.PttTask("PT-001", "[~]", "Active", phase=task_phase)
-    assert ptt.task_matches_phase(task, requested_phase)
-    assert not ptt.task_matches_phase(task, "RECON")
+@pytest.mark.parametrize("phase", ["RECON", "TESTING", "POST_EXPLOITATION", "REPORTING"])
+def test_phase_matching_is_exact(phase):
+    task = ptt.PttTask("PT-001", "[~]", "Active", phase=phase)
+    assert ptt.task_matches_phase(task, phase)
+    other = "RECON" if phase != "RECON" else "TESTING"
+    assert not ptt.task_matches_phase(task, other)

@@ -88,7 +88,7 @@ def test_auto_repair_creates_missing_artifacts(tmp_path):
         "hypotheses.md",
         "state/history.md",
         "exploits",
-        "evidence/exploitation",
+        "evidence/testing",
     ):
         assert (eng / rel).exists(), f"auto-repair should create {rel}"
     assert "# Hypothesis Board" in (eng / "hypotheses.md").read_text(encoding="utf-8")

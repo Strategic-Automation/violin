@@ -37,11 +37,8 @@ DEFAULT_LANE = "default"
 _RUNTIME_FILE = "runtime.json"
 PHASE_SYNC_CREDIT = {
     "RECON": 10,
-    "VULN_RESEARCH": 10,
-    "EXPLOITATION": 20,
+    "TESTING": 15,
     "POST_EXPLOITATION": 20,
-    "PRIVESC": 20,
-    "FLAGS": 20,
 }
 
 
@@ -87,7 +84,7 @@ def _require_lane_sync(runtime: RuntimeState, lane_id: str) -> SyncState:
     if sync is None:
         raise ValueError(
             f"lane {normalize_lane(lane_id)!r} is not registered; "
-            "spawn it with violin_worker_spawn before reserving sync credit"
+            "start a delegated lane via delegate_task before running commands"
         )
     return sync
 
@@ -403,6 +400,16 @@ def register_lane(
                 updated_at=now,
             )
         else:
+            if (
+                existing.status == "active"
+                and existing.session_id
+                and session_id
+                and existing.session_id != session_id
+            ):
+                raise ValueError(
+                    f"active lane {lane!r} is already owned by session {existing.session_id!r}; "
+                    f"cannot reassign to {session_id!r}"
+                )
             entry = existing.model_copy(
                 update={
                     "session_id": session_id or existing.session_id,

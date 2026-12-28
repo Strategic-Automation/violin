@@ -345,7 +345,7 @@ def test_deep_preserves_roe_and_scope_blocks_and_enforces_corroboration(tmp_path
     assert bootstrap.init_engagement(eng, host="10.10.10.10") == 0
 
     # Deep never bypasses scope authorization or confirmation.
-    assert check_scope_authorization(scope_data, Phase.EXPLOITATION).errors
+    assert check_scope_authorization(scope_data, Phase.TESTING).errors
     assert validate_scope(eng / "scope" / "scope.yaml").errors
 
     matrix = yaml.safe_load((eng / "state" / "coverage-matrix.yaml").read_text(encoding="utf-8"))[
@@ -369,7 +369,7 @@ def test_deep_preserves_roe_and_scope_blocks_and_enforces_corroboration(tmp_path
                     {
                         "key": "get /api/v1/health",
                         "status": "tested",
-                        "evidence_or_reason": "evidence/vuln-research/health.txt",
+                        "evidence_or_reason": "evidence/testing/health.txt",
                         "result_disposition": "negative",
                         "negative_confidence": {
                             "target_reached": True,
@@ -391,7 +391,7 @@ def test_deep_preserves_roe_and_scope_blocks_and_enforces_corroboration(tmp_path
         {
             "key": key,
             "status": "tested",
-            "evidence_or_reason": "evidence/vuln-research/corroborated.txt",
+            "evidence_or_reason": "evidence/testing/corroborated.txt",
             "result_disposition": "negative",
             "negative_confidence": {
                 "target_reached": True,
@@ -568,7 +568,7 @@ def test_duck_store_and_scope_template_pin_standard_and_score_parity(tmp_path: P
         matrix = {
             key: {
                 "status": "tested",
-                "evidence_or_reason": "evidence/vuln-research/probe.txt",
+                "evidence_or_reason": "evidence/testing/probe.txt",
                 "result_disposition": "negative",
                 "negative_confidence": {
                     "target_reached": True,
@@ -584,7 +584,7 @@ def test_duck_store_and_scope_template_pin_standard_and_score_parity(tmp_path: P
             yaml.safe_dump({"coverage": matrix}, sort_keys=False), encoding="utf-8"
         )
         gates = {
-            gate: {"status": "tested", "evidence_or_reason": "evidence/vuln-research/gate.txt"}
+            gate: {"status": "tested", "evidence_or_reason": "evidence/testing/gate.txt"}
             for gate in expansion.methodology_gates
         }
         (eng / "state" / "methodology-gates.yaml").write_text(

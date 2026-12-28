@@ -116,10 +116,8 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
     result.errors.extend(target_result.errors)
     result.warnings.extend(target_result.warnings)
     if research_primary:
-        if phase is not Phase.VULN_RESEARCH:
-            result.add_error(
-                "research_hosts may be explicit execution targets only during VULN_RESEARCH"
-            )
+        if phase is not Phase.TESTING:
+            result.add_error("research_hosts may be explicit execution targets only during TESTING")
         else:
             result.add_info(
                 f"authorized research endpoint: {normalize_target(args.target or '')} "
@@ -169,15 +167,35 @@ def check_command(args: CheckCommandArgs) -> CheckResult:
 
     # 4. PTT active task (target-touching execution only)
     ptt_path = eng_dir / "state" / "ptt.md"
-    ptt_validation = ptt.validate_ptt(ptt.parse_ptt(ptt_path))
+    parsed_tasks = ptt.parse_ptt(ptt_path)
+    active_lanes = state.list_active_lanes(eng_dir)
+    owned_active: set[str] | None = (
+        {str(lane.get("task_id") or "") for lane in active_lanes if lane.get("task_id")}
+        if active_lanes
+        else None
+    )
+    if owned_active is not None:
+        default_task = ptt.resolve_lane_task(eng_dir, state.DEFAULT_LANE, tasks=parsed_tasks)
+        if default_task is not None:
+            owned_active.add(default_task.id)
+    ptt_validation = ptt.validate_ptt(parsed_tasks, owned_active_tasks=owned_active)
     if args.account_sync:
         result.errors.extend(ptt_validation.errors)
     result.warnings.extend(ptt_validation.warnings)
     active_task = None
     active_task_hyp_id = None
     if ptt_validation.active_task:
-        result.infos.append(f"active PTT task: {ptt_validation.active_task}")
-        active_task = ptt.find_active_task(ptt_validation.tasks)
+        active_task = ptt.resolve_lane_task(eng_dir, lane_id, tasks=parsed_tasks)
+        if active_task is not None:
+            result.infos.append(f"active PTT task: {active_task.id}")
+        elif args.account_sync:
+            result.add_error(
+                f"no active PTT task could be resolved for lane {lane_id!r} "
+                f"(PTT active task: {ptt_validation.active_task}); ensure the lane is "
+                "registered and owns an active [~] task before executing target commands"
+            )
+        else:
+            result.infos.append(f"active PTT task: {ptt_validation.active_task}")
         if active_task and not ptt.task_matches_phase(active_task, phase):
             task_phase_display = active_task.phase or "RECON (unspecified '## Phase:' header)"
             result.add_error(

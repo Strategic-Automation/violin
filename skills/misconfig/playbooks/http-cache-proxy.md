@@ -28,7 +28,7 @@ caches.
 
 Capture exact guarded request/response pairs and label each principal, cache
 state, path and origin result. Save any response body under
-`$ENG_DIR/evidence/vuln-research/` using `evidence_outputs`; cite only bytes
+`$ENG_DIR/evidence/testing/` using `evidence_outputs`; cite only bytes
 sealed by the selected receipt.
 
 ## Stop Conditions

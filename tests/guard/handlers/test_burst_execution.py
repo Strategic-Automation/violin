@@ -52,7 +52,7 @@ def test_exec_burst_clean_review_or_approved(eng, monkeypatch):
         ("listener.example", "secondary-only endpoint"),
         (
             "github.com",
-            "research_hosts may be explicit execution targets only during VULN_RESEARCH",
+            "research_hosts may be explicit execution targets only during TESTING",
         ),
     ],
 )
@@ -197,7 +197,7 @@ def test_exec_burst_declares_evidence_outputs_on_every_command_receipt(eng, monk
     """
     _patch_burst(monkeypatch, str(eng))
     declared = [
-        "evidence/vuln-research/ratelimit_login.txt",
+        "evidence/testing/ratelimit_login.txt",
         "evidence/recon/login_admin.txt",
     ]
     captured: list[list[str]] = []

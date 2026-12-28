@@ -60,7 +60,7 @@ def _setup_synthetic_engagement(eng_dir: Path, obligations: list[str]) -> None:
     scope_path.write_text(yaml.safe_dump(scope_data, sort_keys=False), encoding="utf-8")
     bootstrap._seed_coverage_matrix(eng_dir, scope_data)
 
-    ev_dir = eng_dir / "evidence" / "vuln-research"
+    ev_dir = eng_dir / "evidence" / "testing"
     ev_dir.mkdir(parents=True, exist_ok=True)
     for idx in range(1, 3):
         (ev_dir / f"probe-{idx}.txt").write_text(
@@ -307,12 +307,12 @@ def test_all_record_tools_reject_invalid_late_item_with_zero_mutation(tmp_path: 
                     {
                         "key": "get /api/v1/health",
                         "status": "tested",
-                        "evidence_or_reason": "evidence/vuln-research/probe-1.txt",
+                        "evidence_or_reason": "evidence/testing/probe-1.txt",
                     },
                     {
                         "key": "get /api/v1/unknown",
                         "status": "tested",
-                        "evidence_or_reason": "evidence/vuln-research/probe-1.txt",
+                        "evidence_or_reason": "evidence/testing/probe-1.txt",
                     },
                 ],
             }
@@ -408,7 +408,7 @@ def test_all_record_tools_use_locking_and_atomic_persistence(
                     {
                         "key": "get /api/v1/health",
                         "status": "tested",
-                        "evidence_or_reason": "evidence/vuln-research/probe-1.txt",
+                        "evidence_or_reason": "evidence/testing/probe-1.txt",
                     }
                 ],
             },
@@ -458,7 +458,7 @@ def test_reproducible_record_workflow_measures_call_and_payload_reduction(tmp_pa
             "id": f"H-{i:03d}",
             "title": f"Access control check on resource-{i}",
             "status": "Likely",
-            "phase": "VULN_RESEARCH",
+            "phase": "TESTING",
             "target": "10.10.10.10",
             "confidence": "0.7",
             "vuln_class": "idor",
@@ -500,14 +500,14 @@ def test_reproducible_record_workflow_measures_call_and_payload_reduction(tmp_pa
             "entry_kind": "decoy",
             "approach": "PUT /api/v1/resource-5 mass assignment",
             "why_killed": "Schema strips unknown fields before persistence",
-            "evidence": "evidence/vuln-research/probe-1.txt",
+            "evidence": "evidence/testing/probe-1.txt",
             "linked_hypotheses": ["H-005"],
         },
         {
             "entry_kind": "decoy",
             "approach": "GET /api/v1/resource-6 header spoofing",
             "why_killed": "Reverse proxy overwrites X-Forwarded-For",
-            "evidence": "evidence/vuln-research/probe-2.txt",
+            "evidence": "evidence/testing/probe-2.txt",
             "linked_hypotheses": ["H-006"],
         },
     ]
@@ -515,7 +515,7 @@ def test_reproducible_record_workflow_measures_call_and_payload_reduction(tmp_pa
         {
             "key": obligation.lower(),
             "status": "tested",
-            "evidence_or_reason": f"evidence/vuln-research/probe-{(idx % 2) + 1}.txt verified",
+            "evidence_or_reason": f"evidence/testing/probe-{(idx % 2) + 1}.txt verified",
         }
         for idx, obligation in enumerate(obligations)
     ]
@@ -523,7 +523,7 @@ def test_reproducible_record_workflow_measures_call_and_payload_reduction(tmp_pa
         {
             "key": gate,
             "status": "tested",
-            "evidence_or_reason": f"evidence/vuln-research/probe-{(idx % 2) + 1}.txt checked",
+            "evidence_or_reason": f"evidence/testing/probe-{(idx % 2) + 1}.txt checked",
         }
         for idx, gate in enumerate(sorted(EXPECTED_METHODOLOGY_GATES))
     ]
@@ -689,4 +689,4 @@ def test_reproducible_record_workflow_measures_call_and_payload_reduction(tmp_pa
     )
     assert continuity.verify_phase_summary(after_eng)["consistent"] is True
     after_ckpt = json.loads((after_eng / "state" / "checkpoint.json").read_text("utf-8"))
-    assert after_ckpt["revision"] == 2
+    assert after_ckpt["revision"] == 3

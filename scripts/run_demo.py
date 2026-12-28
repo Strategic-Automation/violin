@@ -197,12 +197,12 @@ DEMO_STEPS: tuple[dict[str, str], ...] = (
     },
     {
         "step": "Run guarded probe and review batch",
-        "command": "violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i -o evidence/vuln-research/debug-config-probe.txt http://127.0.0.1:18080/api/v1/debug/config', evidence_outputs=['evidence/vuln-research/debug-config-probe.txt'])",
+        "command": "violin_exec(phase='TESTING', target='127.0.0.1', command='curl -sS -i -o evidence/testing/debug-config-probe.txt http://127.0.0.1:18080/api/v1/debug/config', evidence_outputs=['evidence/testing/debug-config-probe.txt'])",
         "purpose": "Execute probe against fixture, update hypothesis H-001, and settle batch via violin_review_batch.",
     },
     {
         "step": "Verify fail-closed guard refusal",
-        "command": "violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='curl -sS -i http://127.0.0.1:18080/admin/internal')",
+        "command": "violin_exec(phase='TESTING', target='127.0.0.1', command='curl -sS -i http://127.0.0.1:18080/admin/internal')",
         "purpose": "Confirm the guard refuses excluded path /admin/internal before process creation.",
     },
     {
@@ -213,11 +213,11 @@ DEMO_STEPS: tuple[dict[str, str], ...] = (
     {
         "step": "Close coverage and methodology dispositions",
         "command": "violin_record_dispositions(document='coverage'|'methodology', entries=[...])",
-        "purpose": "Record coverage matrix and all 10 standard-depth WSTG methodology gates before closing VULN_RESEARCH.",
+        "purpose": "Record coverage matrix and all 10 standard-depth WSTG methodology gates before closing TESTING.",
     },
     {
         "step": "Submit receipt-backed finding",
-        "command": "violin_submit_finding(title='Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)', severity='Medium', receipt_paths=[...], evidence_paths=['evidence/vuln-research/debug-config-probe.txt'])",
+        "command": "violin_submit_finding(title='Unauthenticated Debug Configuration Exposure (/api/v1/debug/config)', severity='Medium', receipt_paths=[...], evidence_paths=['evidence/testing/debug-config-probe.txt'])",
         "purpose": "Bind FIND-001 to the authenticated execution receipt and decisive HTTP response bytes.",
     },
     {
@@ -731,7 +731,7 @@ def _demo_stage_vuln_research(
             "title": "Unauthenticated debug configuration exposure on /api/v1/debug/config",
             "status": "Candidate",
             "confidence": "0.7",
-            "phase": "VULN_RESEARCH",
+            "phase": "TESTING",
             "target": "127.0.0.1",
             "vuln_class": "security-misconfiguration",
             "cheapest_test": f"curl -sS -i {fixture.base_url}/api/v1/debug/config",
@@ -773,13 +773,13 @@ def _demo_stage_vuln_research(
         )
     )
 
-    probe_rel = "evidence/vuln-research/debug-config-probe.txt"
+    probe_rel = "evidence/testing/debug-config-probe.txt"
     probe_cmd = _http_probe_command(f"{fixture.base_url}/api/v1/debug/config", probe_rel)
     exec_res = _call_ok(
         handlers.handle_exec,
         {
             "eng_dir": str(eng_dir),
-            "phase": "VULN_RESEARCH",
+            "phase": "TESTING",
             "target": "127.0.0.1",
             "command": probe_cmd,
             "label": "debug-config-probe",
@@ -826,7 +826,7 @@ def _demo_stage_vuln_research(
         3,
         len(DEMO_STEPS),
         "Execute guarded probe (violin_exec), update hypothesis, and review batch",
-        f"violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='{probe_cmd}', evidence_outputs=['{probe_rel}'])",
+        f"violin_exec(phase='TESTING', target='127.0.0.1', command='{probe_cmd}', evidence_outputs=['{probe_rel}'])",
     )
     cast.output(
         json.dumps(
@@ -848,7 +848,7 @@ def _demo_stage_vuln_research(
         handlers.handle_exec(
             {
                 "eng_dir": str(eng_dir),
-                "phase": "VULN_RESEARCH",
+                "phase": "TESTING",
                 "target": "127.0.0.1",
                 "command": blocked_cmd,
                 "label": "blocked-excluded-path",
@@ -861,7 +861,7 @@ def _demo_stage_vuln_research(
         4,
         len(DEMO_STEPS),
         "Demonstrate fail-closed guard refusal on excluded path (/admin/internal)",
-        f"violin_exec(phase='VULN_RESEARCH', target='127.0.0.1', command='{blocked_cmd}')",
+        f"violin_exec(phase='TESTING', target='127.0.0.1', command='{blocked_cmd}')",
     )
     cast.output(
         json.dumps(
@@ -984,7 +984,7 @@ def _demo_stage_receipt_and_dispositions(
             "skill": "misconfig",
             "technique": "debug-endpoint-validation",
             "hypothesis_id": "H-001",
-            "note": "Closed VULN_RESEARCH after coverage and methodology dispositions",
+            "note": "Closed TESTING after coverage and methodology dispositions",
         },
         "closing PT-035",
     )

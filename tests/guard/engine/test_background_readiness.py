@@ -24,10 +24,10 @@ from plugins.violin_guard.registry import TOOL_DEFINITIONS, _validated_handler
 def _engagement(tmp_path: Path) -> Path:
     eng = tmp_path / "engagement"
     (eng / "state").mkdir(parents=True)
-    (eng / "evidence" / "exploitation").mkdir(parents=True)
+    (eng / "evidence" / "testing").mkdir(parents=True)
     (eng / "state" / "history.md").write_text("# History\n", encoding="utf-8")
     (eng / "state" / "ptt.md").write_text(
-        "## Phase: EXPLOITATION\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "## Phase: TESTING\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
         "| PT-001 | [~] | Validate listener handling | active |\n",
         encoding="utf-8",
     )
@@ -71,7 +71,7 @@ def test_occupied_port_bind_failure_reports_failed_with_stderr(
         raw = exec_handlers.handle_exec(
             {
                 "eng_dir": str(eng),
-                "phase": "exploitation",
+                "phase": "testing",
                 "command": f"python3 -m http.server {port}",
                 "target": "127.0.0.1",
                 "background": True,
@@ -79,7 +79,7 @@ def test_occupied_port_bind_failure_reports_failed_with_stderr(
                 "ready_port": port,
                 "ready_host": "127.0.0.1",
                 "ready_timeout_seconds": 2.0,
-                "evidence_outputs": ["evidence/exploitation/listener.log"],
+                "evidence_outputs": ["evidence/testing/listener.log"],
             },
             _internal_argv=[sys.executable, "-c", bind_script, str(port)],
         )
@@ -97,8 +97,13 @@ def test_occupied_port_bind_failure_reports_failed_with_stderr(
         )
     )
     assert status_payload["execution_status"] == "failed"
-    assert status_payload["history_recorded"] is True
-    assert status_payload["receipt_kind"] == "execution"
+    assert "history_recorded" not in status_payload
+    assert "receipt_kind" not in status_payload
+    manifest = json.loads(
+        (eng / status_payload["evidence_paths"]["manifest"]).read_text(encoding="utf-8")
+    )
+    assert manifest["receipt_kind"] == "execution"
+    assert manifest["history_recorded"] is True
 
     history_text = (eng / "state" / "history.md").read_text(encoding="utf-8")
     assert "status=failed" in history_text
@@ -109,9 +114,9 @@ def test_occupied_port_bind_failure_reports_failed_with_stderr(
         "echo retry-ok",
         argv=[sys.executable, "-c", "print('ok')"],
         eng_dir=str(eng),
-        phase="exploitation",
+        phase="testing",
         ptt_task_id="PT-001",
-        evidence_outputs=["evidence/exploitation/listener.log"],
+        evidence_outputs=["evidence/testing/listener.log"],
     )
     assert retry["status"] == "completed"
 
@@ -126,7 +131,7 @@ def test_early_exit_during_startup_window_without_port_marks_failed(tmp_path: Pa
             "import sys; sys.stderr.write('bind: address already in use\\n'); sys.exit(1)",
         ],
         eng_dir=str(eng),
-        phase="exploitation",
+        phase="testing",
         ptt_task_id="PT-001",
         timeout_seconds=10,
         background=True,
@@ -164,7 +169,7 @@ def test_successful_local_tcp_readiness_returns_ready_with_same_execution_id(
     raw = exec_handlers.handle_exec(
         {
             "eng_dir": str(eng),
-            "phase": "exploitation",
+            "phase": "testing",
             "command": f"python3 -m http.server {port} --bind 127.0.0.1",
             "target": "127.0.0.1",
             "background": True,
@@ -216,7 +221,7 @@ def test_readiness_timeout_terminates_process_group_and_marks_failed(tmp_path: P
         f"python3 -m http.server {unused_port}",
         argv=[sys.executable, "-c", spawn_tree_script, str(child_pid_file)],
         eng_dir=str(eng),
-        phase="exploitation",
+        phase="testing",
         ptt_task_id="PT-001",
         timeout_seconds=30,
         background=True,
@@ -272,7 +277,7 @@ def test_violin_exec_cancel_cleans_up_ready_process_tree(
         exec_handlers.handle_exec(
             {
                 "eng_dir": str(eng),
-                "phase": "exploitation",
+                "phase": "testing",
                 "command": f"nc -lvnp {port}",
                 "target": "127.0.0.1",
                 "background": True,
@@ -311,7 +316,7 @@ def test_rejects_non_loopback_ready_host(tmp_path: Path, bad_host: str) -> None:
     definition = next(item for item in TOOL_DEFINITIONS if item.name == "violin_exec")
     raw_args = {
         "eng_dir": str(tmp_path),
-        "phase": "EXPLOITATION",
+        "phase": "TESTING",
         "command": "python3 -m http.server 8000",
         "target": "10.10.10.10",
         "background": True,
@@ -329,7 +334,7 @@ def test_rejects_non_loopback_ready_host(tmp_path: Path, bad_host: str) -> None:
         execution.execute(
             "echo blocked",
             eng_dir=str(eng),
-            phase="exploitation",
+            phase="testing",
             background=True,
             ready_port=8000,
             ready_host=bad_host,
@@ -344,7 +349,7 @@ def test_accepts_loopback_ready_hosts_and_validates_bounds(good_host: str, expec
         schemas.ExecArgsModel,
         {
             "eng_dir": "/tmp/eng",
-            "phase": "EXPLOITATION",
+            "phase": "TESTING",
             "command": "python3 -m http.server 8000",
             "target": "10.10.10.10",
             "background": True,
@@ -369,7 +374,7 @@ def test_accepts_loopback_ready_hosts_and_validates_bounds(good_host: str, expec
                 schemas.ExecArgsModel,
                 {
                     "eng_dir": "/tmp/eng",
-                    "phase": "EXPLOITATION",
+                    "phase": "TESTING",
                     "command": "python3 -m http.server 8000",
                     "target": "10.10.10.10",
                     **invalid_patch,
@@ -385,7 +390,7 @@ def test_background_without_readiness_preserves_running_and_completed_with_error
         "echo post-start-error",
         argv=[sys.executable, "-c", "import sys, time; time.sleep(0.15); sys.exit(2)"],
         eng_dir=str(eng),
-        phase="exploitation",
+        phase="testing",
         ptt_task_id="PT-001",
         timeout_seconds=10,
         background=True,

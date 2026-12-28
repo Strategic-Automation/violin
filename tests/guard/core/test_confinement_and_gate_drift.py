@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from plugins.violin_guard.core.engagement import (
-    deferred,
     disposition_policy,
     dispositions,
     hypotheses,
@@ -68,7 +67,6 @@ def test_resolve_confined_path_rejects_leaf_and_ancestor_symlinks_regardless_of_
         engagement_dir=eng,
     )
     assert errors, "symlinked ancestor dir must be rejected when CWD != engagement_dir"
-    assert deferred._artifact_exists_on_disk(eng, "evidence/exploitation/poc.txt") is None
 
 
 def test_resolve_confined_path_rejects_cross_platform_absolute_and_escape(tmp_path: Path) -> None:

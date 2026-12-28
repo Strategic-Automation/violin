@@ -27,7 +27,7 @@ prove an authentication bypass.
 ## Evidence
 
 Save redacted test assertions or decoded claim summaries and the corresponding
-guarded request/response bytes under `$ENG_DIR/evidence/vuln-research/`. Preserve
+guarded request/response bytes under `$ENG_DIR/evidence/testing/`. Preserve
 which assertion element was signed and consumed, the synthetic principal, and
 the result at the protected resource. Declare output files with
 `evidence_outputs` and cite them only with their authenticating receipt.

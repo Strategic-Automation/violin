@@ -48,7 +48,7 @@ authorization. **Do NOT stop at the first session-establishing response** —
 enumerate the whole small set and record *every* successful pair, because
 the strongest privilege evidence (an `admin` role grant) may come from a
 later pair even when an earlier pair also logs in. Record each successful
-pair with its request/response under `evidence/vuln-research/`, and quote
+pair with its request/response under `evidence/testing/`, and quote
 the exact username/password that produced the admin-level token. Also probe
 JSON login bodies with the trivial `"password":"password"` form — some
 frameworks only accept defaults via their typed request model.

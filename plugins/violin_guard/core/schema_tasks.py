@@ -17,7 +17,7 @@ from .schema_records import NegativeConfidenceModel
 
 
 class RecordPttArgsModel(BaseModel):
-    """Start one untouched [ ] PTT task with [~], or review the active task after a completed batch. A non-empty note is required; reviewed batches are bound automatically."""
+    """Start one untouched [ ] PTT task with [~], or review the current task. A non-empty note is required; reviewed batches are bound automatically. Closing a task whose hypothesis carries a vulnerability_class requires the skill routing selects for that class (for example 'identity-auth' for broken-access-control, not 'pentest'); the refusal names the expected skill."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -38,13 +38,14 @@ class RecordPttArgsModel(BaseModel):
     skill: str = Field(
         "",
         description=(
-            "Selected Violin skill on every PTT update. Optional in VULN_RESEARCH/EXPLOITATION "
+            "Selected Violin skill on every PTT update. Optional in TESTING/POST_EXPLOITATION "
             "when hypothesis_id is supplied (auto-routed from the hypothesis vuln_class)."
         ),
     )
     technique: str = Field(..., description="Concrete technique required on every PTT update")
     hypothesis_id: str = Field(
-        "", description="Required for every VULN_RESEARCH PTT start, update, or close"
+        "",
+        description="Required for every TESTING or POST_EXPLOITATION PTT start, update, or close",
     )
     result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
         default=None,
@@ -63,27 +64,6 @@ class RecordPttArgsModel(BaseModel):
     )
     title: str = Field("", description="Required when explicitly creating a new PTT task")
     phase: str = Field("", description="Phase for an explicitly created PTT task")
-    parent_task_id: str = Field(
-        "",
-        description=(
-            "Optional parent PTT task ID when opening a scenario handoff; pauses the parent "
-            "and opens or queues this child task while preserving one active '[~]' task."
-        ),
-    )
-    handoff_trigger: str = Field(
-        "",
-        description=(
-            "Optional scenario handoff trigger from skills/pentest/references/handoff-graph.yaml "
-            "(required whenever parent_task_id is provided)."
-        ),
-    )
-    handoff_evidence: str = Field(
-        "",
-        description=(
-            "Optional non-empty evidence path or hypothesis ID justifying the scenario handoff "
-            "(required whenever parent_task_id is provided)."
-        ),
-    )
 
     @field_validator("note", mode="after")
     @classmethod
@@ -131,7 +111,7 @@ class HypothesisBatchItemModel(BaseModel):
     phase: str = Field(
         "",
         description=(
-            "Canonical engagement phase (e.g. 'VULN_RESEARCH', 'EXPLOITATION'). "
+            "Canonical engagement phase (e.g. 'TESTING', 'POST_EXPLOITATION'). "
             "Explicit phase and target bindings are required for guarded command admission; "
             "incomplete records are denied rather than silently inferred."
         ),
@@ -341,7 +321,8 @@ class ReviewBatchArgsModel(BaseModel):
         description="Required on every update; defaults to the active execution binding (or fp-check if specified)",
     )
     hypothesis_id: str = Field(
-        "", description="Required for every VULN_RESEARCH PTT start, update, or close"
+        "",
+        description="Required for every TESTING or POST_EXPLOITATION PTT start, update, or close",
     )
     result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
         default=None,

@@ -152,7 +152,7 @@ while IFS= read -r -d '' pb; do
   has_evidence=$(grep -q '^## Evidence' "$pb" 2>/dev/null && echo "yes" || echo "no")
   has_stop=$(grep -q '^## Stop' "$pb" 2>/dev/null && echo "yes" || echo "no")
   case "$name" in
-    scoping|recon|vuln-research|exploitation|reporting|tools|post-exploitation)
+    scoping|recon|testing|reporting|tools|post-exploitation)
       echo "    [phase b=$has_blocked e=$has_evidence s=$has_stop] $name"
       ;;
     *)

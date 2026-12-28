@@ -81,20 +81,19 @@ class DispositionEntryInputModel(BaseModel):
             "or discovered service inventory) or WSTG methodology gate key."
         ),
     )
-    status: Literal["tested", "not_applicable", "blocked", "pending", "deferred"] = Field(
+    status: Literal["tested", "not_applicable", "blocked", "pending"] = Field(
         ...,
         description=(
-            "Disposition status: 'tested', 'not_applicable', 'blocked', 'deferred', or 'pending'. "
-            "Pending cells may be recorded incrementally but still block VULN_RESEARCH close. "
-            "'deferred' requires a valid DEF-NNN record created via violin_manage_deferred."
+            "Disposition status: 'tested', 'not_applicable', 'blocked', or 'pending'. "
+            "Pending cells may be recorded incrementally but still block TESTING close."
         ),
     )
     evidence_or_reason: str = Field(
         "",
         description=(
             "Required for non-pending entries: 'tested' must cite evidence/, FIND-NNN, or H-NNN; "
-            "'not_applicable' must cite an evidence/ file; 'blocked' must name the guard; "
-            "'deferred' must cite a valid DEF-NNN deferral ID. Optional when status='pending'."
+            "'not_applicable' must cite an evidence/ file; 'blocked' must name the guard. "
+            "Optional when status='pending'."
         ),
     )
     result_disposition: Literal["positive", "negative", "inconclusive", "failed"] | None = Field(
@@ -117,7 +116,7 @@ class DispositionEntryInputModel(BaseModel):
 
 
 class RecordDispositionsArgsModel(BaseModel):
-    """Record or update 1-25 coverage matrix or methodology gate dispositions atomically."""
+    """Record or update 1-25 coverage matrix or methodology gate dispositions atomically. A 'negative' result_disposition entry must carry negative_confidence {target_reached, checks_loaded, meaningful_observations}; without it the whole batch is rejected."""
 
     model_config = ConfigDict(extra="forbid")
 

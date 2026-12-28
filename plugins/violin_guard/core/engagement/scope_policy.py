@@ -35,18 +35,15 @@ PHASE_ACTIONS: dict[Phase, frozenset[str]] = {
             "enumeration",
         }
     ),
-    Phase.VULN_RESEARCH: frozenset(
+    Phase.TESTING: frozenset(
         {
+            "testing",
             "vulnerability research",
             "vulnerability-research",
             "vuln-research",
             "research",
             "cve-research",
             "exploitdb",
-        }
-    ),
-    Phase.EXPLOITATION: frozenset(
-        {
             "exploitation",
             "exploit validation",
             "exploit-validation",
@@ -55,11 +52,19 @@ PHASE_ACTIONS: dict[Phase, frozenset[str]] = {
             "poc-validation",
         }
     ),
-    Phase.POST_EXPLOITATION: frozenset({"post-exploitation", "post exploitation"}),
-    Phase.PRIVESC: frozenset({"privilege escalation", "privilege-escalation", "privesc"}),
-    Phase.FLAGS: frozenset({"flags", "flag capture", "flag-capture"}),
-    Phase.REPORTING: frozenset({"report", "reporting"}),
-    Phase.RETROSPECTIVE: frozenset({"retrospective"}),
+    Phase.POST_EXPLOITATION: frozenset(
+        {
+            "post-exploitation",
+            "post exploitation",
+            "privilege escalation",
+            "privilege-escalation",
+            "privesc",
+            "flags",
+            "flag capture",
+            "flag-capture",
+        }
+    ),
+    Phase.REPORTING: frozenset({"report", "reporting", "retrospective"}),
 }
 
 

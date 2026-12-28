@@ -163,13 +163,9 @@ _SOURCE_ROUTES = {
 _PHASE_DEFAULTS = {
     Phase.SCOPING: "pentest",
     Phase.RECON: "pentest",
-    Phase.VULN_RESEARCH: "pentest",
-    Phase.EXPLOITATION: "pentest",
+    Phase.TESTING: "pentest",
     Phase.POST_EXPLOITATION: "pentest",
-    Phase.PRIVESC: "pentest",
-    Phase.FLAGS: "pentest",
     Phase.REPORTING: "pentest",
-    Phase.RETROSPECTIVE: "pentest",
 }
 
 
@@ -372,7 +368,7 @@ def validate_skill_selection(
     decision = resolve_skill_route(phase, vulnerability_class, candidate_source)
     selection = _normalize(selected_skill)
     reasons = list(decision.mismatch_reasons)
-    if selection == "fp-check" and decision.phase == Phase.RETROSPECTIVE.value and not reasons:
+    if selection == "fp-check" and decision.phase == Phase.REPORTING.value and not reasons:
         return RouteDecision(
             decision.phase,
             decision.vulnerability_class,

@@ -120,6 +120,12 @@ def _native_profile_signing_key(profile_root: Path | None = None) -> bytes | Non
     a repo path (no ``profiles`` component) returns ``None`` and stays on the
     explicit-diagnostic path instead of silently minting a key.
     """
+    key_path = _profile_signing_key_path(profile_root)
+    return None if key_path is None else _load_or_create_profile_signing_key(key_path)
+
+
+def _profile_signing_key_path(profile_root: Path | None = None) -> Path | None:
+    """Return the profile key path for an installed profile tree, else ``None``."""
     from ..engagement.storage import repo_root
 
     profile_root = profile_root or repo_root()
@@ -129,7 +135,36 @@ def _native_profile_signing_key(profile_root: Path | None = None) -> bytes | Non
         return None
     if not (profile_root / "plugins" / "violin_guard" / "plugin.yaml").is_file():
         return None
-    return _load_or_create_profile_signing_key(profile_root / "state" / "receipt-signing-key")
+    return profile_root / "state" / "receipt-signing-key"
+
+
+def _persist_injected_signing_key(signing_key: bytes, profile_root: Path | None = None) -> None:
+    """Mirror a runner-injected key into the profile key file.
+
+    Child sessions spawn with the signing variable already popped, so without a
+    shared file they mint a profile key that the run's own receipts cannot verify
+    against. Persisting the run key keeps one key across the whole process tree.
+    """
+    key_path = _profile_signing_key_path(profile_root)
+    if key_path is None:
+        return
+    try:
+        if key_path.read_bytes() == signing_key:
+            return
+    except FileNotFoundError:
+        pass
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = key_path.with_name(key_path.name + ".tmp")
+    descriptor = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(signing_key)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, key_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 # Runner keys take precedence and are removed as the plugin loads so target
@@ -147,6 +182,10 @@ if _injected_signing_key is not None and (
     _RUNTIME_SIGNING_KEY is None or len(_RUNTIME_SIGNING_KEY) != 32
 ):
     raise ValueError(f"{RECEIPT_SIGNING_KEY_ENV} must contain exactly 32 bytes of hex key material")
+if _RUNTIME_SIGNING_KEY is not None:
+    # Child sessions inherit no signing variable; share the run key through the
+    # profile key file so their receipts verify against the run manifest.
+    _persist_injected_signing_key(_RUNTIME_SIGNING_KEY)
 if _RUNTIME_KEY is None and _RUNTIME_SIGNING_KEY is None:
     _RUNTIME_SIGNING_KEY = _native_profile_signing_key()
 

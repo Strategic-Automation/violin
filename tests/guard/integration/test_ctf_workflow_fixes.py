@@ -18,7 +18,7 @@ authorized_parties: ["test owner"]
 authorisation:
   confirmed: true
 rules_of_engagement:
-  allowed_actions: [recon, vuln-research, exploitation]
+  allowed_actions: [recon, testing]
   forbidden_actions: []
 engagement:
   name: ctf-test
@@ -50,7 +50,7 @@ def ctf_eng(tmp_path):
 |---|---|---|---|
 | PT-001 | [~] | Recon target service | initial note |
 
-## Phase: EXPLOITATION
+## Phase: TESTING
 | ID | Status | Task | Notes |
 |---|---|---|---|
 | PT-002 | [ ] | Exploit Cobbler CVE-2024-47533 | initial note |

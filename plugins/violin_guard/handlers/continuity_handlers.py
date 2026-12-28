@@ -19,6 +19,7 @@ def handle_record_checkpoint(args: dict, **kwargs) -> str:
         expected_task_id=args.get("expected_task_id") or "",
         expected_revision=args.get("expected_revision"),
     )
+    extra = {"active_lanes": result["active_lanes"]} if result.get("active_lanes") else {}
     return _json(
         "ok",
         revision=result["revision"],
@@ -27,4 +28,5 @@ def handle_record_checkpoint(args: dict, **kwargs) -> str:
         engagement_state=result["engagement_state"],
         checkpoint_path=result["checkpoint_path"],
         summary_path=result["summary_path"],
+        **extra,
     )

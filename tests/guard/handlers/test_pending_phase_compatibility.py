@@ -1,37 +1,35 @@
-"""Review and rebind preserve the same command-phase rules and distinct messages."""
+"""Review preserves the command-phase compatibility rules."""
 
 from pathlib import Path
 
 import pytest
 
-from plugins.violin_guard.handlers.ptt_rebind import _validated_replacement_task
 from plugins.violin_guard.handlers.ptt_review import _validate_review_ptt_state
 
 
-@pytest.mark.parametrize("caller", ["review", "rebind"])
 @pytest.mark.parametrize(
     "task_phase,pending,error_phases",
     [
         ("RECON", {"commands": [{"phase": "RECON"}]}, ""),
         ("RECON", {"phase": "RECON", "commands": [{}]}, ""),
         ("RECON", {"commands": [{}]}, ""),
-        ("RECON", {"phase": "EXPLOITATION", "commands": []}, ""),
-        ("EXPLOITATION", {"commands": [{"phase": "POST_EXPLOITATION"}]}, ""),
-        ("RECON", {"phase": "EXPLOITATION", "commands": [{}]}, "EXPLOITATION"),
+        ("RECON", {"phase": "TESTING", "commands": []}, ""),
+        ("POST_EXPLOITATION", {"commands": [{"phase": "POST_EXPLOITATION"}]}, ""),
+        ("RECON", {"phase": "TESTING", "commands": [{}]}, "TESTING"),
         (
             "RECON",
             {
                 "commands": [
-                    {"phase": "VULN_RESEARCH"},
-                    {"phase": "EXPLOITATION"},
-                    {"phase": "EXPLOITATION"},
+                    {"phase": "TESTING"},
+                    {"phase": "POST_EXPLOITATION"},
+                    {"phase": "POST_EXPLOITATION"},
                 ]
             },
-            "EXPLOITATION, VULN_RESEARCH",
+            "POST_EXPLOITATION, TESTING",
         ),
     ],
 )
-def test_pending_phase_decisions(tmp_path: Path, caller, task_phase, pending, error_phases):
+def test_pending_phase_decisions(tmp_path: Path, task_phase, pending, error_phases):
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     path = state_dir / "ptt.md"
@@ -45,18 +43,12 @@ def test_pending_phase_decisions(tmp_path: Path, caller, task_phase, pending, er
     )
     before = path.read_bytes()
 
-    def validate():
-        if caller == "review":
-            return _validate_review_ptt_state(str(tmp_path), "PT-001", "[~]", "batch", pending)
-        return _validated_replacement_task(str(tmp_path), pending, "PT-002", "PT-001")
-
     if error_phases:
         with pytest.raises(ValueError) as exc:
-            validate()
-        label = "batch task" if caller == "review" else "replacement task"
-        assert str(exc.value) == f"{label} 'PT-001' is not phase-compatible with {error_phases}"
+            _validate_review_ptt_state(str(tmp_path), "PT-001", "[~]", "batch", pending)
+        assert str(exc.value) == f"batch task 'PT-001' is not phase-compatible with {error_phases}"
     else:
-        validate()
+        _validate_review_ptt_state(str(tmp_path), "PT-001", "[~]", "batch", pending)
     assert path.read_bytes() == before
 
 
@@ -72,6 +64,6 @@ def test_already_recorded_review_preserves_idempotent_phase_bypass(tmp_path):
         encoding="utf-8",
     )
     _, _, already_recorded = _validate_review_ptt_state(
-        str(tmp_path), "PT-001", "[x]", "batch", {"commands": [{"phase": "EXPLOITATION"}]}
+        str(tmp_path), "PT-001", "[x]", "batch", {"commands": [{"phase": "TESTING"}]}
     )
     assert already_recorded is True

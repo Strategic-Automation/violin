@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from . import handlers
+from .adapters.delegation_provider import register_violin_delegation_provider
 from .core import schemas
 from .core.skills.skill_view import set_skill_view_dispatcher
 from .hooks import (
@@ -134,48 +135,6 @@ TOOL_DEFINITIONS = (
         handlers.handle_record_checkpoint,
         "💾",
     ),
-    ToolDefinition(
-        "violin_manage_deferred",
-        schemas.ManageDeferredArgsModel,
-        schemas.MANAGE_DEFERRED_SCHEMA,
-        handlers.handle_manage_deferred,
-        "⏳",
-    ),
-    ToolDefinition(
-        "violin_worker_spawn",
-        schemas.WorkerSpawnArgsModel,
-        schemas.WORKER_SPAWN_SCHEMA,
-        handlers.handle_worker_spawn,
-        "🧵",
-    ),
-    ToolDefinition(
-        "violin_worker_status",
-        schemas.WorkerStatusArgsModel,
-        schemas.WORKER_STATUS_SCHEMA,
-        handlers.handle_worker_status,
-        "📡",
-    ),
-    ToolDefinition(
-        "violin_worker_steer",
-        schemas.WorkerSteerArgsModel,
-        schemas.WORKER_STEER_SCHEMA,
-        handlers.handle_worker_steer,
-        "🧭",
-    ),
-    ToolDefinition(
-        "violin_worker_cancel",
-        schemas.WorkerCancelArgsModel,
-        schemas.WORKER_CANCEL_SCHEMA,
-        handlers.handle_worker_cancel,
-        "🛑",
-    ),
-    ToolDefinition(
-        "violin_worker_collect",
-        schemas.WorkerCollectArgsModel,
-        schemas.WORKER_COLLECT_SCHEMA,
-        handlers.handle_worker_collect,
-        "📥",
-    ),
 )
 
 REGISTERED_TOOLS = [definition.name for definition in TOOL_DEFINITIONS]
@@ -239,7 +198,6 @@ def _validated_handler(definition: ToolDefinition) -> Callable[..., str]:
 
 def register(ctx: Any) -> None:
     """Called once by the plugin loader during discovery."""
-    handlers.set_subagent_lifecycle_resolver(lambda: getattr(ctx, "subagent_lifecycle", None))
     set_in_delegated_child_resolver(getattr(ctx, "in_delegated_child", None))
     set_plugin_state_store(getattr(ctx, "state", None))
     dispatch_tool = getattr(ctx, "dispatch_tool", None)
@@ -265,7 +223,7 @@ def register(ctx: Any) -> None:
             "violin_orchestration",
             (
                 "Violin native parallel workflow: (1) complete exhaustive RECON in state/ptt.md "
-                "(status='[ ]' for planned sweeps); (2) in VULN_RESEARCH, read recommended_lanes "
+                "(status='[ ]' for planned sweeps); (2) in TESTING, read recommended_lanes "
                 "returned by violin_record_ptt / violin_review_batch and dispatch independent "
                 "endpoint families, JS/schema review, and workflow probes in parallel batches of "
                 "up to 4 via native delegate_task (no canary needed; each child auto-gets an "
@@ -278,7 +236,9 @@ def register(ctx: Any) -> None:
                 "(c) business logic — negative quantities/prices, client-controlled fees/totals, "
                 "discount/promo abuse, and referral/reward reuse; (d) injection/content — "
                 "SQLi/NoSQLi on filter/sort params, SSRF on URL/import/fetch routes, stored XSS on "
-                "user-generated content (write probe + read back). (3) Use direct curl -isS and "
+                "user-generated content (write probe + read back). Use <param> angle-bracket "
+                "placeholders instead of curly braces in lane and operation labels (never emit "
+                "raw brace tokens). (3) Use direct curl -isS and "
                 "submit ONE standalone atomic violin_submit_finding per distinct endpoint, method, "
                 "and root cause. (4) Before closing, confirm every demonstrated flaw (including "
                 "weak/default creds used during setup) has its own receipt-backed finding."
@@ -303,6 +263,7 @@ def register(ctx: Any) -> None:
     ctx.register_hook("on_session_finalize", _on_session_finalize_hook)
     ctx.register_hook("subagent_start", _subagent_start_hook)
     ctx.register_hook("subagent_stop", _subagent_stop_hook)
+    register_violin_delegation_provider(ctx)
 
 
 __all__ = [

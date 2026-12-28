@@ -23,7 +23,7 @@ def test_conversation_id_survives_session_rotation(tmp_path: Path) -> None:
     """A rotated session id still resolves the engagement via the conversation id."""
     eng = _engagement(tmp_path)
     hooks._pre_tool_call_hook(
-        "read_file",
+        "violin_status",
         {"eng_dir": str(eng)},
         session_id="sess-old",
         conversation_id="conv-1",
@@ -46,7 +46,7 @@ def test_record_registers_both_keys(tmp_path: Path) -> None:
 def test_absent_conversation_id_falls_back_to_session_id(tmp_path: Path) -> None:
     """Without a conversation id the behaviour is unchanged from before the change."""
     eng = _engagement(tmp_path)
-    hooks._pre_tool_call_hook("read_file", {"eng_dir": str(eng)}, session_id="sess-solo")
+    hooks._pre_tool_call_hook("violin_status", {"eng_dir": str(eng)}, session_id="sess-solo")
     assert hooks._get_session_engagement("sess-solo") == str(eng)
     assert hooks._get_session_engagement("sess-solo", None) == str(eng)
     assert hooks._get_session_engagement("sess-solo", "") == str(eng)
@@ -57,7 +57,7 @@ def test_conversation_id_from_tool_arguments_is_ignored(tmp_path: Path) -> None:
     """Only the runtime-supplied identity is trusted; an echoed args value never keys."""
     eng = _engagement(tmp_path)
     hooks._pre_tool_call_hook(
-        "read_file",
+        "violin_status",
         {"eng_dir": str(eng), "conversation_id": "conv-echoed"},
         session_id="sess-real",
     )

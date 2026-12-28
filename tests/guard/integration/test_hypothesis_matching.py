@@ -15,17 +15,17 @@ def test_exploitation_hypothesis_match_accepts_manual_field_order(tmp_path):
 ### H-001: Queue service validation
 - **Target:** 10.129.47.140:1515
 - **Port:** 1515
-- **Evidence:** evidence/vuln-research/queue.txt
+- **Evidence:** evidence/testing/queue.txt
 - **CVE Research:** web_search queue service 1515 CVE; NVD; no results
 - **Exploit Research:** web_search queue service 1515 exploit; GitHub; no results
 - **Status:** Validated
-- **Phase:** EXPLOITATION
+- **Phase:** TESTING
 """,
         encoding="utf-8",
     )
 
     result = command.check_hypothesis_freshness(
-        tmp_path, command.Phase.EXPLOITATION, "python3 exploit.py 10.129.47.140 1515"
+        tmp_path, command.Phase.TESTING, "python3 exploit.py 10.129.47.140 1515"
     )
     assert not result.errors, result.errors
 
@@ -35,7 +35,7 @@ def test_hypothesis_enforces_scope_target_fallback(tmp_path):
     (tmp_path / "scope").mkdir(parents=True, exist_ok=True)
     (tmp_path / "scope" / "scope.yaml").write_text(
         "targets:\n  ip_addresses:\n    - 10.129.47.140\n"
-        "rules_of_engagement:\n  allowed_actions: [RECON, EXPLOITATION]\n"
+        "rules_of_engagement:\n  allowed_actions: [RECON, TESTING]\n"
         "engagement:\n  name: Test\n"
         "authorized_parties: [Tester]\n"
         "authorisation:\n  confirmed: true\n",
@@ -47,7 +47,7 @@ def test_hypothesis_enforces_scope_target_fallback(tmp_path):
         "### H-001: Other host\n"
         "- **Target:** 192.168.1.1\n"
         "- **Status:** Validated\n"
-        "- **Phase:** EXPLOITATION\n"
+        "- **Phase:** TESTING\n"
         "- **CVE Research:** Done\n"
         "- **Exploit Research:** Done\n",
         encoding="utf-8",
@@ -55,7 +55,7 @@ def test_hypothesis_enforces_scope_target_fallback(tmp_path):
 
     # Command has no IP string, but scope target 10.129.47.140 should NOT match 192.168.1.1 hypothesis
     result = command.check_hypothesis_freshness(
-        tmp_path, command.Phase.EXPLOITATION, "python3 exploit.py"
+        tmp_path, command.Phase.TESTING, "python3 exploit.py"
     )
     assert result.errors, "Expected error when hypothesis target doesn't match scope target"
     assert any(
@@ -66,13 +66,13 @@ def test_hypothesis_enforces_scope_target_fallback(tmp_path):
 
 def test_rejected_hypothesis_testable_when_explicitly_linked(tmp_path):
     """A Rejected hypothesis must remain testable when the agent explicitly
-    links its hypothesis_id, so the cheapest-test that the VULN_RESEARCH
+    links its hypothesis_id, so the cheapest-test that the TESTING
     close gate requires can actually run (reject-then-test deadlock fix)."""
     (tmp_path / "scope").mkdir(parents=True, exist_ok=True)
     (tmp_path / "scope" / "scope.yaml").write_text(
         "targets:\n  in_scope_urls: [https://duck-store.escape.tech]\n"
         "  ip_addresses: []\n"
-        "rules_of_engagement:\n  allowed_actions: [RECON, VULN_RESEARCH]\n"
+        "rules_of_engagement:\n  allowed_actions: [RECON, TESTING]\n"
         "engagement:\n  name: Test\n"
         "authorized_parties: [Tester]\n"
         "authorisation:\n  confirmed: true\n",
@@ -83,7 +83,7 @@ def test_rejected_hypothesis_testable_when_explicitly_linked(tmp_path):
         "### H-001: Default creds login\n"
         "- **Target:** https://duck-store.escape.tech\n"
         "- **Status:** Rejected\n"
-        "- **Phase:** VULN_RESEARCH\n",
+        "- **Phase:** TESTING\n",
         encoding="utf-8",
     )
 
@@ -91,7 +91,7 @@ def test_rejected_hypothesis_testable_when_explicitly_linked(tmp_path):
     # its cheapest test can run.
     result = command.check_hypothesis_freshness(
         tmp_path,
-        command.Phase.VULN_RESEARCH,
+        command.Phase.TESTING,
         "curl -i https://duck-store.escape.tech/api/v1/auth/login",
         hypothesis_id="H-001",
     )
@@ -103,7 +103,7 @@ def test_unphased_hypothesis_is_denied_with_binding_remedy_when_linked(tmp_path)
     (tmp_path / "scope").mkdir(parents=True, exist_ok=True)
     (tmp_path / "scope" / "scope.yaml").write_text(
         "targets:\n  in_scope_urls: [https://duck-store.escape.tech]\n"
-        "rules_of_engagement:\n  allowed_actions: [RECON, VULN_RESEARCH]\n"
+        "rules_of_engagement:\n  allowed_actions: [RECON, TESTING]\n"
         "engagement:\n  name: Test\n"
         "authorized_parties: [Tester]\n"
         "authorisation:\n  confirmed: true\n",
@@ -120,7 +120,7 @@ def test_unphased_hypothesis_is_denied_with_binding_remedy_when_linked(tmp_path)
 
     result = command.check_hypothesis_freshness(
         tmp_path,
-        command.Phase.VULN_RESEARCH,
+        command.Phase.TESTING,
         "curl -i https://duck-store.escape.tech/api/v1/products",
         hypothesis_id="H-001",
     )
@@ -134,7 +134,7 @@ def test_unphased_hypothesis_is_denied_with_binding_remedy_when_unlinked(tmp_pat
     (tmp_path / "scope").mkdir(parents=True, exist_ok=True)
     (tmp_path / "scope" / "scope.yaml").write_text(
         "targets:\n  in_scope_urls: [https://duck-store.escape.tech]\n"
-        "rules_of_engagement:\n  allowed_actions: [RECON, VULN_RESEARCH]\n"
+        "rules_of_engagement:\n  allowed_actions: [RECON, TESTING]\n"
         "engagement:\n  name: Test\n"
         "authorized_parties: [Tester]\n"
         "authorisation:\n  confirmed: true\n",
@@ -151,7 +151,7 @@ def test_unphased_hypothesis_is_denied_with_binding_remedy_when_unlinked(tmp_pat
 
     result = command.check_hypothesis_freshness(
         tmp_path,
-        command.Phase.VULN_RESEARCH,
+        command.Phase.TESTING,
         "curl -i https://duck-store.escape.tech/api/v1/products",
     )
     assert result.errors
@@ -163,7 +163,7 @@ def test_missing_target_hypothesis_is_denied_with_binding_remedy(tmp_path):
     (tmp_path / "scope").mkdir(parents=True, exist_ok=True)
     (tmp_path / "scope" / "scope.yaml").write_text(
         "targets:\n  in_scope_urls: [https://duck-store.escape.tech]\n"
-        "rules_of_engagement:\n  allowed_actions: [RECON, VULN_RESEARCH]\n"
+        "rules_of_engagement:\n  allowed_actions: [RECON, TESTING]\n"
         "engagement:\n  name: Test\n"
         "authorized_parties: [Tester]\n"
         "authorisation:\n  confirmed: true\n",
@@ -173,13 +173,13 @@ def test_missing_target_hypothesis_is_denied_with_binding_remedy(tmp_path):
         "# Hypothesis Board\n\n## Active Theories\n\n"
         "### H-001: API surface\n"
         "- **Status:** Candidate\n"
-        "- **Phase:** VULN_RESEARCH\n",
+        "- **Phase:** TESTING\n",
         encoding="utf-8",
     )
 
     result = command.check_hypothesis_freshness(
         tmp_path,
-        command.Phase.VULN_RESEARCH,
+        command.Phase.TESTING,
         "curl -i https://duck-store.escape.tech/api/v1/products",
         hypothesis_id="H-001",
     )

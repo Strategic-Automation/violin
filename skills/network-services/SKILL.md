@@ -27,7 +27,7 @@ application-layer flaw to the routed specialist.
 - A service is labelled `unknown`, `tcpwrapped`, or otherwise low-confidence and
   needs a bounded identification fallback rather than a guessed disposition.
 - The engagement needs the discovered-service inventory written to
-  `state/service-inventory.jsonl` so VULN_RESEARCH close requires a disposition
+  `state/service-inventory.jsonl` so TESTING close requires a disposition
   for every applicable per-service check.
 
 ## When to Delegate

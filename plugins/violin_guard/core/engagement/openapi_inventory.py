@@ -124,12 +124,16 @@ def _tested_exec_commands(eng_dir: Path) -> list[tuple[str, str]]:
             in {"curl", "wget"}
         ]
         if not segments:
-            rows.append((_infer_http_method(cmd), low))
             continue
         for segment in segments:
             raw = str(getattr(segment, "raw_text", "") or low)
             rows.append((_infer_http_method_from_words(segment.words), raw.lower()))
     return rows
+
+
+def _sanitize_braces(text: str) -> str:
+    """Replace all literal ``{`` and ``}`` braces to avoid brace interpolation."""
+    return text.replace("{", "<").replace("}", ">")
 
 
 def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
@@ -162,16 +166,16 @@ def discover_schema_families(eng_dir: str | Path) -> list[dict[str, Any]]:
     families: list[dict[str, Any]] = []
     for family in sorted(grouped):
         ops = grouped[family]
-        untested = [entry["op"] for entry in ops if not entry["tested"]]
+        untested = [_sanitize_braces(entry["op"]) for entry in ops if not entry["tested"]]
         skill, technique = route_skill_for_family(family)
         families.append(
             {
-                "family": family,
+                "family": _sanitize_braces(family),
                 "skill": skill,
                 "technique": technique,
                 "total_ops": len(ops),
                 "untested_ops": untested,
-                "all_ops": [entry["op"] for entry in ops],
+                "all_ops": [_sanitize_braces(entry["op"]) for entry in ops],
             }
         )
     return families
@@ -181,8 +185,8 @@ def schema_family_lanes(eng_dir: str | Path) -> list[dict[str, Any]]:
     """Untested OpenAPI path families as delegate lanes (``lane_id``/``family``/``op_count``)."""
     return [
         {
-            "lane_id": f"api-{fam['family']}",
-            "family": fam["family"],
+            "lane_id": _sanitize_braces(f"api-{fam['family']}"),
+            "family": _sanitize_braces(str(fam["family"])),
             "skill": fam["skill"],
             "op_count": len(fam["untested_ops"]),
         }

@@ -138,8 +138,7 @@ def stored_xss_rejection_errors(fields: Mapping[str, Any]) -> list[str]:
             "(load the rendered HTML/view/DOM as a viewing principal and confirm encoding or "
             "non-execution at the rendered sink); a reflected-only or submission-only probe "
             "cannot close stored-XSS testing. If no browser/renderer is available, keep "
-            "status='Candidate' and defer with violin_manage_deferred(hypothesis_id=...) so "
-            "VULN_RESEARCH can close cleanly."
+            "status='Candidate' until the rendered sink can be verified."
         ]
     return []
 
@@ -172,5 +171,5 @@ def not_implemented_rejection_close_warnings(item: Hypothesis) -> list[str]:
     missing = ", ".join(gaps)
     return [
         f"H-{item.id} is Rejected with verification_status='not_implemented' but is missing "
-        f"{missing}; VULN_RESEARCH cannot close until this is updated or the hypothesis is kept active."
+        f"{missing}; TESTING cannot close until this is updated or the hypothesis is kept active."
     ]

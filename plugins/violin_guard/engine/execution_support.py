@@ -18,6 +18,7 @@ from filelock import FileLock
 from filelock import Timeout as FileLockTimeout
 
 from ..core.engagement import state
+from ..core.engagement.phases import normalize_phase
 from ..core.evidence.receipt_integrity import REVIEWABLE_RECEIPT_STATUSES, file_digest
 from ..core.schema_execution import normalize_ready_host
 
@@ -101,10 +102,58 @@ def _resolve_cwd(eng_dir: Path, cwd: str) -> Path:
     return candidate
 
 
-def _validate_evidence_outputs(engagement: Path, values: list[str] | None) -> list[str]:
-    """Normalize explicit receipt-bound outputs without inspecting command text."""
+def _validate_evidence_outputs(
+    engagement: Path,
+    values: list[str] | None,
+    *,
+    lane_id: str = "default",
+    lane_phase: str = "",
+    is_child: bool = False,
+) -> list[str]:
+    """Normalize explicit receipt-bound outputs without inspecting command text.
+
+    When ``lane_id != "default"``, non-empty ``evidence_outputs`` require a valid
+    ``lane_phase`` and are confined under ``evidence/<lane_phase_slug>/<lane_id>/``.
+    When ``is_child`` is True and ``lane_id == "default"``, non-empty
+    ``evidence_outputs`` fail closed. This is a cooperative tool-contract guard;
+    OS/container read-only mounts of ``eng_dir`` provide the real shell write boundary.
+    """
+    raw_values = list(values or [])
+    if not raw_values:
+        return []
+    clean_lane = str(lane_id or "").strip()
+    if not clean_lane:
+        raise ValueError("lane_id is required to validate evidence_outputs")
+    if is_child and clean_lane == "default":
+        raise ValueError(
+            "delegated child callers with lane_id='default' cannot declare evidence_outputs; "
+            "a specific non-default lane is required"
+        )
+    allowed_lane_dir: Path | None = None
+    allowed_lane_prefix = ""
+    if clean_lane != "default":
+        if (
+            clean_lane in {".", ".."}
+            or "/" in clean_lane
+            or "\\" in clean_lane
+            or ":" in clean_lane
+        ):
+            raise ValueError(f"invalid lane_id for evidence_outputs: {lane_id!r}")
+        raw_phase = str(lane_phase or "").strip()
+        if not raw_phase:
+            raise ValueError(
+                f"lane_phase is required to validate evidence_outputs for lane {clean_lane!r}"
+            )
+        try:
+            phase_slug = normalize_phase(raw_phase).value.lower().replace("_", "-")
+        except ValueError as exc:
+            raise ValueError(
+                f"lane_phase is invalid for lane {clean_lane!r}: {lane_phase!r}"
+            ) from exc
+        allowed_lane_prefix = f"evidence/{phase_slug}/{clean_lane}/"
+        allowed_lane_dir = (engagement.resolve() / "evidence" / phase_slug / clean_lane).resolve()
     normalized: list[str] = []
-    for value in values or []:
+    for value in raw_values:
         try:
             candidate = state.resolve_confined_path(
                 engagement,
@@ -118,8 +167,20 @@ def _validate_evidence_outputs(engagement: Path, values: list[str] | None) -> li
                 raise ValueError("evidence_outputs paths must be engagement-relative") from exc
             if exc.reason == "symlink":
                 raise ValueError("evidence_outputs paths must not traverse symlinks") from exc
+            if exc.reason == "invalid":
+                raise ValueError(f"evidence_outputs path is invalid: {exc}") from exc
             raise ValueError("evidence_outputs paths must stay beneath evidence/") from exc
         canonical = candidate.relative_to(engagement.resolve()).as_posix()
+        if allowed_lane_dir is not None:
+            resolved_candidate = candidate.resolve()
+            if not (
+                resolved_candidate.is_relative_to(allowed_lane_dir)
+                and resolved_candidate != allowed_lane_dir
+            ):
+                raise ValueError(
+                    f"evidence_outputs path {canonical!r} must stay under lane directory "
+                    f"{allowed_lane_prefix}"
+                )
         if canonical not in normalized:
             normalized.append(canonical)
     return normalized

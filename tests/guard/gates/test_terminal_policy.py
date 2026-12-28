@@ -435,11 +435,11 @@ def test_ptt_pre_tool_hook_persists_real_runtime_session(tmp_path) -> None:
         _pre_tool_call_hook(
             tool_name="violin_record_ptt",
             args={"eng_dir": str(eng), "session_id": "untrusted-argument"},
-            session_id="runtime-session",
+            session_id="runtime-session-persist",
         )
         is None
     )
-    assert state.resolve_session_id(eng) == "runtime-session"
+    assert state.resolve_session_id(eng) == "runtime-session-persist"
 
 
 class _ReadySkillAdapter:
@@ -505,6 +505,7 @@ def test_skill_binding_blocks_same_model_call_then_allows_continuation(tmp_path)
         tool_name="violin_record_ptt",
         args={"eng_dir": str(eng), "id": "PT-010"},
         result='{"status":"ok","task_id":"PT-010"}',
+        session_id="test",
         turn_id="user-turn",
         api_request_id="model-call-bind",
     )
@@ -546,6 +547,7 @@ def test_legacy_receipt_without_api_request_id_uses_turn_fallback(tmp_path) -> N
         tool_name="violin_record_ptt",
         args={"eng_dir": str(eng), "id": "PT-010"},
         result='{"status":"ok","task_id":"PT-010"}',
+        session_id="test",
         turn_id="legacy-turn",
     )
 

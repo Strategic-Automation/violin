@@ -6,8 +6,10 @@ import concurrent.futures
 import json
 from pathlib import Path
 
+import pytest
+
 from plugins.violin_guard import orchestrator
-from plugins.violin_guard.core.engagement import bootstrap, deferred, hypotheses, ptt
+from plugins.violin_guard.core.engagement import bootstrap, hypotheses, ptt
 from plugins.violin_guard.core.evidence import finding_reports, history
 from plugins.violin_guard.handlers import ptt_gates, ptt_review
 
@@ -17,7 +19,7 @@ def _init_vuln_research_engagement(tmp_path: Path) -> Path:
     assert bootstrap.init_engagement(eng, host="example.test") == 0
     (eng / "state" / "ptt.md").write_text(
         "# Pentesting Task Tree\n\n"
-        "## Phase: VULN_RESEARCH\n\n"
+        "## Phase: TESTING\n\n"
         "| ID | Status | Task | Notes |\n"
         "|---|---|---|---|\n"
         "| PT-102 | [~] | Research | active |\n",
@@ -64,30 +66,11 @@ def test_history_concurrent_append_and_load_never_deadlocks(tmp_path: Path) -> N
     assert {item.execution_id for item in entries} == {f"exec-{idx}" for idx in range(20)}
 
 
-def test_close_readiness_agrees_with_phase_exit_on_deferred_and_researched_likely(
+def test_close_readiness_agrees_with_phase_exit_on_researched_likely(
     tmp_path: Path,
 ) -> None:
     eng = _init_vuln_research_engagement(tmp_path)
     hyp_path = eng / "hypotheses.md"
-    hypotheses.update_hypothesis(
-        hyp_path,
-        id="H-001",
-        title="Deferred candidate",
-        status="Candidate",
-        vuln_class="sqli",
-        evidence="evidence/recon/a.txt",
-        cheapest_test="quote probe",
-    )
-    ev_dir = eng / "evidence" / "recon"
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    (ev_dir / "a.txt").write_text("placeholder", encoding="utf-8")
-    deferred.record_deferred(
-        eng,
-        reason="No credentials yet",
-        hypothesis_id="H-001",
-        activate_when={"capability": "initial_access", "target": "example.test"},
-        evidence=["evidence/recon/a.txt"],
-    )
     hypotheses.update_hypothesis(
         hyp_path,
         id="H-002",
@@ -100,11 +83,11 @@ def test_close_readiness_agrees_with_phase_exit_on_deferred_and_researched_likel
         exploit_research="checked public exploits",
     )
 
-    # Authoritative gate accepts deferred Candidate and researched Likely.
+    # Authoritative gate accepts researched Likely.
     ptt_gates._validate_phase_exit(eng, "PT-102", "[x]")
-    vr_ready = ptt_review._build_close_readiness(str(eng), "VULN_RESEARCH")
+    vr_ready = ptt_review._build_close_readiness(str(eng), "TESTING")
     assert vr_ready is not None
-    assert vr_ready["phase"] == "VULN_RESEARCH"
+    assert vr_ready["phase"] == "TESTING"
     assert vr_ready["unresolved_hypotheses"] == []
     assert vr_ready["ready_to_close"] is True
 
@@ -120,7 +103,7 @@ def test_close_readiness_agrees_with_phase_exit_on_deferred_and_researched_likel
     )
     errors = ptt_gates.pending_close_errors(eng, "PT-102")
     assert errors and "H-003" in errors[0]
-    vr_unready = ptt_review._build_close_readiness(str(eng), "VULN_RESEARCH")
+    vr_unready = ptt_review._build_close_readiness(str(eng), "TESTING")
     assert vr_unready is not None
     assert vr_unready["unresolved_hypotheses"] == ["H-003"]
     assert vr_unready["ready_to_close"] is False
@@ -136,7 +119,7 @@ def test_finding_reports_overwrite_atomically_with_force(tmp_path: Path) -> None
             "severity": "High",
             "summary": "Confirmed issue.",
             "receipt_paths": ["evidence/executions/r1.json"],
-            "evidence_paths": ["evidence/vuln-research/r1.txt"],
+            "evidence_paths": ["evidence/testing/r1.txt"],
         }
     ]
     yaml_path = finding_reports.generate_findings_yaml(eng, records)
@@ -182,3 +165,30 @@ def test_ptt_concurrent_create_and_update_preserve_all_tasks(tmp_path: Path) -> 
     ids = {task.id for task in ptt.parse_ptt(ptt_path)}
     for idx in range(12):
         assert f"PT-{200 + idx}" in ids
+
+
+def test_ptt_gates_handles_corrupt_yaml_coverage_and_methodology_gates(tmp_path: Path) -> None:
+    (tmp_path / "scope").mkdir()
+    (tmp_path / "state").mkdir()
+    (tmp_path / "scope" / "scope.yaml").write_text(
+        "engagement:\n"
+        "  audit_mode: true\n"
+        "  require_methodology_gates: true\n"
+        "authorized_parties: [owner]\n"
+        "authorisation: {confirmed: true}\n"
+        "rules_of_engagement: {allowed_actions: [testing]}\n"
+        "targets: {domains: [target.example]}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "state" / "coverage-matrix.yaml").write_text(":\n  - [unclosed\n", encoding="utf-8")
+    (tmp_path / "state" / "methodology-gates.yaml").write_text(":\n  - [bad\n", encoding="utf-8")
+    (tmp_path / "state" / "ptt.md").write_text(
+        "## Phase: TESTING\n\n| ID | Status | Task | Notes |\n|---|---|---|---|\n"
+        "| PT-200 | [~] | Testing | active |\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "hypotheses.md").write_text("# Hypotheses\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="invalid state/coverage-matrix.yaml") as exc_info:
+        ptt_gates._validate_phase_exit(tmp_path, "PT-200", "[x]")
+    assert "invalid state/methodology-gates.yaml" in str(exc_info.value)

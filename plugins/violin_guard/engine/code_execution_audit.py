@@ -26,7 +26,7 @@ from ..core.commands.targets import (
     resolve_target,
 )
 from ..core.engagement import state
-from ..core.engagement.ptt import find_active_task, parse_ptt
+from ..core.engagement.ptt import resolve_lane_task
 from ..core.evidence import history
 from ..core.evidence.redaction import REDACTED, SENSITIVE_FIELD_KEYS, redact_text
 from ..gates import command, scope_gate
@@ -546,13 +546,8 @@ def prepare_execution(
     state.atomic_json(receipt_path, receipt)
     if classification == "target_touching":
         try:
-            task_id = ""
-            if effective_lane != state.DEFAULT_LANE:
-                lane_info = state.get_lane(eng_dir, effective_lane) or {}
-                task_id = str(lane_info.get("task_id") or "").strip()
-            if not task_id:
-                active = find_active_task(parse_ptt(eng_dir / "state" / "ptt.md"))
-                task_id = active.id if active else ""
+            resolved_task = resolve_lane_task(eng_dir, effective_lane)
+            task_id = resolved_task.id if resolved_task else ""
             remaining = state.commit_execution_start(
                 eng_dir,
                 command_text,

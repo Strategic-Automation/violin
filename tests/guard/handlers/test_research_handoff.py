@@ -44,16 +44,16 @@ def researched_engagement(tmp_path: Path) -> Path:
                 "id": "001",
                 "title": "Synthetic behavior hypothesis",
                 "target": "10.10.10.10",
-                "phase": "VULN_RESEARCH",
+                "phase": "TESTING",
                 "status": "Likely",
                 "cve_research": "No applicable CVE found",
-                "exploit_research": "Manual validation planned in EXPLOITATION",
+                "exploit_research": "Manual validation planned in TESTING",
             }
         )
     )
     assert response["status"] == "ok"
     assert response["hypothesis"]["cve_research"] == "No applicable CVE found"
-    assert response["hypothesis"]["exploit_research"] == "Manual validation planned in EXPLOITATION"
+    assert response["hypothesis"]["exploit_research"] == "Manual validation planned in TESTING"
     ptt.update_task(tmp_path / "state/ptt.md", "PT-030", "[~]", "Research")
     return tmp_path
 
@@ -64,10 +64,10 @@ def test_researched_likely_hypothesis_advances_without_becoming_validated(
     engagement = researched_engagement
     path = engagement / "state/ptt.md"
     _validate_phase_exit(engagement, "PT-030", "[x]")
-    _start_ptt_task(path, ptt.parse_ptt(path), "PT-040", "[~]", "Validate H-001")
+    _start_ptt_task(path, ptt.parse_ptt(path), "PT-050", "[~]", "Advance after H-001")
     tasks = {task.id: task for task in ptt.parse_ptt(path)}
     assert tasks["PT-030"].status == "[x]"
-    assert tasks["PT-040"].status == "[~]"
+    assert tasks["PT-050"].status == "[~]"
     assert hypotheses.find_by_id(engagement / "hypotheses.md", "001").status == "Likely"
     assert not (engagement / "evidence/findings.jsonl").exists()
 
@@ -81,7 +81,7 @@ def test_likely_hypothesis_without_research_cannot_advance(
     path = engagement / "state/ptt.md"
     before = path.read_bytes()
     with pytest.raises(ValueError, match="unresolved hypotheses: H-001"):
-        _start_ptt_task(path, ptt.parse_ptt(path), "PT-040", "[~]", "Cannot advance")
+        _start_ptt_task(path, ptt.parse_ptt(path), "PT-050", "[~]", "Cannot advance")
     assert path.read_bytes() == before
 
 
@@ -101,7 +101,7 @@ def test_likely_handoff_preserves_audit_dispositions(
     path = engagement / "state/ptt.md"
     before = path.read_bytes()
     with pytest.raises(ValueError, match=file):
-        _start_ptt_task(path, ptt.parse_ptt(path), "PT-040", "[~]", "Cannot skip audit")
+        _start_ptt_task(path, ptt.parse_ptt(path), "PT-050", "[~]", "Cannot skip audit")
     assert path.read_bytes() == before
 
 

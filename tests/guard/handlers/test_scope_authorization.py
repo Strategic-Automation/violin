@@ -4,6 +4,7 @@ from pathlib import Path
 
 from plugins.violin_guard.core.engagement import bootstrap
 from plugins.violin_guard.core.engagement.phases import Phase
+from plugins.violin_guard.core.engagement.scope_policy import extract_scope_target_lists
 from plugins.violin_guard.gates import command
 from plugins.violin_guard.gates.command import check_scope_authorization, validate_scope
 
@@ -46,7 +47,7 @@ def test_exploitation_is_not_blocked_by_post_exploitation_forbidden_action() -> 
                 "forbidden_actions": ["post-exploitation"],
             }
         },
-        Phase.EXPLOITATION,
+        Phase.TESTING,
     )
     assert not result.errors
 
@@ -60,7 +61,7 @@ def test_scope_actions_reject_negations_and_containing_phrases() -> None:
                     "forbidden_actions": [],
                 }
             },
-            Phase.EXPLOITATION,
+            Phase.TESTING,
         )
         assert result.errors, value
 
@@ -80,7 +81,7 @@ def test_credential_stuffing_does_not_match_hydra_by_substring() -> None:
 
 def test_scope_denial_requires_operator_approval_for_amendment() -> None:
     scope = {"rules_of_engagement": {"allowed_actions": ["recon"]}}
-    result = check_scope_authorization(scope, Phase.PRIVESC)
+    result = check_scope_authorization(scope, Phase.POST_EXPLOITATION)
 
     assert result.errors
     message = " ".join(result.errors)
@@ -133,7 +134,7 @@ def test_parenthetical_scope_actions_are_permitted() -> None:
             "forbidden_actions": [],
         }
     }
-    res = check_scope_authorization(scope, Phase.EXPLOITATION)
+    res = check_scope_authorization(scope, Phase.TESTING)
     assert not res.errors
 
 
@@ -147,7 +148,7 @@ def test_vulnerability_research_permits_vuln_research_phase() -> None:
             "forbidden_actions": [],
         }
     }
-    res = check_scope_authorization(scope, Phase.VULN_RESEARCH)
+    res = check_scope_authorization(scope, Phase.TESTING)
     assert not res.errors
 
 
@@ -161,14 +162,42 @@ def test_scope_authorization_error_message_provides_selection_list() -> None:
             "forbidden_actions": [],
         }
     }
-    res = check_scope_authorization(scope, Phase.VULN_RESEARCH)
+    res = check_scope_authorization(scope, Phase.TESTING)
     assert len(res.errors) == 1
     err = res.errors[0]
     assert "scope/scope.yaml" in err
     assert (
-        "An approved amendment to rules_of_engagement.allowed_actions must explicitly authorize VULN_RESEARCH"
+        "An approved amendment to rules_of_engagement.allowed_actions must explicitly authorize TESTING"
         in err
     )
     assert "'vulnerability research'" in err
     assert "'cve-research'" in err
     assert "current allowed_actions: ['vulnerability scanning']" in err
+
+
+def test_extract_scope_target_lists_covers_canonical_and_legacy_keys() -> None:
+    scope = {
+        "targets": {
+            "include": ["https://inc.example"],
+            "hosts": ["legacy.example"],
+            "hostnames": ["app.example"],
+            "ips": ["10.0.0.1"],
+            "ranges": ["10.1.0.0/24"],
+            "roles": {
+                "web": ["https://role-web.example"],
+                "api": "api.example",
+                "db": "10.2.0.5",
+            },
+        }
+    }
+    urls, domains, ips = extract_scope_target_lists(scope)
+    assert "https://inc.example" in urls
+    assert "https://role-web.example" in urls
+    assert {"legacy.example", "app.example", "api.example"} <= set(domains)
+    assert {"10.0.0.1", "10.1.0.0/24", "10.2.0.5"} <= set(ips)
+
+    _, v6_domains, v6_ips = extract_scope_target_lists(
+        {"targets": {"roles": {"v6host": "2001:db8::1", "v6net": "[2001:db8::]/32"}}}
+    )
+    assert v6_domains == []
+    assert {"2001:db8::1", "[2001:db8::]/32"} <= set(v6_ips)

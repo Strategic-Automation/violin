@@ -34,6 +34,7 @@ __all__ = [
     "get_binding",
     "binding_readiness",
     "get_delivery",
+    "pin_child_binding_snapshot",
     "record_binding_turn",
     "record_delivery_turn",
     "skill_content_digest",
@@ -129,6 +130,8 @@ def prepare_delivery(
             "content_digest": content_digest,
             "session_id": current_session,
             "context_generation": generation,
+            "vulnerability_class": policy.vulnerability_class,
+            "candidate_source": policy.candidate_source,
             "status": "preparing",
             "created_at": now,
             "updated_at": now,
@@ -229,6 +232,8 @@ def bind_task(
             "content_digest": delivery["content_digest"],
             "session_id": delivery["session_id"],
             "context_generation": delivery["context_generation"],
+            "vulnerability_class": str(delivery.get("vulnerability_class") or ""),
+            "candidate_source": str(delivery.get("candidate_source") or ""),
             "hypothesis_id": hypothesis_id or "",
             "technique": technique.strip(),
             "bound_at": _now(),
@@ -242,6 +247,85 @@ def bind_task(
         return binding
 
     return _mutate(eng_dir, bind)
+
+
+def pin_child_binding_snapshot(
+    eng_dir: str | Path,
+    *,
+    parent_session_id: str,
+    child_session_id: str,
+    task_id: str,
+) -> dict[str, Any] | None:
+    """Pin the parent's active task binding under ``f"{task_id}::{child_session_id}"``.
+
+    Initializes ``contexts[child_session_id]`` at generation ``0`` (when absent)
+    without mutating the legacy ``context`` pointer so ``binding_readiness``
+    evaluates the child snapshot against the child's own context generation
+    independently of subsequent parent compactions.
+    """
+
+    parent = str(parent_session_id or "").strip()
+    child = str(child_session_id or "").strip()
+    task = str(task_id or "").strip()
+    if not parent or not child or not task or parent == child:
+        return None
+
+    def pin(data: dict[str, Any]) -> dict[str, Any] | None:
+        bindings = data.setdefault("bindings", {})
+        child_key = f"{task}::{child}"
+        existing_child = bindings.get(child_key)
+        if isinstance(existing_child, dict):
+            return dict(existing_child)
+
+        parent_binding = bindings.get(f"{task}::{parent}") or bindings.get(task)
+        if not isinstance(parent_binding, dict):
+            return None
+        if str(parent_binding.get("session_id") or "") != parent:
+            return None
+        parent_gen = _get_session_generation(data, parent)
+        if parent_gen is None or int(parent_binding.get("context_generation", -1)) != parent_gen:
+            return None
+        delivery = (data.get("deliveries") or {}).get(parent_binding.get("delivery_id"))
+        if not isinstance(delivery, dict) or delivery.get("status") != "delivered":
+            return None
+        if delivery.get("content_digest") != parent_binding.get("content_digest"):
+            return None
+
+        contexts = data.setdefault("contexts", {})
+        child_ctx = contexts.get(child)
+        if not isinstance(child_ctx, dict):
+            contexts[child] = {
+                "generation": 0,
+                "parent_session_id": parent,
+                "updated_at": _now(),
+            }
+            child_gen = 0
+        else:
+            if not child_ctx.get("parent_session_id"):
+                child_ctx["parent_session_id"] = parent
+            child_gen = int(child_ctx.get("generation") or 0)
+
+        snapshot = {
+            **parent_binding,
+            "task_id": task,
+            "session_id": child,
+            "context_generation": child_gen,
+            "vulnerability_class": str(
+                parent_binding.get("vulnerability_class")
+                or delivery.get("vulnerability_class")
+                or ""
+            ),
+            "candidate_source": str(
+                parent_binding.get("candidate_source") or delivery.get("candidate_source") or ""
+            ),
+            "pinned_from_session_id": parent,
+            "pinned_from_generation": parent_gen,
+            "bound_at": _now(),
+        }
+        bindings[child_key] = snapshot
+        return dict(snapshot)
+
+    return _mutate(eng_dir, pin)
 
 
 def get_binding(eng_dir: str | Path, task_id: str, session_id: str = "") -> dict[str, Any] | None:
@@ -333,17 +417,20 @@ def record_binding_turn(
     api_request_id: str = "",
     session_id: str | None = None,
 ) -> None:
-    """Associate a binding commit with its model call."""
+    """Associate a binding commit with its model call for the owning session only."""
 
-    if not turn_id and not api_request_id:
+    sid = str(session_id or "").strip()
+    if not sid or (not turn_id and not api_request_id):
         return
 
     def record(data: dict[str, Any]) -> None:
         bindings = data["bindings"]
-        binding = bindings.get(f"{task_id}::{session_id}") if session_id else None
+        binding = bindings.get(f"{task_id}::{sid}")
         if binding is None:
-            binding = bindings.get(task_id)
-        if binding:
+            candidate = bindings.get(task_id)
+            if isinstance(candidate, dict) and str(candidate.get("session_id") or "") == sid:
+                binding = candidate
+        if isinstance(binding, dict) and str(binding.get("session_id") or "") == sid:
             binding["bound_turn_id"] = turn_id
             binding["bound_api_request_id"] = api_request_id
             binding["bound_at"] = _now()

@@ -69,7 +69,7 @@ unexpected routes and parameter names:
    protocol-relative (`//external.example`), userinfo (`https://external@target.com`),
    backslash, double-encoding, and fragment tricks.
 6. **Record negative results**: for every route×param tried, save the response
-   (status + Location or absence) under `evidence/vuln-research/` so the
+   (status + Location or absence) under `evidence/testing/` so the
    coverage matrix can disposition the redirect cell with proof.
 
 ## Allowlist Bypass Techniques
