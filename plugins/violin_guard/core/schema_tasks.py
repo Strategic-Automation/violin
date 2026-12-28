@@ -17,7 +17,7 @@ from .schema_records import NegativeConfidenceModel
 
 
 class RecordPttArgsModel(BaseModel):
-    """Start one untouched [ ] PTT task with [~], or review the active task after a completed batch. A non-empty note is required; reviewed batches are bound automatically."""
+    """Start one untouched [ ] PTT task with [~], or review the current task. A non-empty note is required; reviewed batches are bound automatically. Closing a task whose hypothesis carries a vulnerability_class requires the skill routing selects for that class (for example 'identity-auth' for broken-access-control, not 'pentest'); the refusal names the expected skill."""
 
     model_config = ConfigDict(extra="forbid")
 

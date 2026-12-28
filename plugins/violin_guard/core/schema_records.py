@@ -116,7 +116,7 @@ class DispositionEntryInputModel(BaseModel):
 
 
 class RecordDispositionsArgsModel(BaseModel):
-    """Record or update 1-25 coverage matrix or methodology gate dispositions atomically."""
+    """Record or update 1-25 coverage matrix or methodology gate dispositions atomically. A 'negative' result_disposition entry must carry negative_confidence {target_reached, checks_loaded, meaningful_observations}; without it the whole batch is rejected."""
 
     model_config = ConfigDict(extra="forbid")
 
