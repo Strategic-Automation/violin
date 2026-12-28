@@ -154,7 +154,7 @@ def test_background_execution_is_tracked_until_completion(tmp_path):
     assert receipt["deadline_at"].endswith("Z")
     deadline = time.monotonic() + 5
     current = receipt
-    while current["status"] == "running" and time.monotonic() < deadline:
+    while current["status"] in {"running", "finalizing"} and time.monotonic() < deadline:
         time.sleep(0.05)
         current = execution.status(str(eng), receipt["execution_id"])
 
@@ -339,7 +339,7 @@ def test_background_execution_can_be_cancelled_by_execution_id(tmp_path):
     assert cancelled["cancel_requested"] is True
     deadline = time.monotonic() + 5
     current = cancelled
-    while current["status"] == "running" and time.monotonic() < deadline:
+    while current["status"] in {"running", "finalizing"} and time.monotonic() < deadline:
         time.sleep(0.05)
         current = execution.status(str(eng), receipt["execution_id"])
     assert current["status"] == "cancelled"

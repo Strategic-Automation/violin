@@ -443,7 +443,7 @@ def test_failed_to_start_and_background_in_flight_omit_unproduced_warnings(
 
     deadline = time.monotonic() + 10
     current = execution.status(str(eng), bg["execution_id"])
-    while current.get("status") == "running" and time.monotonic() < deadline:
+    while current.get("status") in {"running", "finalizing"} and time.monotonic() < deadline:
         time.sleep(0.05)
         current = execution.status(str(eng), bg["execution_id"])
 
